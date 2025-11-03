@@ -66,15 +66,27 @@ All results are stored in **SurrealDB**:
 - **Data Format**: BAML (structured JSON output)
 - **Integration**: ARDA Credit Server APIs
 
+## Current Status
+
+**Phase 1 Complete**: Document Upload API with S3 Storage
+- REST API server built with Axum
+- Document upload endpoint with async S3 upload
+- OpenAPI/Swagger documentation
+- LocalStack support for local development
+
+**Next Phases**: OCR processing, embedding generation, and full pipeline integration
+
 ## Prerequisites
 
 Before setting up the project, ensure you have:
 
 - **Rust** (stable toolchain) - [Install Rust](https://rustup.rs/)
-- **Modal Account** - For accessing hosted ML models
-- **SurrealDB** - [Install SurrealDB](https://surrealdb.com/install)
-- **ARDA Credit Server** - Access to ARDA Credit Server APIs
-- **OpenRouter API Key** - For AI inference capabilities
+- **Docker & Docker Compose** - For running LocalStack locally
+- **AWS Account** (production) or **LocalStack** (development) - For S3 storage
+- **Modal Account** - For accessing hosted ML models (future phase)
+- **SurrealDB** - [Install SurrealDB](https://surrealdb.com/install) (future phase)
+- **ARDA Credit Server** - Access to ARDA Credit Server APIs (future phase)
+- **OpenRouter API Key** - For AI inference capabilities (future phase)
 
 ## Setup Instructions
 
@@ -85,49 +97,82 @@ git clone <repository-url>
 cd arda-ingest
 ```
 
-### 2. Configure Environment
+### 2. Start LocalStack (for local development)
 
-Create a `.env` file in the project root:
+Start LocalStack with Docker Compose:
+
+```bash
+docker-compose up -d
+```
+
+This will:
+- Start LocalStack on port 4566
+- Automatically create the `arda-documents` S3 bucket
+
+Verify LocalStack is running:
+
+```bash
+docker ps
+# You should see the arda-localstack container running
+```
+
+### 3. Configure Environment
+
+Copy the example environment file and configure it:
+
+```bash
+cp .env.example .env
+```
+
+For local development with LocalStack, the default `.env.example` values work out of the box:
 
 ```env
-# Modal Configuration
-MODAL_TOKEN_ID=your_modal_token_id
-MODAL_TOKEN_SECRET=your_modal_token_secret
-
-# SurrealDB Configuration
-SURREALDB_URL=ws://localhost:8000/rpc
-SURREALDB_USERNAME=root
-SURREALDB_PASSWORD=root
-SURREALDB_NAMESPACE=arda
-SURREALDB_DATABASE=ingestion
-
-# ARDA Credit Server
-ARDA_CREDIT_API_URL=https://api.arda-credit.com
-ARDA_CREDIT_API_KEY=your_api_key
-
-# OpenRouter Configuration
-OPENROUTER_API_KEY=your_openrouter_api_key
-
-# Service Configuration
+# Server Configuration
 SERVER_HOST=127.0.0.1
 SERVER_PORT=8080
+
+# S3 Configuration (LocalStack)
+S3_BUCKET_NAME=arda-documents
+AWS_REGION=us-east-1
+S3_ENDPOINT=http://localhost:4566
+S3_USE_PATH_STYLE=true
+AWS_ACCESS_KEY_ID=test
+AWS_SECRET_ACCESS_KEY=test
+
+# Logging
+RUST_LOG=arda_ingest=debug,tower_http=debug
 ```
 
-### 3. Install Dependencies
+For production with AWS S3, update your `.env`:
+
+```env
+S3_BUCKET_NAME=your-production-bucket
+AWS_REGION=us-east-1
+# Remove or comment out S3_ENDPOINT and S3_USE_PATH_STYLE
+# Set real AWS credentials:
+AWS_ACCESS_KEY_ID=your_real_access_key
+AWS_SECRET_ACCESS_KEY=your_real_secret_key
+```
+
+### 4. Build and Run
 
 ```bash
+# Install dependencies and build
 cargo build
-```
 
-### 4. Run the Service
-
-```bash
+# Run the service
 cargo run
 ```
 
-For development with auto-reload:
+The server will start on `http://127.0.0.1:8080` by default.
+
+For development with auto-reload (requires cargo-watch):
 
 ```bash
+# Install cargo-watch
+cargo install cargo-watch
+
+# Run with auto-reload
 cargo watch -x run
 ```
 
@@ -182,21 +227,119 @@ cargo check
 ```
 arda-ingest/
 ├── src/
-│   ├── main.rs           # Application entry point
-│   ├── models/           # Data models and types
+│   ├── main.rs           # Application entry point with Axum server
+│   ├── config.rs         # Configuration management
+│   ├── error.rs          # Error types and handling
+│   ├── models/           # Data models
+│   │   └── document.rs   # Document models and types
 │   ├── services/         # Business logic services
-│   ├── handlers/         # HTTP request handlers
-│   ├── clients/          # External service clients (Modal, ARDA Credit, OpenRouter)
-│   └── db/               # Database operations
-├── tests/                # Integration tests
+│   │   └── s3.rs         # S3 client and operations
+│   └── routes/           # HTTP request handlers
+│       └── upload.rs     # Document upload endpoint
+├── localstack-init/      # LocalStack initialization scripts
+│   └── init-s3.sh        # Auto-create S3 bucket
 ├── Cargo.toml            # Rust dependencies
+├── docker-compose.yml    # LocalStack setup
 ├── .env.example          # Environment template
+├── .gitignore           # Git ignore rules
 └── README.md             # This file
 ```
 
-## API Endpoints
+## API Documentation
 
-Documentation for API endpoints will be added as development progresses.
+Interactive API documentation is available via Swagger UI when the server is running:
+
+**Swagger UI**: `http://127.0.0.1:8080/docs`
+
+### Available Endpoints
+
+#### POST `/api/v1/documents/upload`
+
+Upload a document to S3. The endpoint accepts the document and returns immediately with a 200 response. The actual S3 upload happens asynchronously in the background.
+
+**Request**:
+- Method: `POST`
+- Content-Type: `multipart/form-data`
+- Body: Form data with `file` field
+- Max file size: 1GB
+- Supported formats: All document types
+
+**Response** (200 OK):
+```json
+{
+  "id": "550e8400-e29b-41d4-a716-446655440000",
+  "status": "uploading",
+  "s3_key": "documents/550e8400-e29b-41d4-a716-446655440000/example.pdf",
+  "filename": "example.pdf",
+  "size_bytes": 1048576,
+  "content_type": "application/pdf",
+  "created_at": "2025-11-03T16:30:00Z"
+}
+```
+
+**Example with curl**:
+```bash
+curl -X POST http://127.0.0.1:8080/api/v1/documents/upload \
+  -F "file=@/path/to/document.pdf"
+```
+
+**Example with HTTPie**:
+```bash
+http -f POST http://127.0.0.1:8080/api/v1/documents/upload \
+  file@/path/to/document.pdf
+```
+
+#### GET `/health`
+
+Health check endpoint.
+
+**Response** (200 OK):
+```
+OK
+```
+
+## Usage Examples
+
+### Upload a Document
+
+Using curl:
+```bash
+# Upload a PDF document
+curl -X POST http://127.0.0.1:8080/api/v1/documents/upload \
+  -F "file=@document.pdf" \
+  -H "Accept: application/json"
+
+# Response:
+# {
+#   "id": "...",
+#   "status": "uploading",
+#   "s3_key": "documents/.../document.pdf",
+#   ...
+# }
+```
+
+Using Python:
+```python
+import requests
+
+url = "http://127.0.0.1:8080/api/v1/documents/upload"
+files = {"file": open("document.pdf", "rb")}
+
+response = requests.post(url, files=files)
+print(response.json())
+```
+
+### Verify Upload to LocalStack
+
+Check that the document was uploaded to LocalStack S3:
+
+```bash
+# Install awslocal CLI (if not already installed)
+pip install awscli-local
+
+# List objects in the bucket
+awslocal s3 ls s3://arda-documents/documents/ --recursive
+```
 
 ## License
 

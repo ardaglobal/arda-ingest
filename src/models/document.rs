@@ -1,0 +1,74 @@
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
+use uuid::Uuid;
+
+/// Document upload status
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum DocumentStatus {
+    /// Document accepted and upload in progress
+    Uploading,
+    /// Document successfully uploaded to S3
+    Uploaded,
+    /// Upload failed
+    Failed,
+}
+
+/// Document metadata returned after upload acceptance
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct DocumentResponse {
+    /// Unique document identifier
+    pub id: Uuid,
+    /// Current upload status
+    pub status: DocumentStatus,
+    /// S3 object key where the document will be stored
+    pub s3_key: String,
+    /// Original filename
+    pub filename: String,
+    /// File size in bytes
+    pub size_bytes: u64,
+    /// MIME content type
+    pub content_type: String,
+    /// Upload acceptance timestamp
+    pub created_at: DateTime<Utc>,
+}
+
+/// Internal document metadata for tracking uploads
+#[derive(Debug, Clone)]
+pub struct DocumentMetadata {
+    pub id: Uuid,
+    pub filename: String,
+    pub content_type: String,
+    pub size_bytes: u64,
+    pub s3_key: String,
+    pub data: Vec<u8>,
+}
+
+impl DocumentMetadata {
+    pub fn new(filename: String, content_type: String, data: Vec<u8>) -> Self {
+        let id = Uuid::new_v4();
+        let s3_key = format!("documents/{}/{}", id, filename);
+
+        Self {
+            id,
+            filename,
+            content_type,
+            size_bytes: data.len() as u64,
+            s3_key,
+            data,
+        }
+    }
+
+    pub fn to_response(&self, status: DocumentStatus) -> DocumentResponse {
+        DocumentResponse {
+            id: self.id,
+            status,
+            s3_key: self.s3_key.clone(),
+            filename: self.filename.clone(),
+            size_bytes: self.size_bytes,
+            content_type: self.content_type.clone(),
+            created_at: Utc::now(),
+        }
+    }
+}

@@ -1,0 +1,95 @@
+use aws_config::BehaviorVersion;
+use aws_sdk_s3::{
+    config::{Credentials, Region},
+    Client,
+};
+use bytes::Bytes;
+use tracing::{error, info};
+
+use crate::{config::S3Config, error::AppError};
+
+#[derive(Clone)]
+pub struct S3Service {
+    client: Client,
+    bucket_name: String,
+}
+
+impl S3Service {
+    /// Initialize S3 service with configuration
+    pub async fn new(config: S3Config) -> Result<Self, AppError> {
+        let mut aws_config_loader = aws_config::defaults(BehaviorVersion::latest())
+            .region(Region::new(config.region.clone()));
+
+        // Configure for LocalStack if endpoint is provided
+        if let Some(endpoint) = &config.endpoint {
+            info!("Using custom S3 endpoint: {}", endpoint);
+
+            // For LocalStack, we need to set dummy credentials if not provided
+            let credentials = Credentials::new(
+                std::env::var("AWS_ACCESS_KEY_ID").unwrap_or_else(|_| "test".to_string()),
+                std::env::var("AWS_SECRET_ACCESS_KEY").unwrap_or_else(|_| "test".to_string()),
+                None,
+                None,
+                "custom",
+            );
+
+            aws_config_loader = aws_config_loader.credentials_provider(credentials);
+        }
+
+        let sdk_config = aws_config_loader.load().await;
+
+        let mut s3_config_builder = aws_sdk_s3::config::Builder::from(&sdk_config);
+
+        // Apply custom endpoint and path style for LocalStack
+        if let Some(endpoint) = &config.endpoint {
+            s3_config_builder = s3_config_builder
+                .endpoint_url(endpoint)
+                .force_path_style(config.use_path_style);
+        }
+
+        let s3_config = s3_config_builder.build();
+        let client = Client::from_conf(s3_config);
+
+        Ok(Self {
+            client,
+            bucket_name: config.bucket_name,
+        })
+    }
+
+    /// Upload a file to S3 asynchronously
+    pub async fn upload_file(
+        &self,
+        key: &str,
+        data: Bytes,
+        content_type: &str,
+    ) -> Result<(), AppError> {
+        info!("Uploading file to S3: {}/{}", self.bucket_name, key);
+
+        self.client
+            .put_object()
+            .bucket(&self.bucket_name)
+            .key(key)
+            .body(data.into())
+            .content_type(content_type)
+            .send()
+            .await
+            .map_err(|e| {
+                error!("Failed to upload to S3: {}", e);
+                AppError::S3Error(format!("Upload failed: {}", e))
+            })?;
+
+        info!("Successfully uploaded file to S3: {}", key);
+        Ok(())
+    }
+
+    /// Check if bucket exists (useful for health checks)
+    pub async fn check_bucket_exists(&self) -> Result<bool, AppError> {
+        match self.client.head_bucket().bucket(&self.bucket_name).send().await {
+            Ok(_) => Ok(true),
+            Err(e) => {
+                error!("Bucket check failed: {}", e);
+                Ok(false)
+            }
+        }
+    }
+}
