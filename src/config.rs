@@ -4,6 +4,23 @@ use std::env;
 pub struct Config {
     pub server: ServerConfig,
     pub s3: S3Config,
+    pub arda_api: ArdaApiConfig,
+    pub surrealdb: SurrealDbConfig,
+}
+
+#[derive(Debug, Clone)]
+pub struct ArdaApiConfig {
+    pub base_url: String,
+    pub api_key: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct SurrealDbConfig {
+    pub url: String,
+    pub namespace: String,
+    pub database: String,
+    pub username: Option<String>,
+    pub password: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -41,6 +58,21 @@ impl Config {
                     .unwrap_or_else(|_| "false".to_string())
                     .parse()
                     .unwrap_or(false),
+            },
+            arda_api: ArdaApiConfig {
+                base_url: env::var("ARDA_API_BASE_URL")
+                    .unwrap_or_else(|_| "https://api.arda.credit".to_string()),
+                api_key: env::var("ARDA_API_KEY").ok(),
+            },
+            surrealdb: SurrealDbConfig {
+                url: env::var("SURREALDB_URL")
+                    .unwrap_or_else(|_| "ws://localhost:8000".to_string()),
+                namespace: env::var("SURREALDB_NAMESPACE")
+                    .unwrap_or_else(|_| "arda".to_string()),
+                database: env::var("SURREALDB_DATABASE")
+                    .unwrap_or_else(|_| "arda_taxonomy_structured_json".to_string()),
+                username: env::var("SURREALDB_USERNAME").ok(),
+                password: env::var("SURREALDB_PASSWORD").ok(),
             },
         })
     }
