@@ -17,6 +17,15 @@ pub enum AppError {
     #[error("File too large: {0}")]
     FileTooLarge(String),
 
+    #[error("Configuration error: {0}")]
+    ConfigError(String),
+
+    #[error("External API error: {0}")]
+    ExternalApiError(String),
+
+    #[error("Validation error: {0}")]
+    ValidationError(String),
+
     #[error("Internal server error: {0}")]
     InternalError(String),
 }
@@ -28,6 +37,8 @@ impl IntoResponse for AppError {
             AppError::InvalidFile(msg) => (StatusCode::BAD_REQUEST, msg),
             AppError::FileTooLarge(msg) => (StatusCode::PAYLOAD_TOO_LARGE, msg),
             AppError::ConfigError(msg) => (StatusCode::INTERNAL_SERVER_ERROR, msg),
+            AppError::ExternalApiError(msg) => (StatusCode::BAD_GATEWAY, msg),
+            AppError::ValidationError(msg) => (StatusCode::BAD_REQUEST, msg),
             AppError::InternalError(msg) => (StatusCode::INTERNAL_SERVER_ERROR, msg),
         };
 

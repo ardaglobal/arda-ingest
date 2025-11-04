@@ -10,10 +10,16 @@ tokio = { version = "1", features = ["full"] }
 tower = "0.5"
 tower-http = { version = "0.5", features = ["fs", "trace", "cors", "limit"] }
 
+# HTTP client
+reqwest = { version = "0.11", features = ["json", "multipart"] }
+
 # AWS S3
 aws-config = { version = "1.1", features = ["behavior-version-latest"] }
 aws-sdk-s3 = "1.15"
 aws-smithy-types = "1.1"
+
+# SurrealDB
+surrealdb = "2.0"
 
 # Serialization
 serde = { version = "1.0", features = ["derive"] }
