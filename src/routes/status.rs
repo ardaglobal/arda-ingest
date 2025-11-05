@@ -1,0 +1,107 @@
+use axum::{
+    extract::{Path, State},
+    Json,
+};
+use std::sync::Arc;
+use tracing::{debug, error};
+use uuid::Uuid;
+
+use crate::{error::AppError, models::pipeline::DocumentStatusResponse, state::AppState};
+
+/// Get document processing status
+///
+/// Returns the current status of a document in the ingestion pipeline,
+/// including OCR progress and any error messages.
+#[utoipa::path(
+    get,
+    path = "/api/v1/documents/{id}/status",
+    params(
+        ("id" = Uuid, Path, description = "Document UUID")
+    ),
+    responses(
+        (status = 200, description = "Document status retrieved", body = DocumentStatusResponse),
+        (status = 404, description = "Document not found"),
+        (status = 500, description = "Internal server error")
+    ),
+    tag = "documents"
+)]
+pub async fn get_document_status(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<DocumentStatusResponse>, AppError> {
+    debug!("Retrieving status for document: {}", id);
+
+    // Get document record from database
+    let record = state.document_db.get_document(&id).await?.ok_or_else(|| {
+        error!("Document not found: {}", id);
+        AppError::InvalidFile(format!("Document not found: {}", id))
+    })?;
+
+    // Convert to response
+    let response = DocumentStatusResponse {
+        id: record.id,
+        status: record.status,
+        s3_key: record.s3_key,
+        filename: record.filename,
+        error_message: record.error_message,
+        retry_count: record.retry_count,
+        created_at: record.created_at,
+        updated_at: record.updated_at,
+        ocr_text: record.ocr_text,
+        ocr_metadata: record.ocr_metadata,
+    };
+
+    Ok(Json(response))
+}
+
+/// List all documents by status
+///
+/// Returns all documents with a specific pipeline status.
+/// Useful for finding failed or in-progress documents.
+#[utoipa::path(
+    get,
+    path = "/api/v1/documents/by-status/{status}",
+    params(
+        ("status" = String, Path, description = "Pipeline status (e.g., 'ocr_processing', 'ocr_failed')")
+    ),
+    responses(
+        (status = 200, description = "Documents retrieved", body = Vec<DocumentStatusResponse>),
+        (status = 400, description = "Invalid status"),
+        (status = 500, description = "Internal server error")
+    ),
+    tag = "documents"
+)]
+pub async fn list_documents_by_status(
+    State(state): State<Arc<AppState>>,
+    Path(status_str): Path<String>,
+) -> Result<Json<Vec<DocumentStatusResponse>>, AppError> {
+    debug!("Listing documents with status: {}", status_str);
+
+    // Parse status string
+    let status = serde_json::from_value(serde_json::json!(status_str)).map_err(|e| {
+        error!("Invalid status string: {}", e);
+        AppError::ValidationError(format!("Invalid status: {}", status_str))
+    })?;
+
+    // Query documents
+    let records = state.document_db.get_documents_by_status(status).await?;
+
+    // Convert to responses
+    let responses: Vec<DocumentStatusResponse> = records
+        .into_iter()
+        .map(|record| DocumentStatusResponse {
+            id: record.id,
+            status: record.status,
+            s3_key: record.s3_key,
+            filename: record.filename,
+            error_message: record.error_message,
+            retry_count: record.retry_count,
+            created_at: record.created_at,
+            updated_at: record.updated_at,
+            ocr_text: record.ocr_text,
+            ocr_metadata: record.ocr_metadata,
+        })
+        .collect();
+
+    Ok(Json(responses))
+}

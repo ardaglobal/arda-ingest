@@ -25,3 +25,8 @@ localstack-data/
 *.log
 
 tmp/
+
+*.pdf
+
+# Test outputs
+modal-ocr-response.json

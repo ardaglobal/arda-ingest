@@ -4,12 +4,13 @@ use axum::{
     Json,
 };
 use bytes::Bytes;
+use std::sync::Arc;
 use tracing::{error, info, warn};
 
 use crate::{
     error::AppError,
     models::document::{DocumentMetadata, DocumentResponse, DocumentStatus},
-    services::s3::S3Service,
+    state::AppState,
 };
 
 const MAX_FILE_SIZE: u64 = 1024 * 1024 * 1024; // 1GB
@@ -31,7 +32,7 @@ const MAX_FILE_SIZE: u64 = 1024 * 1024 * 1024; // 1GB
     tag = "documents"
 )]
 pub async fn upload_document(
-    State(s3_service): State<S3Service>,
+    State(state): State<Arc<AppState>>,
     mut multipart: Multipart,
 ) -> Result<(StatusCode, Json<DocumentResponse>), AppError> {
     info!("Received document upload request");
@@ -84,10 +85,12 @@ pub async fn upload_document(
     }
 
     // Validate we received a file
-    let file_data = file_data.ok_or_else(|| AppError::InvalidFile("No file provided".to_string()))?;
-    let filename = filename.ok_or_else(|| AppError::InvalidFile("No filename provided".to_string()))?;
-    let content_type =
-        content_type.ok_or_else(|| AppError::InvalidFile("No content type provided".to_string()))?;
+    let file_data =
+        file_data.ok_or_else(|| AppError::InvalidFile("No file provided".to_string()))?;
+    let filename =
+        filename.ok_or_else(|| AppError::InvalidFile("No filename provided".to_string()))?;
+    let content_type = content_type
+        .ok_or_else(|| AppError::InvalidFile("No content type provided".to_string()))?;
 
     // Create document metadata
     let doc_metadata = DocumentMetadata::new(filename, content_type, file_data);
@@ -100,27 +103,62 @@ pub async fn upload_document(
     // Prepare response immediately
     let response = doc_metadata.to_response(DocumentStatus::Uploading);
 
-    // Spawn background task for S3 upload
+    // Spawn background task for S3 upload and OCR pipeline
+    let doc_id = doc_metadata.id;
     let s3_key = doc_metadata.s3_key.clone();
+    let filename_clone = doc_metadata.filename.clone();
+    let size_bytes = doc_metadata.size_bytes;
     let content_type_clone = doc_metadata.content_type.clone();
     let data_bytes = Bytes::from(doc_metadata.data);
+    let state_clone = state.clone();
 
     tokio::spawn(async move {
-        info!("Starting background S3 upload for document: {}", response.id);
+        info!("Starting background processing for document: {}", doc_id);
 
-        match s3_service
-            .upload_file(&s3_key, data_bytes, &content_type_clone)
+        // Step 1: Create document record in database FIRST
+        match state_clone
+            .document_db
+            .create_document(
+                doc_id,
+                s3_key.clone(),
+                filename_clone.clone(),
+                size_bytes,
+                content_type_clone.clone(),
+            )
             .await
         {
             Ok(_) => {
-                info!("Successfully uploaded document to S3: {}", response.id);
-                // TODO: Update document status in database to "Uploaded"
+                info!("Created document record in database: {}", doc_id);
             }
             Err(e) => {
-                error!("Failed to upload document to S3: {}", e);
-                // TODO: Update document status in database to "Failed"
+                error!("Failed to create document record in database: {}", e);
+                // Continue anyway - we can still process OCR
             }
         }
+
+        // Step 2: Try to upload to S3 (but don't fail if this doesn't work)
+        let s3_uploaded = match state_clone
+            .s3_service
+            .upload_file(&s3_key, data_bytes.clone(), &content_type_clone)
+            .await
+        {
+            Ok(_) => {
+                info!("Successfully uploaded document to S3: {}", doc_id);
+                true
+            }
+            Err(e) => {
+                warn!("S3 upload failed (continuing with OCR anyway): {}", e);
+                false
+            }
+        };
+
+        // Step 3: Start OCR pipeline regardless of S3 status
+        // Pass the in-memory bytes to orchestrator for OCR processing
+        info!("Starting OCR pipeline for document: {} (S3: {})", doc_id, if s3_uploaded { "uploaded" } else { "skipped" });
+        state_clone
+            .orchestrator
+            .start_ocr_pipeline_with_bytes(doc_id, data_bytes.to_vec(), filename_clone)
+            .await;
     });
 
     // Return immediately with 200 status

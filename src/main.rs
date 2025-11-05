@@ -3,6 +3,7 @@ mod error;
 mod models;
 mod routes;
 mod services;
+mod state;
 
 use axum::{
     routing::{get, post},
@@ -14,24 +15,41 @@ use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 use utoipa::OpenApi;
 use utoipa_swagger_ui::SwaggerUi;
 
+use std::sync::Arc;
+
 use crate::{
     config::Config,
-    models::document::{DocumentResponse, DocumentStatus},
-    routes::upload::upload_document,
-    services::s3::S3Service,
+    models::{
+        document::{DocumentResponse, DocumentStatus},
+        pipeline::{DocumentStatusResponse, PipelineStatus},
+    },
+    routes::{
+        status::{get_document_status, list_documents_by_status},
+        upload::upload_document,
+    },
+    services::{
+        document_db::DocumentDbService,
+        modal_heartbeat::ModalHeartbeatService,
+        modal_ocr::ModalOcrClient,
+        orchestrator::PipelineOrchestrator,
+        s3::S3Service,
+    },
+    state::AppState,
 };
 
 #[derive(OpenApi)]
 #[openapi(
     paths(
         routes::upload::upload_document,
+        routes::status::get_document_status,
+        routes::status::list_documents_by_status,
         health_check,
     ),
     components(
-        schemas(DocumentResponse, DocumentStatus)
+        schemas(DocumentResponse, DocumentStatus, DocumentStatusResponse, PipelineStatus)
     ),
     tags(
-        (name = "documents", description = "Document upload and management"),
+        (name = "documents", description = "Document upload and status tracking"),
         (name = "health", description = "Health check endpoints")
     ),
     info(
@@ -57,6 +75,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with(tracing_subscriber::fmt::layer())
         .init();
 
+    // Initialize rustls crypto provider for SurrealDB WSS connections
+    // This must be done before any SurrealDB connections are established
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+    info!("Rustls crypto provider initialized");
+
     // Load configuration
     let config = Config::from_env()?;
     info!("Configuration loaded successfully");
@@ -72,11 +95,57 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         tracing::warn!("S3 bucket check failed - bucket may not exist yet");
     }
 
+    // Initialize document database service
+    let document_db = DocumentDbService::new(config.surrealdb_docs.clone()).await?;
+    info!("Document database service initialized");
+
+    // Initialize Modal OCR client
+    let modal_ocr = ModalOcrClient::new(config.modal.clone());
+    info!("Modal OCR client initialized");
+
+    // Initialize Modal heartbeat service to keep serverless functions warm
+    let modal_heartbeat = ModalHeartbeatService::new(config.modal.clone());
+    info!("Modal heartbeat service initialized");
+
+    // Perform initial warmup of Modal endpoints
+    info!("Warming up Modal endpoints...");
+    modal_heartbeat.warmup().await;
+
+    // Spawn heartbeat loop as background task
+    let heartbeat_clone = modal_heartbeat.clone();
+    tokio::spawn(async move {
+        heartbeat_clone.start_heartbeat_loop().await;
+    });
+    info!("Modal heartbeat loop started (10 second interval)");
+
+    // Initialize pipeline orchestrator
+    let orchestrator = PipelineOrchestrator::new(
+        s3_service.clone(),
+        document_db.clone(),
+        modal_ocr.clone(),
+    );
+    info!("Pipeline orchestrator initialized");
+
+    // Create application state
+    let app_state = Arc::new(AppState::new(
+        s3_service,
+        document_db,
+        modal_ocr,
+        orchestrator,
+    ));
+    info!("Application state initialized");
+
     // Build router
     let app = Router::new()
         // API routes
         .route("/api/v1/documents/upload", post(upload_document))
+        .route("/api/v1/documents/:id/status", get(get_document_status))
+        .route(
+            "/api/v1/documents/by-status/:status",
+            get(list_documents_by_status),
+        )
         .route("/health", get(health_check))
+        .route("/metrics", get(metrics))
         // Swagger UI
         .merge(SwaggerUi::new("/docs").url("/api-docs/openapi.json", ApiDoc::openapi()))
         // Middleware
@@ -92,7 +161,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .layer(CorsLayer::permissive())
         .layer(RequestBodyLimitLayer::new(1024 * 1024 * 1024)) // 1GB limit
         // State
-        .with_state(s3_service);
+        .with_state(app_state);
 
     // Start server
     let addr = format!("{}:{}", config.server.host, config.server.port);
@@ -118,4 +187,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 )]
 async fn health_check() -> &'static str {
     "OK"
+}
+
+/// Metrics endpoint stub
+///
+/// Returns basic metrics (placeholder for future Prometheus integration)
+async fn metrics() -> &'static str {
+    "# ARDA Ingestion Pipeline Metrics\n# TODO: Implement Prometheus metrics\n"
 }
