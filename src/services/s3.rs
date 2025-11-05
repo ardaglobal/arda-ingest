@@ -82,6 +82,41 @@ impl S3Service {
         Ok(())
     }
 
+    /// Download a file from S3
+    pub async fn download_file(&self, key: &str) -> Result<Vec<u8>, AppError> {
+        info!("Downloading file from S3: {}/{}", self.bucket_name, key);
+
+        let response = self
+            .client
+            .get_object()
+            .bucket(&self.bucket_name)
+            .key(key)
+            .send()
+            .await
+            .map_err(|e| {
+                error!("Failed to download from S3: {}", e);
+                AppError::S3Error(format!("Download failed: {}", e))
+            })?;
+
+        let bytes = response
+            .body
+            .collect()
+            .await
+            .map_err(|e| {
+                error!("Failed to read S3 response body: {}", e);
+                AppError::S3Error(format!("Failed to read response body: {}", e))
+            })?
+            .into_bytes();
+
+        info!(
+            "Successfully downloaded {} bytes from S3: {}",
+            bytes.len(),
+            key
+        );
+
+        Ok(bytes.to_vec())
+    }
+
     /// Check if bucket exists (useful for health checks)
     pub async fn check_bucket_exists(&self) -> Result<bool, AppError> {
         match self.client.head_bucket().bucket(&self.bucket_name).send().await {

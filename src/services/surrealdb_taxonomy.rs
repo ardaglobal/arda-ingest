@@ -3,7 +3,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use surrealdb::{
-    engine::remote::ws::{Client, Ws},
+    engine::any::Any,
     opt::auth::Root,
     Surreal,
 };
@@ -16,7 +16,7 @@ use uuid::Uuid;
 /// for AI agents to query and analyze document insights.
 #[derive(Clone)]
 pub struct SurrealDbTaxonomyService {
-    db: Surreal<Client>,
+    db: Surreal<Any>,
 }
 
 /// Taxonomy document stored in SurrealDB
@@ -58,30 +58,17 @@ struct RecordId {
 impl SurrealDbTaxonomyService {
     /// Create a new SurrealDB taxonomy service
     pub async fn new(config: SurrealDbConfig) -> Result<Self, AppError> {
-        info!("Connecting to SurrealDB at {}", config.url);
+        info!("Connecting to SurrealDB taxonomy database at {}", config.url);
 
-        // Connect to SurrealDB
-        let db = Surreal::new::<Ws>(&config.url)
+        // Connect to SurrealDB using engine::any for flexible connection strings
+        let db = surrealdb::engine::any::connect(&config.url)
             .await
             .map_err(|e| {
                 error!("Failed to connect to SurrealDB: {}", e);
                 AppError::InternalError(format!("SurrealDB connection failed: {}", e))
             })?;
 
-        // Authenticate if credentials provided
-        if let (Some(username), Some(password)) = (config.username, config.password) {
-            db.signin(Root {
-                username: &username,
-                password: &password,
-            })
-            .await
-            .map_err(|e| {
-                error!("Failed to authenticate with SurrealDB: {}", e);
-                AppError::InternalError(format!("SurrealDB authentication failed: {}", e))
-            })?;
-        }
-
-        // Use the specified namespace and database
+        // Select namespace and database
         db.use_ns(&config.namespace)
             .use_db(&config.database)
             .await
@@ -90,10 +77,28 @@ impl SurrealDbTaxonomyService {
                 AppError::InternalError(format!("SurrealDB namespace/database error: {}", e))
             })?;
 
-        info!(
-            "Connected to SurrealDB namespace: {}, database: {}",
-            config.namespace, config.database
-        );
+        // Authenticate if credentials provided
+        if let (Some(username), Some(password)) = (&config.username, &config.password) {
+            db.signin(Root {
+                username,
+                password,
+            })
+            .await
+            .map_err(|e| {
+                error!("Failed to authenticate with SurrealDB: {}", e);
+                AppError::InternalError(format!("SurrealDB authentication failed: {}", e))
+            })?;
+
+            info!(
+                "Authenticated and connected to SurrealDB: namespace={}, database={}",
+                config.namespace, config.database
+            );
+        } else {
+            info!(
+                "Connected to SurrealDB (no auth): namespace={}, database={}",
+                config.namespace, config.database
+            );
+        }
 
         Ok(Self { db })
     }

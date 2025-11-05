@@ -6,6 +6,8 @@ pub struct Config {
     pub s3: S3Config,
     pub arda_api: ArdaApiConfig,
     pub surrealdb: SurrealDbConfig,
+    pub surrealdb_docs: SurrealDbConfig,
+    pub modal: ModalConfig,
 }
 
 #[derive(Debug, Clone)]
@@ -21,6 +23,16 @@ pub struct SurrealDbConfig {
     pub database: String,
     pub username: Option<String>,
     pub password: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ModalConfig {
+    pub ocr_endpoint: String,
+    pub extract_endpoint: String,
+    pub embedding_endpoint: String,
+    pub ocr_health_endpoint: String,
+    pub extract_health_endpoint: String,
+    pub embedding_health_endpoint: String,
 }
 
 #[derive(Debug, Clone)]
@@ -68,11 +80,43 @@ impl Config {
                 url: env::var("SURREALDB_URL")
                     .unwrap_or_else(|_| "ws://localhost:8000".to_string()),
                 namespace: env::var("SURREALDB_NAMESPACE")
-                    .unwrap_or_else(|_| "arda".to_string()),
+                    .unwrap_or_else(|_| "local".to_string()),
                 database: env::var("SURREALDB_DATABASE")
-                    .unwrap_or_else(|_| "arda_taxonomy_structured_json".to_string()),
-                username: env::var("SURREALDB_USERNAME").ok(),
-                password: env::var("SURREALDB_PASSWORD").ok(),
+                    .unwrap_or_else(|_| "taxonomy".to_string()),
+                username: env::var("SURREALDB_USERNAME").ok().filter(|s| !s.is_empty()),
+                password: env::var("SURREALDB_PASSWORD").ok().filter(|s| !s.is_empty()),
+            },
+            surrealdb_docs: SurrealDbConfig {
+                url: env::var("SURREALDB_DOCS_URL")
+                    .or_else(|_| env::var("SURREALDB_URL"))
+                    .unwrap_or_else(|_| "ws://localhost:8000".to_string()),
+                namespace: env::var("SURREALDB_DOCS_NAMESPACE")
+                    .or_else(|_| env::var("SURREALDB_NAMESPACE"))
+                    .unwrap_or_else(|_| "local".to_string()),
+                database: env::var("SURREALDB_DOCS_DATABASE")
+                    .unwrap_or_else(|_| "documents".to_string()),
+                username: env::var("SURREALDB_DOCS_USERNAME")
+                    .or_else(|_| env::var("SURREALDB_USERNAME"))
+                    .ok()
+                    .filter(|s| !s.is_empty()),
+                password: env::var("SURREALDB_DOCS_PASSWORD")
+                    .or_else(|_| env::var("SURREALDB_PASSWORD"))
+                    .ok()
+                    .filter(|s| !s.is_empty()),
+            },
+            modal: ModalConfig {
+                ocr_endpoint: env::var("MODAL_OCR_ENDPOINT")
+                    .expect("MODAL_OCR_ENDPOINT must be set"),
+                extract_endpoint: env::var("MODAL_EXTRACT_ENDPOINT")
+                    .expect("MODAL_EXTRACT_ENDPOINT must be set"),
+                embedding_endpoint: env::var("MODAL_EMBEDDING_ENDPOINT")
+                    .expect("MODAL_EMBEDDING_ENDPOINT must be set"),
+                ocr_health_endpoint: env::var("MODAL_OCR_HEALTH_ENDPOINT")
+                    .unwrap_or_else(|_| "https://ardaglobal--ocr-health.modal.run".to_string()),
+                extract_health_endpoint: env::var("MODAL_EXTRACT_HEALTH_ENDPOINT")
+                    .unwrap_or_else(|_| "https://ardaglobal--nuextract-health.modal.run".to_string()),
+                embedding_health_endpoint: env::var("MODAL_EMBEDDING_HEALTH_ENDPOINT")
+                    .unwrap_or_else(|_| "https://ardaglobal--health.modal.run".to_string()),
             },
         })
     }
