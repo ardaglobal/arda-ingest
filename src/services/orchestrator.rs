@@ -1,8 +1,8 @@
 use crate::{
     error::AppError,
-    models::{extraction::ExtractionTemplate, pipeline::PipelineStatus},
+    models::{document_types::DocumentType, extraction::ExtractionTemplate, pipeline::PipelineStatus},
     services::{
-        document_db::DocumentDbService, modal_extract::ModalExtractClient,
+        arda_api::ArdaApiClient, document_db::DocumentDbService, modal_extract::ModalExtractClient,
         modal_ocr::ModalOcrClient, s3::S3Service, text_preprocessor::TextPreprocessor,
     },
 };
@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 /// Pipeline orchestrator coordinates the document ingestion flow
 ///
-/// Manages: S3 download → OCR processing → Text preprocessing → NuExtract → Result storage
+/// Manages: S3 download → OCR processing → Text preprocessing → NuExtract → Result storage → PostgreSQL insertion
 /// with automatic retry logic and error handling.
 #[derive(Clone)]
 pub struct PipelineOrchestrator {
@@ -20,6 +20,7 @@ pub struct PipelineOrchestrator {
     document_db: DocumentDbService,
     modal_ocr: ModalOcrClient,
     modal_extract: ModalExtractClient,
+    arda_api: ArdaApiClient,
     text_preprocessor: TextPreprocessor,
 }
 
@@ -34,6 +35,7 @@ impl PipelineOrchestrator {
         document_db: DocumentDbService,
         modal_ocr: ModalOcrClient,
         modal_extract: ModalExtractClient,
+        arda_api: ArdaApiClient,
     ) -> Self {
         info!("Initialized Pipeline Orchestrator");
         Self {
@@ -41,6 +43,7 @@ impl PipelineOrchestrator {
             document_db,
             modal_ocr,
             modal_extract,
+            arda_api,
             text_preprocessor: TextPreprocessor::new(),
         }
     }
@@ -104,20 +107,22 @@ impl PipelineOrchestrator {
     /// * `document_id` - UUID of the uploaded document
     /// * `pdf_bytes` - Raw PDF bytes
     /// * `filename` - Original filename
+    /// * `document_type` - Optional document type for schema selection
     pub async fn start_ocr_pipeline_with_bytes(
         &self,
         document_id: Uuid,
         pdf_bytes: Vec<u8>,
         filename: String,
+        document_type: Option<DocumentType>,
     ) {
         info!(
-            "Starting OCR pipeline with in-memory bytes for document {}: {} ({} bytes)",
-            document_id, filename, pdf_bytes.len()
+            "Starting OCR pipeline with in-memory bytes for document {}: {} ({} bytes, type: {:?})",
+            document_id, filename, pdf_bytes.len(), document_type
         );
 
         // Attempt OCR processing with retries
         match self
-            .process_with_retry_from_bytes(document_id, pdf_bytes, filename.clone())
+            .process_with_retry_from_bytes(document_id, pdf_bytes, filename.clone(), document_type)
             .await
         {
             Ok(_) => {
@@ -203,6 +208,7 @@ impl PipelineOrchestrator {
         document_id: Uuid,
         pdf_bytes: Vec<u8>,
         filename: String,
+        document_type: Option<DocumentType>,
     ) -> Result<(), AppError> {
         let mut retry_count = 0;
 
@@ -215,7 +221,7 @@ impl PipelineOrchestrator {
             }
 
             // Attempt OCR processing
-            match self.process_ocr_from_bytes(&document_id, &pdf_bytes, &filename).await {
+            match self.process_ocr_from_bytes(&document_id, &pdf_bytes, &filename, document_type).await {
                 Ok(_) => {
                     info!("OCR processing successful for document {}", document_id);
                     return Ok(());
@@ -277,8 +283,8 @@ impl PipelineOrchestrator {
             document_id
         );
 
-        // Process with downloaded bytes
-        self.process_ocr_from_bytes(document_id, &pdf_bytes, filename).await
+        // Process with downloaded bytes (no document_type for S3-based pipeline)
+        self.process_ocr_from_bytes(document_id, &pdf_bytes, filename, None).await
     }
 
     /// Perform OCR processing (single attempt) - uses in-memory bytes
@@ -287,6 +293,7 @@ impl PipelineOrchestrator {
         document_id: &Uuid,
         pdf_bytes: &[u8],
         filename: &str,
+        document_type: Option<DocumentType>,
     ) -> Result<(), AppError> {
         info!("Processing OCR for document {} ({} bytes)", document_id, pdf_bytes.len());
 
@@ -322,7 +329,7 @@ impl PipelineOrchestrator {
 
         // Step 4: Start extraction pipeline
         info!("Starting extraction pipeline for document {}", document_id);
-        if let Err(e) = self.process_extraction(document_id, &ocr_text).await {
+        if let Err(e) = self.process_extraction(document_id, &ocr_text, document_type).await {
             error!("Extraction pipeline failed for document {}: {}", document_id, e);
             // Don't fail the entire pipeline if extraction fails
             // We still have the OCR text stored
@@ -345,6 +352,7 @@ impl PipelineOrchestrator {
         &self,
         document_id: &Uuid,
         ocr_text: &str,
+        document_type: Option<DocumentType>,
     ) -> Result<(), AppError> {
         info!("Processing extraction for document {}", document_id);
 
@@ -374,12 +382,14 @@ impl PipelineOrchestrator {
         // Step 3: Extract structured information using NuExtract
         info!("Extracting structured data for document {}", document_id);
 
-        // Use the default template for now
-        // In the future, we could detect document type and use appropriate template
-        let template = ExtractionTemplate::default_template();
+        // Select template based on document type
+        let doc_type = document_type.unwrap_or(DocumentType::Generic);
+        info!("Using extraction template for document type: {:?}", doc_type);
+
+        let template = ExtractionTemplate::for_document_type(doc_type);
 
         let extraction_results = self.modal_extract
-            .extract_batch(&sections, &template)
+            .extract_batch_with_json_template(&sections, &template)
             .await?;
 
         info!(
@@ -388,23 +398,128 @@ impl PipelineOrchestrator {
             extraction_results.len()
         );
 
-        // Step 4: Store extraction results in database (but don't fail if DB update fails)
-        info!("Storing extraction results in database for document {}", document_id);
+        // Print extracted JSON for testing/debugging
+        info!("📊 EXTRACTED JSON (Document Type: {:?}):", doc_type);
+        info!("{}", "=".repeat(80));
+        for (i, result) in extraction_results.iter().enumerate() {
+            info!("Section {} extraction:", i + 1);
+            if let Ok(pretty_json) = serde_json::to_string_pretty(&result.extraction) {
+                info!("{}", pretty_json);
+            } else {
+                info!("{:?}", result.extraction);
+            }
+            info!("{}", "-".repeat(80));
+        }
+        info!("{}", "=".repeat(80));
+
+        // Step 4: Store extraction results in SurrealDB (but don't fail if DB update fails)
+        info!("Storing extraction results in SurrealDB for document {}", document_id);
         if let Err(e) = self.document_db
-            .store_extraction_results(document_id, extraction_results)
+            .store_extraction_results(document_id, extraction_results.clone())
             .await {
             warn!("Failed to store extraction results in DB (but extraction was successful): {}", e);
         }
 
-        // Update status to Complete (for now - later we'll add more steps)
+        // Step 5: Insert extracted data into PostgreSQL via ARDA Credit Server
+        info!("💾 Inserting extracted data into PostgreSQL for document {}", document_id);
+        if let Err(e) = self.insert_into_postgres(document_id, &extraction_results, doc_type).await {
+            error!("Failed to insert into PostgreSQL: {}", e);
+            // Update status to reflect PostgreSQL insertion failure
+            if let Err(db_err) = self.document_db
+                .record_error(
+                    document_id,
+                    format!("PostgreSQL insertion failed: {}", e),
+                    PipelineStatus::Failed,
+                )
+                .await {
+                error!("Failed to record PostgreSQL error in database: {}", db_err);
+            }
+            return Err(e);
+        }
+
+        // Update status to Complete after successful PostgreSQL insertion
         if let Err(e) = self.document_db
             .update_status(document_id, PipelineStatus::Complete)
             .await {
             warn!("Failed to update document status to Complete (continuing anyway): {}", e);
         }
 
-        info!("Extraction pipeline completed for document {}", document_id);
+        info!("✅ Extraction pipeline completed successfully for document {}", document_id);
 
+        Ok(())
+    }
+
+    /// Insert extracted data into PostgreSQL via ARDA Credit Server API
+    ///
+    /// This method transforms the extracted data into the format expected by
+    /// the ARDA Credit Server and inserts it into the appropriate PostgreSQL table
+    /// based on the document type.
+    async fn insert_into_postgres(
+        &self,
+        document_id: &Uuid,
+        extraction_results: &[crate::models::extraction::ExtractionResult],
+        document_type: DocumentType,
+    ) -> Result<(), AppError> {
+        info!(
+            "Preparing to insert extracted data into PostgreSQL (document_type: {:?})",
+            document_type
+        );
+
+        // Aggregate all extraction results into a single JSON object
+        // In a multi-section document, we may want to merge or select the best extraction
+        if extraction_results.is_empty() {
+            warn!("No extraction results to insert into PostgreSQL");
+            return Ok(());
+        }
+
+        // For now, use the first extraction result
+        // TODO: Implement proper merging strategy for multi-section documents
+        let extraction_data = &extraction_results[0].extraction;
+
+        // Log what we're about to insert
+        info!("Inserting data for document {} (type: {:?})", document_id, document_type);
+
+        // TODO: Transform GeneralExtractionSchema to document-specific API request format
+        // The challenge is that NuExtract returns GeneralExtractionSchema, but we need
+        // document-specific schemas (CreditAgreementSchema, FeeLetterSchema, etc.)
+        //
+        // Approach 1: Update modal_extract to return document-specific schemas
+        // Approach 2: Add transformation logic here to convert general -> specific
+        // Approach 3: Update extraction templates to ensure NuExtract returns correct format
+
+        info!("⚠️  PostgreSQL insertion not yet implemented");
+        info!("   Next steps:");
+        info!("   1. Transform extracted data from GeneralExtractionSchema to document-specific format");
+        info!("   2. Map to ARDA API request types (CreateCreditAgreementApiRequest, etc.)");
+        info!("   3. Call appropriate ARDA API endpoint based on document_type");
+        info!("   4. Handle API response and errors");
+
+        // Example of what the implementation should look like:
+        // match document_type {
+        //     DocumentType::CreditAgreement => {
+        //         let request = CreateCreditAgreementApiRequest {
+        //             document_id: document_id.to_string(),
+        //             // ... map other fields from extraction_data
+        //         };
+        //         self.arda_api.create_credit_agreement(request).await?;
+        //     }
+        //     DocumentType::FeeLetter => {
+        //         let request = CreateFeeLetterApiRequest { ... };
+        //         self.arda_api.create_fee_letter(request).await?;
+        //     }
+        //     // ... other document types
+        // }
+
+        // For testing, log the extracted JSON that would be inserted
+        if let Ok(json_str) = serde_json::to_string_pretty(&extraction_data) {
+            info!("📤 Data that would be sent to PostgreSQL:");
+            info!("{}", "=".repeat(80));
+            info!("{}", json_str);
+            info!("{}", "=".repeat(80));
+        }
+
+        // Temporarily return Ok to allow testing of the rest of the pipeline
+        // Change this to return an error once you're ready to enforce PostgreSQL insertion
         Ok(())
     }
 }

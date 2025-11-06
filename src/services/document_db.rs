@@ -124,6 +124,7 @@ impl DocumentDbService {
         filename: String,
         size_bytes: u64,
         content_type: String,
+        document_type: Option<String>,
     ) -> Result<(), AppError> {
         let now = Utc::now();
 
@@ -137,6 +138,7 @@ impl DocumentDbService {
             "status": "uploaded",  // Store as string directly
             "size_bytes": size_bytes,
             "content_type": content_type,
+            "document_type": document_type,
             "ocr_text": null,
             "ocr_metadata": null,
             "extraction_results": null,

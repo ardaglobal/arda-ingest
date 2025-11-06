@@ -50,10 +50,53 @@ impl S3Service {
         let s3_config = s3_config_builder.build();
         let client = Client::from_conf(s3_config);
 
+        // Validate ARN if provided
+        if let Some(arn) = &config.bucket_arn {
+            Self::validate_bucket_arn(&config.bucket_name, arn);
+        }
+
+        info!(
+            "S3 service initialized: bucket={}, region={}, arn={}",
+            config.bucket_name,
+            config.region,
+            config.bucket_arn.as_deref().unwrap_or("not provided")
+        );
+
         Ok(Self {
             client,
             bucket_name: config.bucket_name,
         })
+    }
+
+    /// Validate that the ARN matches the bucket name
+    ///
+    /// ARN format: arn:aws:s3:::bucket-name
+    fn validate_bucket_arn(bucket_name: &str, arn: &str) {
+        // Parse ARN: arn:aws:s3:::bucket-name
+        let parts: Vec<&str> = arn.split(':').collect();
+
+        if parts.len() != 6 {
+            tracing::warn!(
+                "⚠️  Invalid S3 ARN format: '{}' (expected format: arn:aws:s3:::bucket-name)",
+                arn
+            );
+            return;
+        }
+
+        let arn_bucket_name = parts[5];
+
+        if arn_bucket_name != bucket_name {
+            tracing::warn!(
+                "⚠️  S3 ARN bucket name mismatch! ARN says '{}', but S3_BUCKET_NAME is '{}'",
+                arn_bucket_name,
+                bucket_name
+            );
+        } else {
+            info!(
+                "✅ S3 ARN validated: {} matches bucket name",
+                arn
+            );
+        }
     }
 
     /// Upload a file to S3 asynchronously

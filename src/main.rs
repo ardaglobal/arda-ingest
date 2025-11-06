@@ -28,6 +28,7 @@ use crate::{
         upload::upload_document,
     },
     services::{
+        arda_api::ArdaApiClient,
         document_db::DocumentDbService,
         modal_extract::ModalExtractClient,
         modal_heartbeat::ModalHeartbeatService,
@@ -108,6 +109,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let modal_extract = ModalExtractClient::new(config.modal.clone());
     info!("Modal NuExtract client initialized");
 
+    // Initialize ARDA Credit Server API client
+    let arda_api = ArdaApiClient::new(config.arda_api.clone());
+    info!("ARDA Credit Server API client initialized");
+
     // Initialize Modal heartbeat service to keep serverless functions warm
     let modal_heartbeat = ModalHeartbeatService::new(config.modal.clone());
     info!("Modal heartbeat service initialized");
@@ -129,6 +134,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         document_db.clone(),
         modal_ocr.clone(),
         modal_extract.clone(),
+        arda_api.clone(),
     );
     info!("Pipeline orchestrator initialized");
 
@@ -138,6 +144,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         document_db,
         modal_ocr,
         modal_extract,
+        arda_api,
         orchestrator,
     ));
     info!("Application state initialized");

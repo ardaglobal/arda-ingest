@@ -1,6 +1,6 @@
 use crate::services::{
-    document_db::DocumentDbService, modal_extract::ModalExtractClient, modal_ocr::ModalOcrClient,
-    orchestrator::PipelineOrchestrator, s3::S3Service,
+    arda_api::ArdaApiClient, document_db::DocumentDbService, modal_extract::ModalExtractClient,
+    modal_ocr::ModalOcrClient, orchestrator::PipelineOrchestrator, s3::S3Service,
 };
 
 /// Centralized application state shared across all routes
@@ -21,6 +21,9 @@ pub struct AppState {
     /// Modal NuExtract client for structured extraction
     pub modal_extract: ModalExtractClient,
 
+    /// ARDA Credit Server API client for PostgreSQL insertion
+    pub arda_api: ArdaApiClient,
+
     /// Pipeline orchestrator for coordinating OCR and extraction workflow
     pub orchestrator: PipelineOrchestrator,
 }
@@ -32,6 +35,7 @@ impl AppState {
         document_db: DocumentDbService,
         modal_ocr: ModalOcrClient,
         modal_extract: ModalExtractClient,
+        arda_api: ArdaApiClient,
         orchestrator: PipelineOrchestrator,
     ) -> Self {
         Self {
@@ -39,6 +43,7 @@ impl AppState {
             document_db,
             modal_ocr,
             modal_extract,
+            arda_api,
             orchestrator,
         }
     }

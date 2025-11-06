@@ -10,6 +10,7 @@ use tracing::{error, info, warn};
 use crate::{
     error::AppError,
     models::document::{DocumentMetadata, DocumentResponse, DocumentStatus},
+    models::document_types::DocumentType,
     state::AppState,
 };
 
@@ -40,6 +41,7 @@ pub async fn upload_document(
     let mut file_data: Option<Vec<u8>> = None;
     let mut filename: Option<String> = None;
     let mut content_type: Option<String> = None;
+    let mut document_type: Option<DocumentType> = None;
 
     // Parse multipart form data
     while let Some(field) = multipart
@@ -78,6 +80,23 @@ pub async fn upload_document(
 
                 file_data = Some(data);
             }
+            "document_type" => {
+                let doc_type_str = field
+                    .text()
+                    .await
+                    .map_err(|e| {
+                        AppError::InvalidFile(format!("Failed to read document_type: {}", e))
+                    })?;
+
+                // Parse document type from string
+                if !doc_type_str.is_empty() {
+                    document_type = DocumentType::from_str(&doc_type_str);
+                    if document_type.is_none() {
+                        warn!("Invalid document_type '{}', will use Generic", doc_type_str);
+                        document_type = Some(DocumentType::Generic);
+                    }
+                }
+            }
             _ => {
                 warn!("Unexpected field: {}", field_name);
             }
@@ -95,9 +114,12 @@ pub async fn upload_document(
     // Create document metadata
     let doc_metadata = DocumentMetadata::new(filename, content_type, file_data);
 
+    // Use Generic as default if no document_type specified
+    let document_type = document_type.unwrap_or(DocumentType::Generic);
+
     info!(
-        "Document accepted: id={}, filename={}, size={} bytes",
-        doc_metadata.id, doc_metadata.filename, doc_metadata.size_bytes
+        "Document accepted: id={}, filename={}, size={} bytes, type={:?}",
+        doc_metadata.id, doc_metadata.filename, doc_metadata.size_bytes, document_type
     );
 
     // Prepare response immediately
@@ -111,6 +133,7 @@ pub async fn upload_document(
     let content_type_clone = doc_metadata.content_type.clone();
     let data_bytes = Bytes::from(doc_metadata.data);
     let state_clone = state.clone();
+    let document_type_clone = document_type;
 
     tokio::spawn(async move {
         info!("Starting background processing for document: {}", doc_id);
@@ -124,6 +147,7 @@ pub async fn upload_document(
                 filename_clone.clone(),
                 size_bytes,
                 content_type_clone.clone(),
+                Some(document_type_clone.as_str().to_string()),
             )
             .await
         {
@@ -153,11 +177,11 @@ pub async fn upload_document(
         };
 
         // Step 3: Start OCR pipeline regardless of S3 status
-        // Pass the in-memory bytes to orchestrator for OCR processing
-        info!("Starting OCR pipeline for document: {} (S3: {})", doc_id, if s3_uploaded { "uploaded" } else { "skipped" });
+        // Pass the in-memory bytes and document_type to orchestrator for OCR processing
+        info!("Starting OCR pipeline for document: {} (S3: {}, type: {:?})", doc_id, if s3_uploaded { "uploaded" } else { "skipped" }, document_type_clone);
         state_clone
             .orchestrator
-            .start_ocr_pipeline_with_bytes(doc_id, data_bytes.to_vec(), filename_clone)
+            .start_ocr_pipeline_with_bytes(doc_id, data_bytes.to_vec(), filename_clone, Some(document_type_clone))
             .await;
     });
 
@@ -171,4 +195,8 @@ struct MultipartFormData {
     /// The document file to upload
     #[schema(format = "binary")]
     file: String,
+
+    /// Optional document type (credit_agreement, fee_letter, security_agreement, guaranty, assignment, participation, legal_opinion, or generic)
+    /// If not provided, defaults to generic
+    document_type: Option<String>,
 }
