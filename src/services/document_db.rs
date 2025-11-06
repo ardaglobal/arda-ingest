@@ -28,7 +28,8 @@ pub struct DocumentDbService {
 /// Document record stored in SurrealDB
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DocumentRecord {
-    /// Document UUID
+    /// Document UUID (skip during deserialization as SurrealDB returns it as a Thing)
+    #[serde(skip_deserializing)]
     pub id: String,
 
     /// S3 key where document is stored
@@ -132,7 +133,6 @@ impl DocumentDbService {
 
         // Create as JSON object - json! macro handles enum serialization correctly
         let record_json = serde_json::json!({
-            "id": id.to_string(),
             "s3_key": s3_key,
             "filename": filename,
             "status": "uploaded",  // Store as string directly
@@ -144,14 +144,15 @@ impl DocumentDbService {
             "extraction_results": null,
             "error_message": null,
             "retry_count": 0,
-            "created_at": now,
-            "updated_at": now,
+            "created_at": now.to_rfc3339(),
+            "updated_at": now.to_rfc3339(),
         });
 
-        // Use serde_json::Value to avoid deserialization issues with SurrealDB Thing type
+        // Use direct query to avoid deserialization issues
         self.db
-            .create::<Option<serde_json::Value>>(("documents", id.to_string().as_str()))
-            .content(record_json)
+            .query("CREATE type::thing('documents', $id) CONTENT $data")
+            .bind(("id", id.to_string()))
+            .bind(("data", record_json))
             .await
             .map_err(|e| {
                 error!("Failed to create document record: {}", e);
@@ -183,13 +184,12 @@ impl DocumentDbService {
             PipelineStatus::Failed => "failed",
         };
 
-        // Use serde_json::Value to avoid deserialization issues with SurrealDB Thing type
+        // Use direct query to avoid deserialization issues
         self.db
-            .update::<Option<serde_json::Value>>(("documents", id.to_string().as_str()))
-            .merge(serde_json::json!({
-                "status": status_str,
-                "updated_at": Utc::now()
-            }))
+            .query("UPDATE type::thing('documents', $id) MERGE { status: $status, updated_at: $updated_at }")
+            .bind(("id", id.to_string()))
+            .bind(("status", status_str))
+            .bind(("updated_at", Utc::now().to_rfc3339()))
             .await
             .map_err(|e| {
                 error!("Failed to update document status: {}", e);
@@ -207,15 +207,13 @@ impl DocumentDbService {
     ) -> Result<(), AppError> {
         info!("Storing OCR results for document {}", id);
 
-        // Use serde_json::Value to avoid deserialization issues with SurrealDB Thing type
+        // Use direct query to avoid deserialization issues
         self.db
-            .update::<Option<serde_json::Value>>(("documents", id.to_string().as_str()))
-            .merge(serde_json::json!({
-                "status": "ocr_complete",
-                "ocr_text": ocr_result.text,
-                "ocr_metadata": ocr_result.metadata,
-                "updated_at": Utc::now()
-            }))
+            .query("UPDATE type::thing('documents', $id) MERGE { status: 'ocr_complete', ocr_text: $text, ocr_metadata: $metadata, updated_at: $updated_at }")
+            .bind(("id", id.to_string()))
+            .bind(("text", ocr_result.text))
+            .bind(("metadata", serde_json::to_value(ocr_result.metadata).unwrap_or(serde_json::Value::Null)))
+            .bind(("updated_at", Utc::now().to_rfc3339()))
             .await
             .map_err(|e| {
                 error!("Failed to store OCR results: {}", e);
@@ -233,13 +231,12 @@ impl DocumentDbService {
     ) -> Result<(), AppError> {
         info!("Storing extraction results for document {}", id);
 
-        // Use serde_json::Value to avoid deserialization issues with SurrealDB Thing type
+        // Use direct query to avoid deserialization issues
         self.db
-            .update::<Option<serde_json::Value>>(("documents", id.to_string().as_str()))
-            .merge(serde_json::json!({
-                "extraction_results": extraction_results,
-                "updated_at": Utc::now()
-            }))
+            .query("UPDATE type::thing('documents', $id) MERGE { extraction_results: $results, updated_at: $updated_at }")
+            .bind(("id", id.to_string()))
+            .bind(("results", serde_json::to_value(extraction_results).unwrap_or(serde_json::Value::Null)))
+            .bind(("updated_at", Utc::now().to_rfc3339()))
             .await
             .map_err(|e| {
                 error!("Failed to store extraction results: {}", e);
@@ -272,14 +269,13 @@ impl DocumentDbService {
             PipelineStatus::Failed => "failed",
         };
 
-        // Use serde_json::Value to avoid deserialization issues with SurrealDB Thing type
+        // Use direct query to avoid deserialization issues
         self.db
-            .update::<Option<serde_json::Value>>(("documents", id.to_string().as_str()))
-            .merge(serde_json::json!({
-                "status": status_str,
-                "error_message": error_message,
-                "updated_at": Utc::now()
-            }))
+            .query("UPDATE type::thing('documents', $id) MERGE { status: $status, error_message: $error, updated_at: $updated_at }")
+            .bind(("id", id.to_string()))
+            .bind(("status", status_str))
+            .bind(("error", error_message))
+            .bind(("updated_at", Utc::now().to_rfc3339()))
             .await
             .map_err(|e| {
                 error!("Failed to record error: {}", e);
@@ -293,25 +289,32 @@ impl DocumentDbService {
     pub async fn increment_retry_count(&self, id: &Uuid) -> Result<u32, AppError> {
         debug!("Incrementing retry count for document {}", id);
 
-        // Get current record
-        let record: Option<DocumentRecord> = self
+        // Get current retry count using a query
+        let mut result = self
             .db
-            .select(("documents", id.to_string().as_str()))
+            .query("SELECT retry_count FROM type::thing('documents', $id)")
+            .bind(("id", id.to_string()))
             .await
             .map_err(|e| {
                 error!("Failed to get document record: {}", e);
                 AppError::InternalError(format!("Database query failed: {}", e))
             })?;
 
-        let new_count = record.map(|r| r.retry_count + 1).unwrap_or(1);
+        let records: Vec<serde_json::Value> = result.take(0).unwrap_or_default();
+        let current_count: u32 = records
+            .first()
+            .and_then(|r| r.get("retry_count"))
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0) as u32;
 
-        // Use serde_json::Value to avoid deserialization issues with SurrealDB Thing type
+        let new_count = current_count + 1;
+
+        // Update with new count
         self.db
-            .update::<Option<serde_json::Value>>(("documents", id.to_string().as_str()))
-            .merge(serde_json::json!({
-                "retry_count": new_count,
-                "updated_at": Utc::now()
-            }))
+            .query("UPDATE type::thing('documents', $id) MERGE { retry_count: $count, updated_at: $updated_at }")
+            .bind(("id", id.to_string()))
+            .bind(("count", new_count))
+            .bind(("updated_at", Utc::now().to_rfc3339()))
             .await
             .map_err(|e| {
                 error!("Failed to increment retry count: {}", e);
@@ -325,7 +328,7 @@ impl DocumentDbService {
     pub async fn get_document(&self, id: &Uuid) -> Result<Option<DocumentRecord>, AppError> {
         debug!("Retrieving document record: {}", id);
 
-        let record: Option<DocumentRecord> = self
+        let mut record: Option<DocumentRecord> = self
             .db
             .select(("documents", id.to_string().as_str()))
             .await
@@ -333,6 +336,11 @@ impl DocumentDbService {
                 error!("Failed to get document record: {}", e);
                 AppError::InternalError(format!("Database query failed: {}", e))
             })?;
+
+        // Manually set the id since we skip it during deserialization
+        if let Some(ref mut r) = record {
+            r.id = id.to_string();
+        }
 
         Ok(record)
     }
@@ -358,9 +366,10 @@ impl DocumentDbService {
             PipelineStatus::Failed => "failed",
         };
 
+        // Query and get results as JSON values to extract id manually
         let mut result = self
             .db
-            .query("SELECT * FROM documents WHERE status = $status")
+            .query("SELECT *, meta::id(id) as doc_id FROM documents WHERE status = $status")
             .bind(("status", status_str))
             .await
             .map_err(|e| {
@@ -368,10 +377,27 @@ impl DocumentDbService {
                 AppError::InternalError(format!("Database query failed: {}", e))
             })?;
 
-        let documents: Vec<DocumentRecord> = result.take(0).map_err(|e| {
+        let raw_documents: Vec<serde_json::Value> = result.take(0).map_err(|e| {
             error!("Failed to parse query results: {}", e);
             AppError::InternalError(format!("Database result parsing failed: {}", e))
         })?;
+
+        // Convert JSON values to DocumentRecord, extracting the id from doc_id field
+        let mut documents = Vec::new();
+        for mut doc in raw_documents {
+            // Extract the string id from the doc_id field
+            if let Some(doc_id) = doc.get("doc_id").and_then(|v| v.as_str()) {
+                doc["id"] = serde_json::json!(doc_id);
+            }
+
+            // Now deserialize to DocumentRecord
+            let record: DocumentRecord = serde_json::from_value(doc).map_err(|e| {
+                error!("Failed to deserialize document record: {}", e);
+                AppError::InternalError(format!("Document deserialization failed: {}", e))
+            })?;
+
+            documents.push(record);
+        }
 
         Ok(documents)
     }
