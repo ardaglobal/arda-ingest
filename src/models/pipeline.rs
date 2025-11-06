@@ -88,8 +88,8 @@ pub struct DocumentStatusResponse {
     /// Document ID
     pub id: String,
 
-    /// Current pipeline status
-    pub status: PipelineStatus,
+    /// Current pipeline status (as string, e.g., "ocr_processing", "sectioning", "complete")
+    pub status: String,
 
     /// S3 key where document is stored
     pub s3_key: String,

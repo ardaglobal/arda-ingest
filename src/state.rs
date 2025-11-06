@@ -1,6 +1,6 @@
 use crate::services::{
-    document_db::DocumentDbService, modal_ocr::ModalOcrClient, orchestrator::PipelineOrchestrator,
-    s3::S3Service,
+    document_db::DocumentDbService, modal_extract::ModalExtractClient, modal_ocr::ModalOcrClient,
+    orchestrator::PipelineOrchestrator, s3::S3Service,
 };
 
 /// Centralized application state shared across all routes
@@ -18,7 +18,10 @@ pub struct AppState {
     /// Modal OCR client for text extraction
     pub modal_ocr: ModalOcrClient,
 
-    /// Pipeline orchestrator for coordinating OCR workflow
+    /// Modal NuExtract client for structured extraction
+    pub modal_extract: ModalExtractClient,
+
+    /// Pipeline orchestrator for coordinating OCR and extraction workflow
     pub orchestrator: PipelineOrchestrator,
 }
 
@@ -28,12 +31,14 @@ impl AppState {
         s3_service: S3Service,
         document_db: DocumentDbService,
         modal_ocr: ModalOcrClient,
+        modal_extract: ModalExtractClient,
         orchestrator: PipelineOrchestrator,
     ) -> Self {
         Self {
             s3_service,
             document_db,
             modal_ocr,
+            modal_extract,
             orchestrator,
         }
     }

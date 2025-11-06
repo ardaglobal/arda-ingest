@@ -29,6 +29,7 @@ use crate::{
     },
     services::{
         document_db::DocumentDbService,
+        modal_extract::ModalExtractClient,
         modal_heartbeat::ModalHeartbeatService,
         modal_ocr::ModalOcrClient,
         orchestrator::PipelineOrchestrator,
@@ -103,6 +104,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let modal_ocr = ModalOcrClient::new(config.modal.clone());
     info!("Modal OCR client initialized");
 
+    // Initialize Modal NuExtract client
+    let modal_extract = ModalExtractClient::new(config.modal.clone());
+    info!("Modal NuExtract client initialized");
+
     // Initialize Modal heartbeat service to keep serverless functions warm
     let modal_heartbeat = ModalHeartbeatService::new(config.modal.clone());
     info!("Modal heartbeat service initialized");
@@ -123,6 +128,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         s3_service.clone(),
         document_db.clone(),
         modal_ocr.clone(),
+        modal_extract.clone(),
     );
     info!("Pipeline orchestrator initialized");
 
@@ -131,6 +137,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         s3_service,
         document_db,
         modal_ocr,
+        modal_extract,
         orchestrator,
     ));
     info!("Application state initialized");

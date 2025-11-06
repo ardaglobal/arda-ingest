@@ -1,7 +1,10 @@
 use crate::{
     error::AppError,
-    models::pipeline::PipelineStatus,
-    services::{document_db::DocumentDbService, modal_ocr::ModalOcrClient, s3::S3Service},
+    models::{extraction::ExtractionTemplate, pipeline::PipelineStatus},
+    services::{
+        document_db::DocumentDbService, modal_extract::ModalExtractClient,
+        modal_ocr::ModalOcrClient, s3::S3Service, text_preprocessor::TextPreprocessor,
+    },
 };
 use std::time::Duration;
 use tracing::{error, info, warn};
@@ -9,13 +12,15 @@ use uuid::Uuid;
 
 /// Pipeline orchestrator coordinates the document ingestion flow
 ///
-/// Manages: S3 download → OCR processing → Result storage
+/// Manages: S3 download → OCR processing → Text preprocessing → NuExtract → Result storage
 /// with automatic retry logic and error handling.
 #[derive(Clone)]
 pub struct PipelineOrchestrator {
     s3_service: S3Service,
     document_db: DocumentDbService,
     modal_ocr: ModalOcrClient,
+    modal_extract: ModalExtractClient,
+    text_preprocessor: TextPreprocessor,
 }
 
 /// Retry configuration
@@ -28,12 +33,15 @@ impl PipelineOrchestrator {
         s3_service: S3Service,
         document_db: DocumentDbService,
         modal_ocr: ModalOcrClient,
+        modal_extract: ModalExtractClient,
     ) -> Self {
         info!("Initialized Pipeline Orchestrator");
         Self {
             s3_service,
             document_db,
             modal_ocr,
+            modal_extract,
+            text_preprocessor: TextPreprocessor::new(),
         }
     }
 
@@ -303,6 +311,7 @@ impl PipelineOrchestrator {
 
         // Step 3: Store OCR results in database (but don't fail if DB update fails)
         info!("Storing OCR results in database for document {}", document_id);
+        let ocr_text = ocr_result.text.clone();
         if let Err(e) = self.document_db
             .store_ocr_results(document_id, ocr_result)
             .await {
@@ -310,6 +319,91 @@ impl PipelineOrchestrator {
         }
 
         info!("OCR pipeline step completed for document {}", document_id);
+
+        // Step 4: Start extraction pipeline
+        info!("Starting extraction pipeline for document {}", document_id);
+        if let Err(e) = self.process_extraction(document_id, &ocr_text).await {
+            error!("Extraction pipeline failed for document {}: {}", document_id, e);
+            // Don't fail the entire pipeline if extraction fails
+            // We still have the OCR text stored
+            if let Err(db_err) = self.document_db
+                .record_error(
+                    document_id,
+                    format!("Extraction failed: {}", e),
+                    PipelineStatus::Failed,
+                )
+                .await {
+                error!("Failed to record extraction error in database: {}", db_err);
+            }
+        }
+
+        Ok(())
+    }
+
+    /// Process extraction from OCR text
+    async fn process_extraction(
+        &self,
+        document_id: &Uuid,
+        ocr_text: &str,
+    ) -> Result<(), AppError> {
+        info!("Processing extraction for document {}", document_id);
+
+        // Update status to Sectioning (but don't fail if DB update fails)
+        if let Err(e) = self.document_db
+            .update_status(document_id, PipelineStatus::Sectioning)
+            .await {
+            warn!("Failed to update document status to Sectioning (continuing anyway): {}", e);
+        }
+
+        // Step 1: Preprocess OCR text
+        info!("Preprocessing OCR text for document {}", document_id);
+        let cleaned_text = self.text_preprocessor.preprocess(ocr_text);
+
+        // Step 2: Split into sections
+        info!("Splitting text into sections for document {}", document_id);
+        let sections = self.text_preprocessor.split_into_sections(&cleaned_text);
+        info!("Split into {} sections for document {}", sections.len(), document_id);
+
+        // Update status to Extracting (but don't fail if DB update fails)
+        if let Err(e) = self.document_db
+            .update_status(document_id, PipelineStatus::Extracting)
+            .await {
+            warn!("Failed to update document status to Extracting (continuing anyway): {}", e);
+        }
+
+        // Step 3: Extract structured information using NuExtract
+        info!("Extracting structured data for document {}", document_id);
+
+        // Use the default template for now
+        // In the future, we could detect document type and use appropriate template
+        let template = ExtractionTemplate::default_template();
+
+        let extraction_results = self.modal_extract
+            .extract_batch(&sections, &template)
+            .await?;
+
+        info!(
+            "Extraction completed for document {}: {} sections processed",
+            document_id,
+            extraction_results.len()
+        );
+
+        // Step 4: Store extraction results in database (but don't fail if DB update fails)
+        info!("Storing extraction results in database for document {}", document_id);
+        if let Err(e) = self.document_db
+            .store_extraction_results(document_id, extraction_results)
+            .await {
+            warn!("Failed to store extraction results in DB (but extraction was successful): {}", e);
+        }
+
+        // Update status to Complete (for now - later we'll add more steps)
+        if let Err(e) = self.document_db
+            .update_status(document_id, PipelineStatus::Complete)
+            .await {
+            warn!("Failed to update document status to Complete (continuing anyway): {}", e);
+        }
+
+        info!("Extraction pipeline completed for document {}", document_id);
 
         Ok(())
     }

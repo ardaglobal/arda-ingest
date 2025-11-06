@@ -1,7 +1,10 @@
 use crate::{
     config::SurrealDbConfig,
     error::AppError,
-    models::pipeline::{OcrMetadata, OcrResult, PipelineStatus},
+    models::{
+        extraction::ExtractionResult,
+        pipeline::{OcrMetadata, OcrResult, PipelineStatus},
+    },
 };
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -34,8 +37,8 @@ pub struct DocumentRecord {
     /// Original filename
     pub filename: String,
 
-    /// Current pipeline status
-    pub status: PipelineStatus,
+    /// Current pipeline status (stored as string in DB)
+    pub status: String,
 
     /// File size in bytes
     pub size_bytes: u64,
@@ -48,6 +51,9 @@ pub struct DocumentRecord {
 
     /// OCR metadata (if OCR complete)
     pub ocr_metadata: Option<OcrMetadata>,
+
+    /// Extraction results (if extraction complete)
+    pub extraction_results: Option<Vec<ExtractionResult>>,
 
     /// Error message if processing failed
     pub error_message: Option<String>,
@@ -133,6 +139,7 @@ impl DocumentDbService {
             "content_type": content_type,
             "ocr_text": null,
             "ocr_metadata": null,
+            "extraction_results": null,
             "error_message": null,
             "retry_count": 0,
             "created_at": now,
@@ -210,6 +217,30 @@ impl DocumentDbService {
             .await
             .map_err(|e| {
                 error!("Failed to store OCR results: {}", e);
+                AppError::InternalError(format!("Database update failed: {}", e))
+            })?;
+
+        Ok(())
+    }
+
+    /// Store extraction results
+    pub async fn store_extraction_results(
+        &self,
+        id: &Uuid,
+        extraction_results: Vec<ExtractionResult>,
+    ) -> Result<(), AppError> {
+        info!("Storing extraction results for document {}", id);
+
+        // Use serde_json::Value to avoid deserialization issues with SurrealDB Thing type
+        self.db
+            .update::<Option<serde_json::Value>>(("documents", id.to_string().as_str()))
+            .merge(serde_json::json!({
+                "extraction_results": extraction_results,
+                "updated_at": Utc::now()
+            }))
+            .await
+            .map_err(|e| {
+                error!("Failed to store extraction results: {}", e);
                 AppError::InternalError(format!("Database update failed: {}", e))
             })?;
 

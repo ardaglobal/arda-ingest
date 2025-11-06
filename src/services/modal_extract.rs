@@ -1,0 +1,358 @@
+use crate::{
+    config::ModalConfig,
+    error::AppError,
+    models::extraction::{ExtractionMetadata, ExtractionResult, ExtractionTemplate, GeneralExtractionSchema},
+};
+use reqwest::{Client, StatusCode};
+use serde::{Deserialize, Serialize};
+use tracing::{debug, error, info, warn};
+
+/// Modal NuExtract client for structured semantic extraction
+///
+/// Calls the Modal-hosted NuExtract model to extract structured
+/// information from preprocessed text based on a provided schema.
+#[derive(Clone)]
+pub struct ModalExtractClient {
+    client: Client,
+    extract_endpoint: String,
+}
+
+/// Request payload for NuExtract endpoint
+#[derive(Debug, Serialize)]
+struct ExtractRequest {
+    /// Text to extract information from
+    text: String,
+
+    /// JSON schema template defining extraction structure
+    template: serde_json::Value,
+}
+
+/// Response from NuExtract endpoint
+#[derive(Debug, Deserialize)]
+struct ExtractResponse {
+    /// Extracted structured data (matches schema structure)
+    extracted_data: serde_json::Value,
+
+    /// Model name/version
+    #[serde(default)]
+    model: Option<String>,
+
+    /// Processing time in milliseconds
+    #[serde(default)]
+    processing_time_ms: Option<f64>,
+
+    /// Success flag
+    #[serde(default)]
+    success: bool,
+
+    /// Backend used (e.g., "vLLM")
+    #[serde(default)]
+    backend: Option<String>,
+
+    /// Error message if success=false
+    #[serde(default)]
+    error: Option<String>,
+}
+
+impl ModalExtractClient {
+    /// Create a new Modal NuExtract client
+    pub fn new(config: ModalConfig) -> Self {
+        let client = Client::builder()
+            .timeout(std::time::Duration::from_secs(120)) // 2 minutes for extraction
+            .build()
+            .expect("Failed to build HTTP client");
+
+        info!("Initialized Modal NuExtract client: {}", config.extract_endpoint);
+
+        Self {
+            client,
+            extract_endpoint: config.extract_endpoint,
+        }
+    }
+
+    /// Extract structured information from text using NuExtract
+    ///
+    /// # Arguments
+    /// * `text` - Preprocessed text to extract from
+    /// * `template` - Extraction schema template (defines what to extract)
+    ///
+    /// # Returns
+    /// ExtractionResult with structured data matching the template
+    pub async fn extract(
+        &self,
+        text: &str,
+        template: &ExtractionTemplate,
+    ) -> Result<ExtractionResult, AppError> {
+        info!(
+            "Extracting structured data from text ({} characters)",
+            text.len()
+        );
+
+        debug!("Using extraction template: {:?}", template);
+
+        // Serialize template to JSON
+        let schema = serde_json::to_value(template).map_err(|e| {
+            error!("Failed to serialize extraction template: {}", e);
+            AppError::InternalError(format!("Template serialization failed: {}", e))
+        })?;
+
+        // Create request payload
+        let request_payload = ExtractRequest {
+            text: text.to_string(),
+            template: schema,
+        };
+
+        debug!("Sending POST request to Modal NuExtract endpoint");
+
+        // Send request to Modal NuExtract endpoint
+        let response = self
+            .client
+            .post(&self.extract_endpoint)
+            .header("Content-Type", "application/json")
+            .json(&request_payload)
+            .send()
+            .await
+            .map_err(|e| {
+                error!("Failed to send extract request to {}: {}", self.extract_endpoint, e);
+                AppError::ExternalApiError(format!("Modal NuExtract request failed: {}", e))
+            })?;
+
+        let status = response.status();
+        debug!("Received response from Modal NuExtract: status={}", status);
+
+        match status {
+            StatusCode::OK => {
+                debug!("Extraction request successful");
+
+                // Get raw response text first for debugging
+                let response_text = response.text().await.map_err(|e| {
+                    error!("Failed to read response body: {}", e);
+                    AppError::ExternalApiError(format!("Failed to read NuExtract response: {}", e))
+                })?;
+
+                info!("NuExtract raw response text:");
+                info!("{}", "=".repeat(80));
+                info!("{}", response_text);
+                info!("{}", "=".repeat(80));
+
+                // Try to parse the response
+                let extract_response: ExtractResponse = serde_json::from_str(&response_text)
+                    .map_err(|e| {
+                        error!("Failed to parse extract response: {}", e);
+                        error!("Response text was: {}", response_text);
+                        AppError::ExternalApiError(format!(
+                            "Failed to parse Modal NuExtract response: {}",
+                            e
+                        ))
+                    })?;
+
+                // Handle the extracted_data field which may be direct JSON or contain raw_output string
+                let extracted_json = if let Some(raw_output) = extract_response.extracted_data.get("raw_output") {
+                    // If there's a raw_output field, parse it as JSON
+                    let raw_str = raw_output.as_str().ok_or_else(|| {
+                        AppError::ExternalApiError("raw_output is not a string".to_string())
+                    })?;
+                    // Remove the trailing <| token if present
+                    let cleaned = raw_str.trim_end_matches("<|");
+                    serde_json::from_str(cleaned).map_err(|e| {
+                        error!("Failed to parse raw_output JSON: {}", e);
+                        AppError::ExternalApiError(format!("Failed to parse raw_output: {}", e))
+                    })?
+                } else {
+                    // Otherwise use extracted_data directly
+                    extract_response.extracted_data.clone()
+                };
+
+                // Log the raw extraction response for debugging
+                info!("NuExtract extracted data:");
+                info!("{}", "=".repeat(80));
+                if let Ok(pretty_json) = serde_json::to_string_pretty(&extracted_json) {
+                    info!("{}", pretty_json);
+                } else {
+                    info!("{:?}", extracted_json);
+                }
+                info!("{}", "=".repeat(80));
+
+                // Parse the extraction result into our typed structure
+                let extraction: GeneralExtractionSchema =
+                    serde_json::from_value(extracted_json).map_err(|e| {
+                        warn!("Failed to parse extraction into typed schema, using raw value: {}", e);
+                        // If parsing fails, we'll return it as additional_fields
+                        // This is a fallback - ideally the schema should match
+                        AppError::ValidationError(format!("Extraction schema mismatch: {}", e))
+                    })?;
+
+                info!(
+                    "Extraction completed: {} parties, {} financial terms, {} responsibilities extracted",
+                    extraction.parties.len(),
+                    extraction.financial_terms.len(),
+                    extraction.responsibilities.len()
+                );
+
+                // Log metadata
+                if let Some(model) = &extract_response.model {
+                    info!("Model: {}", model);
+                }
+                if let Some(processing_time) = extract_response.processing_time_ms {
+                    info!("Processing time: {:.2}ms", processing_time);
+                }
+                if let Some(backend) = &extract_response.backend {
+                    info!("Backend: {}", backend);
+                }
+
+                Ok(ExtractionResult {
+                    extraction,
+                    source_text: text.to_string(),
+                    metadata: ExtractionMetadata {
+                        model_version: extract_response.model,
+                        processing_time_ms: extract_response.processing_time_ms,
+                        confidence: None, // NuExtract doesn't provide confidence scores
+                        warnings: Vec::new(), // No warnings in this response format
+                    },
+                })
+            }
+            StatusCode::BAD_REQUEST => {
+                let error_text = response.text().await.unwrap_or_default();
+                error!("Extract bad request (400): {}", error_text);
+                Err(AppError::ValidationError(format!(
+                    "Invalid extraction request: {}",
+                    error_text
+                )))
+            }
+            StatusCode::UNAUTHORIZED => {
+                let error_text = response.text().await.unwrap_or_default();
+                error!("Extract unauthorized (401): {}", error_text);
+                Err(AppError::ExternalApiError(
+                    "Unauthorized: Check Modal API key".to_string(),
+                ))
+            }
+            StatusCode::INTERNAL_SERVER_ERROR => {
+                let error_text = response.text().await.unwrap_or_default();
+                error!("Extract server error (500): {}", error_text);
+                Err(AppError::ExternalApiError(format!(
+                    "Modal NuExtract server error (500): {}",
+                    error_text
+                )))
+            }
+            _ => {
+                let error_text = response.text().await.unwrap_or_default();
+                error!("Unexpected extract response status {}: {}", status, error_text);
+                Err(AppError::ExternalApiError(format!(
+                    "Unexpected response status {}: {}",
+                    status, error_text
+                )))
+            }
+        }
+    }
+
+    /// Extract structured information from multiple text sections in batch
+    ///
+    /// Processes each section independently and aggregates results.
+    ///
+    /// # Arguments
+    /// * `sections` - Vector of preprocessed text sections
+    /// * `template` - Extraction schema template
+    ///
+    /// # Returns
+    /// Vector of ExtractionResults, one per section
+    pub async fn extract_batch(
+        &self,
+        sections: &[String],
+        template: &ExtractionTemplate,
+    ) -> Result<Vec<ExtractionResult>, AppError> {
+        info!("Batch extracting from {} sections", sections.len());
+
+        let mut results = Vec::new();
+
+        for (i, section) in sections.iter().enumerate() {
+            debug!("Processing section {}/{}", i + 1, sections.len());
+
+            match self.extract(section, template).await {
+                Ok(result) => {
+                    results.push(result);
+                }
+                Err(e) => {
+                    warn!("Failed to extract section {}: {}", i + 1, e);
+                    // Continue with other sections even if one fails
+                    // We could make this configurable (fail fast vs. best effort)
+                }
+            }
+        }
+
+        if results.is_empty() {
+            error!("All extraction attempts failed");
+            return Err(AppError::ExternalApiError(
+                "All extraction attempts failed".to_string(),
+            ));
+        }
+
+        info!(
+            "Batch extraction completed: {}/{} sections successful",
+            results.len(),
+            sections.len()
+        );
+
+        Ok(results)
+    }
+
+    /// Health check for NuExtract endpoint
+    pub async fn health_check(&self) -> Result<(), AppError> {
+        debug!("Performing health check on Modal NuExtract endpoint");
+
+        let response = self
+            .client
+            .get(&self.extract_endpoint)
+            .timeout(std::time::Duration::from_secs(10))
+            .send()
+            .await
+            .map_err(|e| {
+                error!("Health check failed: {}", e);
+                AppError::ExternalApiError(format!("NuExtract endpoint unreachable: {}", e))
+            })?;
+
+        if response.status().is_success() || response.status() == StatusCode::METHOD_NOT_ALLOWED {
+            info!("Modal NuExtract endpoint is healthy");
+            Ok(())
+        } else {
+            error!("Health check failed with status: {}", response.status());
+            Err(AppError::ExternalApiError(format!(
+                "NuExtract endpoint unhealthy: {}",
+                response.status()
+            )))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_extract_client_creation() {
+        let config = ModalConfig {
+            ocr_endpoint: "https://test.modal.run/ocr".to_string(),
+            extract_endpoint: "https://test.modal.run/extract".to_string(),
+            embedding_endpoint: "https://test.modal.run/embed".to_string(),
+            ocr_health_endpoint: "https://test.modal.run/ocr-health".to_string(),
+            extract_health_endpoint: "https://test.modal.run/extract-health".to_string(),
+            embedding_health_endpoint: "https://test.modal.run/embed-health".to_string(),
+        };
+
+        let client = ModalExtractClient::new(config);
+        assert_eq!(client.extract_endpoint, "https://test.modal.run/extract");
+    }
+
+    #[test]
+    fn test_template_serialization() {
+        let template = ExtractionTemplate::default_template();
+        let json = serde_json::to_value(&template).unwrap();
+
+        // Should be valid JSON
+        assert!(json.is_object());
+
+        // Should have the expected structure
+        assert!(json.get("document_info").is_some());
+        assert!(json.get("parties").is_some());
+        assert!(json.get("financial_terms").is_some());
+    }
+}
