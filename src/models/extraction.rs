@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{json, Value};
+use crate::models::document_types::DocumentType;
 
 /// NuExtract extraction schema for general document analysis
 ///
@@ -263,5 +264,180 @@ impl ExtractionTemplate {
             }],
             responsibilities: vec![],
         }
+    }
+
+    /// Create a document-specific template based on document type
+    ///
+    /// Returns a JSON template matching the schema defined in the docs folder
+    /// for the specified document type. Falls back to default_template if
+    /// document type is Generic or unrecognized.
+    pub fn for_document_type(doc_type: DocumentType) -> Value {
+        match doc_type {
+            DocumentType::CreditAgreement => Self::credit_agreement_template(),
+            DocumentType::FeeLetter => Self::fee_letter_template(),
+            DocumentType::SecurityAgreement => Self::security_agreement_template(),
+            DocumentType::Guaranty => Self::guaranty_template(),
+            DocumentType::Assignment => Self::assignment_template(),
+            DocumentType::Participation => Self::participation_template(),
+            DocumentType::LegalOpinion => Self::legal_opinion_template(),
+            DocumentType::Generic => serde_json::to_value(Self::default_template()).unwrap(),
+        }
+    }
+
+    /// Credit Agreement extraction template
+    fn credit_agreement_template() -> Value {
+        json!({
+            "doc_type": "",
+            "linked_documents": [""],
+            "escalations": [],
+            "document_id": "",
+            "doc_hash_credit_agreement": "",
+            "facility_amount": "",
+            "interest_rate": "",
+            "currency": "",
+            "maturity_date": "",
+            "covenants": {
+                "leverage_ratio": "",
+                "interest_coverage": ""
+            },
+            "events_of_default": [""],
+            "governing_law": "",
+            "amendment_mechanics": ""
+        })
+    }
+
+    /// Fee Letter extraction template
+    fn fee_letter_template() -> Value {
+        json!({
+            "doc_type": "",
+            "linked_documents": [""],
+            "escalations": [],
+            "document_id": "",
+            "doc_hash_fee_letter": "",
+            "fee_type": [""],
+            "fee_amount": {},
+            "currency": "",
+            "payment_timing": "",
+            "payer_party": [""],
+            "payee_party": [""],
+            "effective_date": "",
+            "confidentiality_flag": null,
+            "governing_law": "",
+            "amendment_reference": "",
+            "signature_block": {}
+        })
+    }
+
+    /// Security Agreement extraction template
+    fn security_agreement_template() -> Value {
+        json!({
+            "doc_type": "",
+            "linked_documents": [""],
+            "escalations": [],
+            "document_id": "",
+            "doc_hash_security_agreement": "",
+            "grantor_name": "",
+            "secured_party_name": "",
+            "collateral_scope": "",
+            "collateral_exclusions": "",
+            "perfection_method": "",
+            "jurisdiction_of_perfection": "",
+            "cross_collateralization_flag": null,
+            "obligations_secured": "",
+            "enforcement_rights": "",
+            "release_conditions": "",
+            "governing_law": "",
+            "ucc_filing_flag": null,
+            "attached_exhibits": [""]
+        })
+    }
+
+    /// Guaranty Agreement extraction template
+    fn guaranty_template() -> Value {
+        json!({
+            "doc_type": "",
+            "linked_documents": [""],
+            "escalations": [],
+            "document_id": "",
+            "doc_hash_guaranty": "",
+            "guarantor_legal_name": "",
+            "recourse_type": "",
+            "coverage_scope": "",
+            "liability_cap": null,
+            "termination_clause": null,
+            "subrogation_waiver": null,
+            "governing_law": "",
+            "financial_reporting_flag": null,
+            "subordinated_intercompany_debt_flag": null,
+            "events_of_default": [""]
+        })
+    }
+
+    /// Assignment Agreement extraction template
+    fn assignment_template() -> Value {
+        json!({
+            "doc_type": "",
+            "linked_documents": [""],
+            "escalations": [],
+            "assignment_id": "",
+            "doc_hash_assignment": "",
+            "effective_date": "",
+            "assignor_name": "",
+            "assignee_name": "",
+            "borrower_name": "",
+            "administrative_agent": "",
+            "credit_agreement_reference": "",
+            "assigned_commitment_amount": "",
+            "assigned_outstanding_amount": "",
+            "purchase_price": "",
+            "agent_consent_required": null,
+            "borrower_consent_required": null,
+            "register_update_ack": null,
+            "governing_law": "",
+            "signature_blocks": {}
+        })
+    }
+
+    /// Participation Agreement extraction template
+    fn participation_template() -> Value {
+        json!({
+            "doc_type": "",
+            "linked_documents": [""],
+            "escalations": [],
+            "participation_id": "",
+            "doc_hash_participation": "",
+            "effective_date": "",
+            "grantor_name": "",
+            "participant_name": "",
+            "credit_agreement_reference": "",
+            "participation_percentage": "",
+            "participation_amount": "",
+            "governing_law": "",
+            "voting_rights_clause": null,
+            "payment_trust_clause": null,
+            "default_notification_clause": null,
+            "confidentiality_clause": null,
+            "termination_conditions": ""
+        })
+    }
+
+    /// Legal Opinion extraction template
+    fn legal_opinion_template() -> Value {
+        json!({
+            "doc_type": "",
+            "linked_documents": [""],
+            "escalations": [],
+            "document_id": "",
+            "doc_hash_legal_opinion": "",
+            "law_firm_name": "",
+            "opinion_date": "",
+            "jurisdiction": "",
+            "opinion_recipient": "",
+            "opinion_scope": [""],
+            "assumptions": [""],
+            "qualifications": [""],
+            "enforceability_opinion": null,
+            "document_hash": ""
+        })
     }
 }

@@ -1,5 +1,6 @@
 pub mod arda_api;
 pub mod document_db;
+pub mod extraction_validator;
 pub mod modal_extract;
 pub mod modal_heartbeat;
 pub mod modal_ocr;

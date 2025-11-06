@@ -1,0 +1,351 @@
+use crate::{
+    error::AppError,
+    models::document_types::{DocumentType, Escalation},
+};
+use serde_json::Value;
+use tracing::{debug, warn};
+
+/// Validation status for extracted data
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ValidationStatus {
+    /// All validation checks passed
+    Pass,
+    /// Validation failed - extracted data doesn't match schema
+    Fail,
+    /// Some warnings but data is usable
+    Warning,
+}
+
+/// Result of validation with status and escalations
+#[derive(Debug, Clone)]
+pub struct ValidationResult {
+    /// Overall validation status
+    pub status: ValidationStatus,
+    /// List of issues found during validation
+    pub escalations: Vec<Escalation>,
+}
+
+/// Service for validating extracted data against document schemas
+pub struct ExtractionValidator;
+
+impl ExtractionValidator {
+    /// Validate extracted data against document-specific schema
+    ///
+    /// # Arguments
+    /// * `extracted_data` - The data returned from NuExtract
+    /// * `document_type` - The expected document type
+    ///
+    /// # Returns
+    /// ValidationResult with status and escalations
+    pub fn validate(extracted_data: &Value, document_type: DocumentType) -> ValidationResult {
+        debug!("Validating extraction for document type: {:?}", document_type);
+
+        let mut escalations = Vec::new();
+
+        match document_type {
+            DocumentType::CreditAgreement => {
+                Self::validate_credit_agreement(extracted_data, &mut escalations)
+            }
+            DocumentType::FeeLetter => Self::validate_fee_letter(extracted_data, &mut escalations),
+            DocumentType::SecurityAgreement => {
+                Self::validate_security_agreement(extracted_data, &mut escalations)
+            }
+            DocumentType::Guaranty => Self::validate_guaranty(extracted_data, &mut escalations),
+            DocumentType::Assignment => {
+                Self::validate_assignment(extracted_data, &mut escalations)
+            }
+            DocumentType::Participation => {
+                Self::validate_participation(extracted_data, &mut escalations)
+            }
+            DocumentType::LegalOpinion => {
+                Self::validate_legal_opinion(extracted_data, &mut escalations)
+            }
+            DocumentType::Generic => {
+                // Generic type has no strict validation
+                debug!("Generic document type - skipping strict validation");
+            }
+        }
+
+        // Determine overall status based on escalations
+        let status = if escalations.is_empty() {
+            ValidationStatus::Pass
+        } else if escalations.iter().any(|e| e.escalation_type == "missing_critical_field" || e.escalation_type == "invalid_type") {
+            ValidationStatus::Fail
+        } else {
+            ValidationStatus::Warning
+        };
+
+        debug!("Validation complete: status={:?}, escalations={}", status, escalations.len());
+
+        ValidationResult {
+            status,
+            escalations,
+        }
+    }
+
+    /// Validate Credit Agreement schema
+    fn validate_credit_agreement(data: &Value, escalations: &mut Vec<Escalation>) {
+        // Critical fields for Credit Agreement
+        Self::validate_field_present(data, "facility_amount", escalations);
+        Self::validate_field_present(data, "interest_rate", escalations);
+        Self::validate_field_present(data, "maturity_date", escalations);
+        Self::validate_field_present(data, "governing_law", escalations);
+
+        // Validate covenants structure
+        if let Some(covenants) = data.get("covenants") {
+            if !covenants.is_object() {
+                escalations.push(Escalation {
+                    escalation_type: "invalid_type".to_string(),
+                    message: "covenants field must be an object".to_string(),
+                    route_to: "human_review".to_string(),
+                });
+            }
+        }
+
+        // Validate events_of_default is array
+        if let Some(events) = data.get("events_of_default") {
+            if !events.is_array() {
+                escalations.push(Escalation {
+                    escalation_type: "invalid_type".to_string(),
+                    message: "events_of_default must be an array".to_string(),
+                    route_to: "human_review".to_string(),
+                });
+            }
+        } else {
+            escalations.push(Escalation {
+                escalation_type: "missing_field".to_string(),
+                message: "events_of_default array is missing".to_string(),
+                route_to: "human_review".to_string(),
+            });
+        }
+    }
+
+    /// Validate Fee Letter schema
+    fn validate_fee_letter(data: &Value, escalations: &mut Vec<Escalation>) {
+        // Critical fields for Fee Letter
+        Self::validate_array_field(data, "fee_type", escalations);
+        Self::validate_field_present(data, "currency", escalations);
+        Self::validate_array_field(data, "payer_party", escalations);
+        Self::validate_array_field(data, "payee_party", escalations);
+        Self::validate_field_present(data, "governing_law", escalations);
+
+        // Validate fee_amount is object
+        if let Some(fee_amount) = data.get("fee_amount") {
+            if !fee_amount.is_object() {
+                escalations.push(Escalation {
+                    escalation_type: "invalid_type".to_string(),
+                    message: "fee_amount must be an object".to_string(),
+                    route_to: "human_review".to_string(),
+                });
+            }
+        }
+    }
+
+    /// Validate Security Agreement schema
+    fn validate_security_agreement(data: &Value, escalations: &mut Vec<Escalation>) {
+        // Critical fields for Security Agreement
+        Self::validate_field_present(data, "grantor_name", escalations);
+        Self::validate_field_present(data, "secured_party_name", escalations);
+        Self::validate_field_present(data, "collateral_scope", escalations);
+        Self::validate_field_present(data, "perfection_method", escalations);
+        Self::validate_field_present(data, "governing_law", escalations);
+
+        // Validate boolean flags
+        Self::validate_boolean_field(data, "cross_collateralization_flag", escalations);
+        Self::validate_boolean_field(data, "ucc_filing_flag", escalations);
+    }
+
+    /// Validate Guaranty Agreement schema
+    fn validate_guaranty(data: &Value, escalations: &mut Vec<Escalation>) {
+        // Critical fields for Guaranty
+        Self::validate_field_present(data, "guarantor_legal_name", escalations);
+        Self::validate_field_present(data, "governing_law", escalations);
+
+        // Validate recourse_type enum
+        if let Some(recourse_type) = data.get("recourse_type").and_then(|v| v.as_str()) {
+            if !["payment", "collection", "limited"].contains(&recourse_type) {
+                escalations.push(Escalation {
+                    escalation_type: "invalid_enum_value".to_string(),
+                    message: format!("Invalid recourse_type: {}. Expected: payment, collection, or limited", recourse_type),
+                    route_to: "human_review".to_string(),
+                });
+            }
+        }
+
+        // Validate coverage_scope enum
+        if let Some(coverage_scope) = data.get("coverage_scope").and_then(|v| v.as_str()) {
+            if !["all_obligations", "capped", "specific_only", "carveout"].contains(&coverage_scope) {
+                escalations.push(Escalation {
+                    escalation_type: "invalid_enum_value".to_string(),
+                    message: format!("Invalid coverage_scope: {}. Expected: all_obligations, capped, specific_only, or carveout", coverage_scope),
+                    route_to: "human_review".to_string(),
+                });
+            }
+        }
+
+        // Validate boolean flags
+        Self::validate_boolean_field(data, "termination_clause", escalations);
+        Self::validate_boolean_field(data, "subrogation_waiver", escalations);
+        Self::validate_boolean_field(data, "financial_reporting_flag", escalations);
+        Self::validate_boolean_field(data, "subordinated_intercompany_debt_flag", escalations);
+    }
+
+    /// Validate Assignment Agreement schema
+    fn validate_assignment(data: &Value, escalations: &mut Vec<Escalation>) {
+        // Critical fields for Assignment
+        Self::validate_field_present(data, "assignor_name", escalations);
+        Self::validate_field_present(data, "assignee_name", escalations);
+        Self::validate_field_present(data, "borrower_name", escalations);
+        Self::validate_field_present(data, "credit_agreement_reference", escalations);
+        Self::validate_field_present(data, "governing_law", escalations);
+
+        // Validate boolean flags
+        Self::validate_boolean_field(data, "agent_consent_required", escalations);
+        Self::validate_boolean_field(data, "borrower_consent_required", escalations);
+        Self::validate_boolean_field(data, "register_update_ack", escalations);
+    }
+
+    /// Validate Participation Agreement schema
+    fn validate_participation(data: &Value, escalations: &mut Vec<Escalation>) {
+        // Critical fields for Participation
+        Self::validate_field_present(data, "grantor_name", escalations);
+        Self::validate_field_present(data, "participant_name", escalations);
+        Self::validate_field_present(data, "credit_agreement_reference", escalations);
+        Self::validate_field_present(data, "governing_law", escalations);
+
+        // Validate boolean flags
+        Self::validate_boolean_field(data, "voting_rights_clause", escalations);
+        Self::validate_boolean_field(data, "payment_trust_clause", escalations);
+        Self::validate_boolean_field(data, "default_notification_clause", escalations);
+        Self::validate_boolean_field(data, "confidentiality_clause", escalations);
+    }
+
+    /// Validate Legal Opinion schema
+    fn validate_legal_opinion(data: &Value, escalations: &mut Vec<Escalation>) {
+        // Critical fields for Legal Opinion
+        Self::validate_field_present(data, "law_firm_name", escalations);
+        Self::validate_field_present(data, "opinion_date", escalations);
+        Self::validate_field_present(data, "jurisdiction", escalations);
+        Self::validate_field_present(data, "opinion_recipient", escalations);
+
+        // Validate array fields
+        Self::validate_array_field(data, "opinion_scope", escalations);
+        Self::validate_array_field(data, "assumptions", escalations);
+        Self::validate_array_field(data, "qualifications", escalations);
+
+        // Validate boolean flag
+        Self::validate_boolean_field(data, "enforceability_opinion", escalations);
+    }
+
+    // ========================================================================
+    // Helper validation methods
+    // ========================================================================
+
+    /// Check if a field is present (not null or missing)
+    fn validate_field_present(data: &Value, field_name: &str, escalations: &mut Vec<Escalation>) {
+        match data.get(field_name) {
+            None => {
+                escalations.push(Escalation {
+                    escalation_type: "missing_field".to_string(),
+                    message: format!("Required field '{}' is missing", field_name),
+                    route_to: "human_review".to_string(),
+                });
+            }
+            Some(value) if value.is_null() => {
+                escalations.push(Escalation {
+                    escalation_type: "null_value".to_string(),
+                    message: format!("Required field '{}' is null", field_name),
+                    route_to: "human_review".to_string(),
+                });
+            }
+            Some(value) if value.as_str() == Some("") => {
+                warn!("Field '{}' is empty string", field_name);
+            }
+            _ => {
+                // Field exists and has a value
+            }
+        }
+    }
+
+    /// Validate that a field is an array
+    fn validate_array_field(data: &Value, field_name: &str, escalations: &mut Vec<Escalation>) {
+        match data.get(field_name) {
+            None => {
+                escalations.push(Escalation {
+                    escalation_type: "missing_field".to_string(),
+                    message: format!("Required array field '{}' is missing", field_name),
+                    route_to: "human_review".to_string(),
+                });
+            }
+            Some(value) if !value.is_array() => {
+                escalations.push(Escalation {
+                    escalation_type: "invalid_type".to_string(),
+                    message: format!("Field '{}' must be an array", field_name),
+                    route_to: "human_review".to_string(),
+                });
+            }
+            _ => {
+                // Field is an array
+            }
+        }
+    }
+
+    /// Validate that a field is a boolean (if present)
+    fn validate_boolean_field(data: &Value, field_name: &str, escalations: &mut Vec<Escalation>) {
+        if let Some(value) = data.get(field_name) {
+            if !value.is_null() && !value.is_boolean() {
+                escalations.push(Escalation {
+                    escalation_type: "invalid_type".to_string(),
+                    message: format!("Field '{}' must be a boolean", field_name),
+                    route_to: "human_review".to_string(),
+                });
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn test_validation_pass() {
+        let data = json!({
+            "facility_amount": "1000000",
+            "interest_rate": "5.5%",
+            "maturity_date": "2025-12-31",
+            "governing_law": "New York",
+            "covenants": {},
+            "events_of_default": ["nonpayment"]
+        });
+
+        let result = ExtractionValidator::validate(&data, DocumentType::CreditAgreement);
+        assert_eq!(result.status, ValidationStatus::Pass);
+        assert!(result.escalations.is_empty());
+    }
+
+    #[test]
+    fn test_validation_fail_missing_fields() {
+        let data = json!({
+            "interest_rate": "5.5%"
+        });
+
+        let result = ExtractionValidator::validate(&data, DocumentType::CreditAgreement);
+        assert_eq!(result.status, ValidationStatus::Fail);
+        assert!(!result.escalations.is_empty());
+    }
+
+    #[test]
+    fn test_validation_invalid_enum() {
+        let data = json!({
+            "guarantor_legal_name": "Test Corp",
+            "recourse_type": "invalid_value",
+            "governing_law": "New York"
+        });
+
+        let result = ExtractionValidator::validate(&data, DocumentType::Guaranty);
+        assert!(!result.escalations.is_empty());
+        assert!(result.escalations.iter().any(|e| e.escalation_type == "invalid_enum_value"));
+    }
+}

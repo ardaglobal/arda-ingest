@@ -5,6 +5,7 @@ use crate::{
 };
 use reqwest::{Client, StatusCode};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use tracing::{debug, error, info, warn};
 
 /// Modal NuExtract client for structured semantic extraction
@@ -70,6 +71,32 @@ impl ModalExtractClient {
         }
     }
 
+    /// Extract structured information from text using NuExtract with a JSON template
+    ///
+    /// # Arguments
+    /// * `text` - Preprocessed text to extract from
+    /// * `template_value` - Extraction schema as JSON Value (for document-specific schemas)
+    ///
+    /// # Returns
+    /// ExtractionResult with structured data matching the template
+    pub async fn extract_with_json_template(
+        &self,
+        text: &str,
+        template_value: &Value,
+    ) -> Result<ExtractionResult, AppError> {
+        info!(
+            "Extracting structured data from text ({} characters)",
+            text.len()
+        );
+
+        debug!("Using JSON template for extraction");
+
+        // Use the template Value directly
+        let schema = template_value.clone();
+
+        self.perform_extraction(text, schema).await
+    }
+
     /// Extract structured information from text using NuExtract
     ///
     /// # Arguments
@@ -95,6 +122,16 @@ impl ModalExtractClient {
             error!("Failed to serialize extraction template: {}", e);
             AppError::InternalError(format!("Template serialization failed: {}", e))
         })?;
+
+        self.perform_extraction(text, schema).await
+    }
+
+    /// Internal method to perform the actual extraction with a schema Value
+    async fn perform_extraction(
+        &self,
+        text: &str,
+        schema: Value,
+    ) -> Result<ExtractionResult, AppError> {
 
         // Create request payload
         let request_payload = ExtractRequest {
@@ -243,6 +280,55 @@ impl ModalExtractClient {
                 )))
             }
         }
+    }
+
+    /// Extract structured information from multiple text sections in batch (with JSON template)
+    ///
+    /// Processes each section independently and aggregates results.
+    ///
+    /// # Arguments
+    /// * `sections` - Vector of preprocessed text sections
+    /// * `template_value` - Extraction schema as JSON Value
+    ///
+    /// # Returns
+    /// Vector of ExtractionResults, one per section
+    pub async fn extract_batch_with_json_template(
+        &self,
+        sections: &[String],
+        template_value: &Value,
+    ) -> Result<Vec<ExtractionResult>, AppError> {
+        info!("Batch extracting from {} sections", sections.len());
+
+        let mut results = Vec::new();
+
+        for (i, section) in sections.iter().enumerate() {
+            debug!("Processing section {}/{}", i + 1, sections.len());
+
+            match self.extract_with_json_template(section, template_value).await {
+                Ok(result) => {
+                    results.push(result);
+                }
+                Err(e) => {
+                    warn!("Failed to extract section {}: {}", i + 1, e);
+                    // Continue with other sections even if one fails
+                }
+            }
+        }
+
+        if results.is_empty() {
+            error!("All extraction attempts failed");
+            return Err(AppError::ExternalApiError(
+                "All extraction attempts failed".to_string(),
+            ));
+        }
+
+        info!(
+            "Batch extraction completed: {}/{} sections successful",
+            results.len(),
+            sections.len()
+        );
+
+        Ok(results)
     }
 
     /// Extract structured information from multiple text sections in batch

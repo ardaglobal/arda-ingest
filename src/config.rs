@@ -44,6 +44,7 @@ pub struct ServerConfig {
 #[derive(Debug, Clone)]
 pub struct S3Config {
     pub bucket_name: String,
+    pub bucket_arn: Option<String>, // AWS ARN for the bucket (e.g., arn:aws:s3:::arda-idr-local)
     pub region: String,
     pub endpoint: Option<String>, // For LocalStack
     pub use_path_style: bool,     // Required for LocalStack
@@ -63,6 +64,7 @@ impl Config {
             s3: S3Config {
                 bucket_name: env::var("S3_BUCKET_NAME")
                     .expect("S3_BUCKET_NAME must be set"),
+                bucket_arn: env::var("S3_BUCKET_ARN").ok(),
                 region: env::var("AWS_REGION")
                     .unwrap_or_else(|_| "us-east-1".to_string()),
                 endpoint: env::var("S3_ENDPOINT").ok(),
