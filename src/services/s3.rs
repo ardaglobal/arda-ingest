@@ -12,6 +12,9 @@ use crate::{config::S3Config, error::AppError};
 pub struct S3Service {
     client: Client,
     bucket_name: String,
+    region: String,
+    endpoint: Option<String>,
+    use_path_style: bool,
 }
 
 impl S3Service {
@@ -64,8 +67,35 @@ impl S3Service {
 
         Ok(Self {
             client,
-            bucket_name: config.bucket_name,
+            bucket_name: config.bucket_name.clone(),
+            region: config.region.clone(),
+            endpoint: config.endpoint.clone(),
+            use_path_style: config.use_path_style,
         })
+    }
+
+    /// Construct the public URL for an S3 object
+    ///
+    /// Returns the full HTTPS URL to access the object.
+    /// - For AWS S3: https://{bucket}.s3.{region}.amazonaws.com/{key}
+    /// - For LocalStack (path-style): {endpoint}/{bucket}/{key}
+    pub fn get_object_url(&self, key: &str) -> String {
+        if let Some(ref endpoint) = self.endpoint {
+            // Custom endpoint (e.g., LocalStack) - use path style
+            if self.use_path_style {
+                format!("{}/{}/{}", endpoint, self.bucket_name, key)
+            } else {
+                // Virtual-hosted style for custom endpoint
+                format!("https://{}.{}/{}", self.bucket_name, endpoint.trim_start_matches("https://").trim_start_matches("http://"), key)
+            }
+        } else {
+            // Standard AWS S3 URL format (virtual-hosted style)
+            // https://bucket-name.s3.region.amazonaws.com/key
+            format!(
+                "https://{}.s3.{}.amazonaws.com/{}",
+                self.bucket_name, self.region, key
+            )
+        }
     }
 
     /// Validate that the ARN matches the bucket name

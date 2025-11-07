@@ -138,12 +138,17 @@ pub async fn upload_document(
     tokio::spawn(async move {
         info!("Starting background processing for document: {}", doc_id);
 
-        // Step 1: Create document record in database FIRST
+        // Step 1: Construct S3 URL
+        let s3_url = state_clone.s3_service.get_object_url(&s3_key);
+        info!("Document will be accessible at: {}", s3_url);
+
+        // Step 2: Create document record in database FIRST
         match state_clone
             .document_db
             .create_document(
                 doc_id,
                 s3_key.clone(),
+                s3_url.clone(),
                 filename_clone.clone(),
                 size_bytes,
                 content_type_clone.clone(),
@@ -160,7 +165,7 @@ pub async fn upload_document(
             }
         }
 
-        // Step 2: Try to upload to S3 (but don't fail if this doesn't work)
+        // Step 3: Try to upload to S3 (but don't fail if this doesn't work)
         let s3_uploaded = match state_clone
             .s3_service
             .upload_file(&s3_key, data_bytes.clone(), &content_type_clone)
@@ -176,7 +181,7 @@ pub async fn upload_document(
             }
         };
 
-        // Step 3: Start OCR pipeline regardless of S3 status
+        // Step 4: Start OCR pipeline regardless of S3 status
         // Pass the in-memory bytes and document_type to orchestrator for OCR processing
         info!("Starting OCR pipeline for document: {} (S3: {}, type: {:?})", doc_id, if s3_uploaded { "uploaded" } else { "skipped" }, document_type_clone);
         state_clone

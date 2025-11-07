@@ -8,7 +8,7 @@ use crate::{
     },
 };
 use std::time::Duration;
-use tracing::{error, info, warn};
+use tracing::{debug, error, info, warn};
 use uuid::Uuid;
 
 /// Pipeline orchestrator coordinates the document ingestion flow
@@ -416,11 +416,11 @@ impl PipelineOrchestrator {
         // Step 3: Extract structured information using NuExtract
         info!("Extracting structured data for document {}", document_id);
 
-        // Select template based on document type
-        let doc_type = document_type.unwrap_or(DocumentType::Generic);
-        info!("Using extraction template for document type: {:?}", doc_type);
+        // Select template based on document type (use Generic for initial extraction)
+        let initial_doc_type = document_type.unwrap_or(DocumentType::Generic);
+        info!("Using extraction template for document type: {:?}", initial_doc_type);
 
-        let template = ExtractionTemplate::for_document_type(doc_type);
+        let template = ExtractionTemplate::for_document_type(initial_doc_type);
 
         let extraction_results = self.modal_extract
             .extract_batch_with_json_template(&sections, &template)
@@ -432,8 +432,12 @@ impl PipelineOrchestrator {
             extraction_results.len()
         );
 
+        // Step 4: Infer document type from extraction results
+        let inferred_doc_type = Self::infer_document_type(&extraction_results);
+        info!("Inferred document type from extraction: {:?}", inferred_doc_type);
+
         // Print extracted JSON for testing/debugging
-        info!("📊 EXTRACTED JSON (Document Type: {:?}):", doc_type);
+        info!("📊 EXTRACTED JSON (Inferred Document Type: {:?}):", inferred_doc_type);
         info!("{}", "=".repeat(80));
         for (i, result) in extraction_results.iter().enumerate() {
             info!("Section {} extraction:", i + 1);
@@ -446,7 +450,7 @@ impl PipelineOrchestrator {
         }
         info!("{}", "=".repeat(80));
 
-        // Step 4: Store extraction results in SurrealDB (but don't fail if DB update fails)
+        // Step 5: Store extraction results in SurrealDB (but don't fail if DB update fails)
         info!("Storing extraction results in SurrealDB for document {}", document_id);
         if let Err(e) = self.document_db
             .store_extraction_results(document_id, extraction_results.clone())
@@ -454,9 +458,9 @@ impl PipelineOrchestrator {
             warn!("Failed to store extraction results in DB (but extraction was successful): {}", e);
         }
 
-        // Step 5: Insert extracted data into PostgreSQL via ARDA Credit Server
+        // Step 6: Insert extracted data into PostgreSQL via ARDA Credit Server
         info!("💾 Inserting extracted data into PostgreSQL for document {}", document_id);
-        if let Err(e) = self.insert_into_postgres(document_id, &extraction_results, doc_type).await {
+        if let Err(e) = self.insert_into_postgres(document_id, &extraction_results, inferred_doc_type).await {
             error!("Failed to insert into PostgreSQL: {}", e);
             // Update status to reflect PostgreSQL insertion failure
             if let Err(db_err) = self.document_db
@@ -540,6 +544,77 @@ impl PipelineOrchestrator {
         Ok(())
     }
 
+    /// Infer document type from extraction results
+    ///
+    /// Analyzes the document_type field from all extraction results and returns
+    /// the most commonly identified type. Prioritizes specific document types
+    /// (like "Fee Letter") over generic ones (like "Letter Agreement").
+    fn infer_document_type(
+        extraction_results: &[crate::models::extraction::ExtractionResult],
+    ) -> DocumentType {
+        use std::collections::HashMap;
+
+        let mut type_counts: HashMap<String, usize> = HashMap::new();
+
+        // Count document type occurrences across all sections
+        for result in extraction_results {
+            if let Some(ref doc_type_str) = result.extraction.document_info.document_type {
+                if !doc_type_str.is_empty() {
+                    *type_counts.entry(doc_type_str.clone()).or_insert(0) += 1;
+                }
+            }
+        }
+
+        // Define priority order for document types (higher = more specific)
+        let get_priority = |doc_type_str: &str| -> u8 {
+            match DocumentType::from_str(doc_type_str) {
+                Some(DocumentType::CreditAgreement) => 10,
+                Some(DocumentType::FeeLetter) => 10,
+                Some(DocumentType::SecurityAgreement) => 10,
+                Some(DocumentType::Guaranty) => 10,
+                Some(DocumentType::Assignment) => 10,
+                Some(DocumentType::Participation) => 10,
+                Some(DocumentType::LegalOpinion) => 10,
+                Some(DocumentType::Generic) => 1,  // Low priority for generic
+                None => 0,  // Unmapped types get lowest priority
+            }
+        };
+
+        // Find the document type with highest count, breaking ties by priority
+        let most_common = type_counts
+            .into_iter()
+            .max_by(|(type_a, count_a), (type_b, count_b)| {
+                // First compare by count
+                match count_a.cmp(count_b) {
+                    std::cmp::Ordering::Equal => {
+                        // If counts are equal, compare by priority
+                        get_priority(type_a).cmp(&get_priority(type_b))
+                    }
+                    other => other,
+                }
+            })
+            .map(|(doc_type, _)| doc_type);
+
+        // Try to map to DocumentType enum
+        if let Some(doc_type_str) = most_common {
+            info!("Most common extracted document_type: '{}'", doc_type_str);
+
+            if let Some(doc_type) = DocumentType::from_str(&doc_type_str) {
+                info!("Mapped '{}' to {:?}", doc_type_str, doc_type);
+                return doc_type;
+            } else {
+                warn!(
+                    "Could not map extracted document_type '{}' to known DocumentType enum. Defaulting to Generic.",
+                    doc_type_str
+                );
+            }
+        } else {
+            info!("No document_type found in extraction results. Defaulting to Generic.");
+        }
+
+        DocumentType::Generic
+    }
+
     /// Insert extracted data into PostgreSQL via ARDA Credit Server API
     ///
     /// This method transforms the extracted data into the format expected by
@@ -570,47 +645,80 @@ impl PipelineOrchestrator {
         // Log what we're about to insert
         info!("Inserting data for document {} (type: {:?})", document_id, document_type);
 
-        // TODO: Transform GeneralExtractionSchema to document-specific API request format
-        // The challenge is that NuExtract returns GeneralExtractionSchema, but we need
-        // document-specific schemas (CreditAgreementSchema, FeeLetterSchema, etc.)
-        //
-        // Approach 1: Update modal_extract to return document-specific schemas
-        // Approach 2: Add transformation logic here to convert general -> specific
-        // Approach 3: Update extraction templates to ensure NuExtract returns correct format
-
-        info!("⚠️  PostgreSQL insertion not yet implemented");
-        info!("   Next steps:");
-        info!("   1. Transform extracted data from GeneralExtractionSchema to document-specific format");
-        info!("   2. Map to ARDA API request types (CreateCreditAgreementApiRequest, etc.)");
-        info!("   3. Call appropriate ARDA API endpoint based on document_type");
-        info!("   4. Handle API response and errors");
-
-        // Example of what the implementation should look like:
-        // match document_type {
-        //     DocumentType::CreditAgreement => {
-        //         let request = CreateCreditAgreementApiRequest {
-        //             document_id: document_id.to_string(),
-        //             // ... map other fields from extraction_data
-        //         };
-        //         self.arda_api.create_credit_agreement(request).await?;
-        //     }
-        //     DocumentType::FeeLetter => {
-        //         let request = CreateFeeLetterApiRequest { ... };
-        //         self.arda_api.create_fee_letter(request).await?;
-        //     }
-        //     // ... other document types
-        // }
-
-        // For testing, log the extracted JSON that would be inserted
-        if let Ok(json_str) = serde_json::to_string_pretty(&extraction_data) {
-            info!("📤 Data that would be sent to PostgreSQL:");
-            info!("{}", "=".repeat(80));
-            info!("{}", json_str);
-            info!("{}", "=".repeat(80));
+        // Skip insertion for generic documents
+        if document_type == DocumentType::Generic {
+            info!("Skipping PostgreSQL insertion for generic document type");
+            return Ok(());
         }
 
-        // Temporarily return Ok to allow testing of the rest of the pipeline
-        // Change this to return an error once you're ready to enforce PostgreSQL insertion
+        // Transform extraction data to document-specific API request
+        use crate::services::extraction_transformer::ExtractionTransformer;
+        use crate::models::taxonomy::TaxonomyDocument;
+
+        let taxonomy_doc = ExtractionTransformer::transform(
+            document_id,
+            document_type,
+            extraction_data,
+            None, // TODO: Add document hash from S3 or calculate from file
+        )?;
+
+        // Call the appropriate ARDA API endpoint based on document type
+        let response = match taxonomy_doc {
+            TaxonomyDocument::CreditAgreement(request) => {
+                info!("Creating credit agreement in ARDA Credit Server");
+                self.arda_api.create_credit_agreement(request).await?
+            }
+            TaxonomyDocument::FeeLetter(request) => {
+                info!("Creating fee letter in ARDA Credit Server");
+                self.arda_api.create_fee_letter(request).await?
+            }
+            TaxonomyDocument::SecurityAgreement(request) => {
+                info!("Creating security agreement in ARDA Credit Server");
+                self.arda_api.create_security_agreement(request).await?
+            }
+            TaxonomyDocument::Guaranty(request) => {
+                info!("Creating guaranty in ARDA Credit Server");
+                self.arda_api.create_guaranty(request).await?
+            }
+            TaxonomyDocument::AssignmentAssumptionAgreement(request) => {
+                info!("Creating assignment & assumption agreement in ARDA Credit Server");
+                self.arda_api.create_assignment_assumption_agreement(request).await?
+            }
+            TaxonomyDocument::ParticipationAgreement(request) => {
+                info!("Creating participation agreement in ARDA Credit Server");
+                self.arda_api.create_participation_agreement(request).await?
+            }
+            TaxonomyDocument::LegalOpinion(request) => {
+                info!("Creating legal opinion in ARDA Credit Server");
+                self.arda_api.create_legal_opinion(request).await?
+            }
+            TaxonomyDocument::AccountControlAgreement(request) => {
+                info!("Creating account control agreement in ARDA Credit Server");
+                self.arda_api.create_account_control_agreement(request).await?
+            }
+            TaxonomyDocument::UccFinancingStatement(request) => {
+                info!("Creating UCC financing statement in ARDA Credit Server");
+                self.arda_api.create_ucc_financing_statement(request).await?
+            }
+            TaxonomyDocument::SsiRecord(request) => {
+                info!("Creating SSI record in ARDA Credit Server");
+                self.arda_api.create_ssi_record(request).await?
+            }
+            TaxonomyDocument::SecondaryTrade(request) => {
+                info!("Creating secondary trade in ARDA Credit Server");
+                self.arda_api.create_secondary_trade(request).await?
+            }
+        };
+
+        info!("✅ Successfully inserted document into PostgreSQL via ARDA API");
+        info!("   Taxonomy ID: {}", response.id);
+
+        // Log the response data for debugging
+        if let Ok(json_str) = serde_json::to_string_pretty(&response.data) {
+            debug!("📥 Response from ARDA API:");
+            debug!("{}", json_str);
+        }
+
         Ok(())
     }
 }

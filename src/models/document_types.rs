@@ -24,17 +24,20 @@ pub enum DocumentType {
 }
 
 impl DocumentType {
-    /// Convert from string representation
+    /// Convert from string representation (supports both snake_case and human-readable formats)
     pub fn from_str(s: &str) -> Option<Self> {
-        match s.to_lowercase().as_str() {
-            "credit_agreement" => Some(Self::CreditAgreement),
-            "fee_letter" => Some(Self::FeeLetter),
-            "security_agreement" => Some(Self::SecurityAgreement),
+        let normalized = s.to_lowercase().replace(" ", "_");
+        match normalized.as_str() {
+            "credit_agreement" | "creditagreement" => Some(Self::CreditAgreement),
+            "fee_letter" | "feeletter" => Some(Self::FeeLetter),
+            "security_agreement" | "securityagreement" => Some(Self::SecurityAgreement),
             "guaranty" => Some(Self::Guaranty),
-            "assignment" => Some(Self::Assignment),
-            "participation" => Some(Self::Participation),
-            "legal_opinion" => Some(Self::LegalOpinion),
+            "assignment" | "assignment_agreement" | "assignment_&_assumption_agreement" => Some(Self::Assignment),
+            "participation" | "participation_agreement" => Some(Self::Participation),
+            "legal_opinion" | "legalopinion" => Some(Self::LegalOpinion),
             "generic" | "" => Some(Self::Generic),
+            // Handle common variations
+            "amendment" | "letter_agreement" => Some(Self::Generic),
             _ => None,
         }
     }

@@ -36,6 +36,9 @@ pub struct DocumentRecord {
     /// S3 key where document is stored
     pub s3_key: String,
 
+    /// Full S3 URL for accessing the document
+    pub s3_url: String,
+
     /// Original filename
     pub filename: String,
 
@@ -123,6 +126,7 @@ impl DocumentDbService {
         &self,
         id: Uuid,
         s3_key: String,
+        s3_url: String,
         filename: String,
         size_bytes: u64,
         content_type: String,
@@ -131,10 +135,12 @@ impl DocumentDbService {
         let now = Utc::now();
 
         info!("Creating document record in database: {}", id);
+        info!("S3 URL: {}", s3_url);
 
         // Create as JSON object - json! macro handles enum serialization correctly
         let record_json = serde_json::json!({
             "s3_key": s3_key,
+            "s3_url": s3_url,
             "filename": filename,
             "status": "uploaded",  // Store as string directly
             "size_bytes": size_bytes,
