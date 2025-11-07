@@ -1,6 +1,9 @@
 use regex::Regex;
 use tracing::debug;
 
+use crate::models::document_types::DocumentType;
+use crate::services::section_detector::{DetectedSection, SectionDetector};
+
 /// Text preprocessor for cleaning OCR output before NuExtract
 ///
 /// Removes bounding box coordinates, handles page breaks, and
@@ -10,6 +13,7 @@ pub struct TextPreprocessor {
     bbox_pattern: Regex,
     page_break_pattern: Regex,
     excessive_whitespace: Regex,
+    section_detector: SectionDetector,
 }
 
 impl TextPreprocessor {
@@ -22,6 +26,7 @@ impl TextPreprocessor {
             page_break_pattern: Regex::new(r"---PAGE BREAK---").unwrap(),
             // Matches excessive whitespace (more than 2 newlines)
             excessive_whitespace: Regex::new(r"\n{3,}").unwrap(),
+            section_detector: SectionDetector::new(),
         }
     }
 
@@ -127,6 +132,65 @@ impl TextPreprocessor {
 
         debug!("Split text into {} sections", sections.len());
         sections
+    }
+
+    /// Split text into sections based on document structure detection
+    ///
+    /// Uses regex patterns to identify section headers specific to each document type
+    /// (e.g., "Definitions", "Representations and Warranties", etc.) and splits
+    /// the text accordingly. This provides more intelligent sectioning than simple
+    /// page breaks or paragraph splitting.
+    ///
+    /// # Arguments
+    /// * `text` - Preprocessed text
+    /// * `doc_type` - Document type for section detection
+    ///
+    /// # Returns
+    /// Vector of text sections based on detected document structure
+    pub fn split_by_detected_sections(
+        &self,
+        text: &str,
+        doc_type: DocumentType,
+    ) -> Vec<String> {
+        let detected = self.section_detector.detect_sections(text, doc_type);
+
+        if detected.is_empty() {
+            debug!("No sections detected, falling back to basic splitting");
+            return self.split_into_sections(text);
+        }
+
+        debug!(
+            "Detected {} document sections:\n{}",
+            detected.len(),
+            SectionDetector::summarize_sections(&detected)
+        );
+
+        // Convert detected sections to text chunks
+        detected
+            .into_iter()
+            .map(|section| {
+                // Include section title in content for context
+                if let Some(number) = section.number {
+                    format!("{} - {}\n\n{}", number, section.title, section.content)
+                } else {
+                    format!("{}\n\n{}", section.title, section.content)
+                }
+            })
+            .filter(|text| !text.trim().is_empty())
+            .collect()
+    }
+
+    /// Get detected sections with metadata
+    ///
+    /// This method returns the full `DetectedSection` objects with metadata
+    /// like line numbers, section numbers, etc. Useful for debugging or
+    /// advanced processing workflows.
+    pub fn detect_sections_with_metadata(
+        &self,
+        text: &str,
+        doc_type: DocumentType,
+    ) -> Vec<DetectedSection> {
+        self.section_detector.detect_sections(text, doc_type)
     }
 }
 
