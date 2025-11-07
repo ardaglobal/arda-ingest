@@ -129,7 +129,7 @@ For local development with LocalStack, the default `.env.example` values work ou
 ```env
 # Server Configuration
 SERVER_HOST=127.0.0.1
-SERVER_PORT=8080
+SERVER_PORT=5678
 
 # S3 Configuration (LocalStack)
 S3_BUCKET_NAME=arda-documents
@@ -164,7 +164,7 @@ cargo build
 cargo run
 ```
 
-The server will start on `http://127.0.0.1:8080` by default.
+The server will start on `http://127.0.0.1:5678` by default.
 
 For development with auto-reload (requires cargo-watch):
 
@@ -249,7 +249,7 @@ arda-ingest/
 
 Interactive API documentation is available via Swagger UI when the server is running:
 
-**Swagger UI**: `http://127.0.0.1:8080/docs`
+**Swagger UI**: `http://127.0.0.1:5678/docs`
 
 ### Available Endpoints
 
@@ -279,13 +279,13 @@ Upload a document to S3. The endpoint accepts the document and returns immediate
 
 **Example with curl**:
 ```bash
-curl -X POST http://127.0.0.1:8080/api/v1/documents/upload \
+curl -X POST http://127.0.0.1:5678/api/v1/documents/upload \
   -F "file=@/path/to/document.pdf"
 ```
 
 **Example with HTTPie**:
 ```bash
-http -f POST http://127.0.0.1:8080/api/v1/documents/upload \
+http -f POST http://127.0.0.1:5678/api/v1/documents/upload \
   file@/path/to/document.pdf
 ```
 
@@ -305,7 +305,7 @@ OK
 Using curl:
 ```bash
 # Upload a PDF document
-curl -X POST http://127.0.0.1:8080/api/v1/documents/upload \
+curl -X POST http://127.0.0.1:5678/api/v1/documents/upload \
   -F "file=@document.pdf" \
   -H "Accept: application/json"
 
@@ -322,7 +322,7 @@ Using Python:
 ```python
 import requests
 
-url = "http://127.0.0.1:8080/api/v1/documents/upload"
+url = "http://127.0.0.1:5678/api/v1/documents/upload"
 files = {"file": open("document.pdf", "rb")}
 
 response = requests.post(url, files=files)
