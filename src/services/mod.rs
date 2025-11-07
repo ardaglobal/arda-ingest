@@ -6,6 +6,7 @@ pub mod modal_heartbeat;
 pub mod modal_ocr;
 pub mod orchestrator;
 pub mod s3;
+pub mod section_detector;
 pub mod surrealdb_taxonomy;
 pub mod taxonomy_insertion;
 pub mod text_preprocessor;

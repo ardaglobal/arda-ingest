@@ -30,3 +30,5 @@ tmp/
 
 # Test outputs
 modal-ocr-response.json
+
+*.xlsx
