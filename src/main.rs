@@ -30,6 +30,7 @@ use crate::{
     services::{
         arda_api::ArdaApiClient,
         document_db::DocumentDbService,
+        modal_embedding::ModalEmbeddingClient,
         modal_extract::ModalExtractClient,
         modal_heartbeat::ModalHeartbeatService,
         modal_ocr::ModalOcrClient,
@@ -109,6 +110,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let modal_extract = ModalExtractClient::new(config.modal.clone());
     info!("Modal NuExtract client initialized");
 
+    // Initialize Modal Embedding client
+    let modal_embedding = ModalEmbeddingClient::new(config.modal.clone());
+    info!("Modal Embedding client initialized");
+
     // Initialize ARDA Credit Server API client
     let arda_api = ArdaApiClient::new(config.arda_api.clone());
     info!("ARDA Credit Server API client initialized");
@@ -134,6 +139,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         document_db.clone(),
         modal_ocr.clone(),
         modal_extract.clone(),
+        modal_embedding.clone(),
         arda_api.clone(),
     );
     info!("Pipeline orchestrator initialized");
@@ -144,6 +150,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         document_db,
         modal_ocr,
         modal_extract,
+        modal_embedding,
         arda_api,
         orchestrator,
     ));

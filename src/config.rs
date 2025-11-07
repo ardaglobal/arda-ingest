@@ -58,15 +58,13 @@ impl Config {
             server: ServerConfig {
                 host: env::var("SERVER_HOST").unwrap_or_else(|_| "127.0.0.1".to_string()),
                 port: env::var("SERVER_PORT")
-                    .unwrap_or_else(|_| "8080".to_string())
+                    .unwrap_or_else(|_| "5678".to_string())
                     .parse()?,
             },
             s3: S3Config {
-                bucket_name: env::var("S3_BUCKET_NAME")
-                    .expect("S3_BUCKET_NAME must be set"),
+                bucket_name: env::var("S3_BUCKET_NAME").expect("S3_BUCKET_NAME must be set"),
                 bucket_arn: env::var("S3_BUCKET_ARN").ok(),
-                region: env::var("AWS_REGION")
-                    .unwrap_or_else(|_| "us-east-1".to_string()),
+                region: env::var("AWS_REGION").unwrap_or_else(|_| "us-east-1".to_string()),
                 endpoint: env::var("S3_ENDPOINT").ok(),
                 use_path_style: env::var("S3_USE_PATH_STYLE")
                     .unwrap_or_else(|_| "false".to_string())
@@ -81,12 +79,14 @@ impl Config {
             surrealdb: SurrealDbConfig {
                 url: env::var("SURREALDB_URL")
                     .unwrap_or_else(|_| "ws://localhost:8000".to_string()),
-                namespace: env::var("SURREALDB_NAMESPACE")
-                    .unwrap_or_else(|_| "local".to_string()),
-                database: env::var("SURREALDB_DATABASE")
-                    .unwrap_or_else(|_| "taxonomy".to_string()),
-                username: env::var("SURREALDB_USERNAME").ok().filter(|s| !s.is_empty()),
-                password: env::var("SURREALDB_PASSWORD").ok().filter(|s| !s.is_empty()),
+                namespace: env::var("SURREALDB_NAMESPACE").unwrap_or_else(|_| "local".to_string()),
+                database: env::var("SURREALDB_DATABASE").unwrap_or_else(|_| "taxonomy".to_string()),
+                username: env::var("SURREALDB_USERNAME")
+                    .ok()
+                    .filter(|s| !s.is_empty()),
+                password: env::var("SURREALDB_PASSWORD")
+                    .ok()
+                    .filter(|s| !s.is_empty()),
             },
             surrealdb_docs: SurrealDbConfig {
                 url: env::var("SURREALDB_DOCS_URL")
@@ -115,8 +115,9 @@ impl Config {
                     .expect("MODAL_EMBEDDING_ENDPOINT must be set"),
                 ocr_health_endpoint: env::var("MODAL_OCR_HEALTH_ENDPOINT")
                     .unwrap_or_else(|_| "https://ardaglobal--ocr-health.modal.run".to_string()),
-                extract_health_endpoint: env::var("MODAL_EXTRACT_HEALTH_ENDPOINT")
-                    .unwrap_or_else(|_| "https://ardaglobal--nuextract-health.modal.run".to_string()),
+                extract_health_endpoint: env::var("MODAL_EXTRACT_HEALTH_ENDPOINT").unwrap_or_else(
+                    |_| "https://ardaglobal--nuextract-health.modal.run".to_string(),
+                ),
                 embedding_health_endpoint: env::var("MODAL_EMBEDDING_HEALTH_ENDPOINT")
                     .unwrap_or_else(|_| "https://ardaglobal--health.modal.run".to_string()),
             },

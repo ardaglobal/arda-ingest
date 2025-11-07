@@ -2,6 +2,7 @@ use crate::{
     config::SurrealDbConfig,
     error::AppError,
     models::{
+        embedding::EmbeddingChunk,
         extraction::ExtractionResult,
         pipeline::{OcrMetadata, OcrResult, PipelineStatus},
     },
@@ -400,5 +401,114 @@ impl DocumentDbService {
         }
 
         Ok(documents)
+    }
+
+    /// Store embeddings for a document
+    ///
+    /// Stores embedding chunks in the `documents_embeddings` table.
+    /// Each chunk includes the text, vector, and metadata.
+    pub async fn store_embeddings(
+        &self,
+        chunks: Vec<EmbeddingChunk>,
+    ) -> Result<(), AppError> {
+        if chunks.is_empty() {
+            info!("No embeddings to store");
+            return Ok(());
+        }
+
+        let document_id = chunks[0].document_id.clone();
+        let chunks_count = chunks.len();
+
+        info!(
+            "Storing {} embedding chunks for document {}",
+            chunks_count,
+            document_id
+        );
+
+        // Store each chunk in the documents_embeddings table
+        for chunk in chunks {
+            let chunk_json = serde_json::to_value(&chunk).map_err(|e| {
+                error!("Failed to serialize embedding chunk: {}", e);
+                AppError::InternalError(format!("Chunk serialization failed: {}", e))
+            })?;
+
+            // Create record with the chunk's UUID as the ID
+            self.db
+                .query("CREATE type::thing('documents_embeddings', $id) CONTENT $data")
+                .bind(("id", chunk.id.clone()))
+                .bind(("data", chunk_json))
+                .await
+                .map_err(|e| {
+                    error!("Failed to store embedding chunk: {}", e);
+                    AppError::InternalError(format!("Embedding storage failed: {}", e))
+                })?;
+
+            debug!("Stored embedding chunk {} (index {})", chunk.id, chunk.chunk_index);
+        }
+
+        info!(
+            "Successfully stored {} embedding chunks for document {}",
+            chunks_count,
+            document_id
+        );
+
+        Ok(())
+    }
+
+    /// Retrieve all embeddings for a document
+    ///
+    /// Returns all embedding chunks for a given document ID, ordered by chunk_index.
+    pub async fn get_embeddings(
+        &self,
+        document_id: &str,
+    ) -> Result<Vec<EmbeddingChunk>, AppError> {
+        debug!("Retrieving embeddings for document {}", document_id);
+
+        let doc_id_owned = document_id.to_string();
+
+        let mut result = self
+            .db
+            .query("SELECT * FROM documents_embeddings WHERE document_id = $doc_id ORDER BY chunk_index ASC")
+            .bind(("doc_id", doc_id_owned))
+            .await
+            .map_err(|e| {
+                error!("Failed to query embeddings: {}", e);
+                AppError::InternalError(format!("Embedding query failed: {}", e))
+            })?;
+
+        let chunks: Vec<EmbeddingChunk> = result.take(0).map_err(|e| {
+            error!("Failed to parse embedding results: {}", e);
+            AppError::InternalError(format!("Embedding parsing failed: {}", e))
+        })?;
+
+        info!("Retrieved {} embedding chunks for document {}", chunks.len(), document_id);
+
+        Ok(chunks)
+    }
+
+    /// Delete all embeddings for a document
+    ///
+    /// Removes all embedding chunks associated with a document ID.
+    pub async fn delete_embeddings(&self, document_id: &str) -> Result<usize, AppError> {
+        info!("Deleting embeddings for document {}", document_id);
+
+        let doc_id_owned = document_id.to_string();
+
+        let mut result = self
+            .db
+            .query("DELETE documents_embeddings WHERE document_id = $doc_id RETURN BEFORE")
+            .bind(("doc_id", doc_id_owned))
+            .await
+            .map_err(|e| {
+                error!("Failed to delete embeddings: {}", e);
+                AppError::InternalError(format!("Embedding deletion failed: {}", e))
+            })?;
+
+        let deleted: Vec<EmbeddingChunk> = result.take(0).unwrap_or_default();
+        let count = deleted.len();
+
+        info!("Deleted {} embedding chunks for document {}", count, document_id);
+
+        Ok(count)
     }
 }

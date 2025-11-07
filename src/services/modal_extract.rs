@@ -189,9 +189,12 @@ impl ModalExtractClient {
                     let raw_str = raw_output.as_str().ok_or_else(|| {
                         AppError::ExternalApiError("raw_output is not a string".to_string())
                     })?;
-                    // Remove the trailing <| token if present
-                    let cleaned = raw_str.trim_end_matches("<|");
-                    serde_json::from_str(cleaned).map_err(|e| {
+
+                    // The model may output multiple JSON objects separated by special tokens
+                    // Extract just the first complete JSON object
+                    let cleaned = Self::extract_first_json(raw_str)?;
+
+                    serde_json::from_str(&cleaned).map_err(|e| {
                         error!("Failed to parse raw_output JSON: {}", e);
                         AppError::ExternalApiError(format!("Failed to parse raw_output: {}", e))
                     })?
@@ -406,6 +409,46 @@ impl ModalExtractClient {
                 response.status()
             )))
         }
+    }
+
+    /// Extract the first complete JSON object from a string that may contain
+    /// multiple JSON objects separated by special tokens
+    fn extract_first_json(raw_str: &str) -> Result<String, AppError> {
+        // Find the first opening brace
+        let start_idx = raw_str.find('{').ok_or_else(|| {
+            AppError::ExternalApiError("No JSON object found in raw_output".to_string())
+        })?;
+
+        // Track brace depth to find the matching closing brace
+        let mut depth = 0;
+        let mut in_string = false;
+        let mut escape_next = false;
+
+        for (i, ch) in raw_str[start_idx..].char_indices() {
+            if escape_next {
+                escape_next = false;
+                continue;
+            }
+
+            match ch {
+                '\\' if in_string => escape_next = true,
+                '"' => in_string = !in_string,
+                '{' if !in_string => depth += 1,
+                '}' if !in_string => {
+                    depth -= 1;
+                    if depth == 0 {
+                        // Found the matching closing brace
+                        let end_idx = start_idx + i + 1;
+                        return Ok(raw_str[start_idx..end_idx].to_string());
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        Err(AppError::ExternalApiError(
+            "Incomplete JSON object in raw_output".to_string(),
+        ))
     }
 }
 

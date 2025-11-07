@@ -2,8 +2,9 @@ use crate::{
     error::AppError,
     models::{document_types::DocumentType, extraction::ExtractionTemplate, pipeline::PipelineStatus},
     services::{
-        arda_api::ArdaApiClient, document_db::DocumentDbService, modal_extract::ModalExtractClient,
-        modal_ocr::ModalOcrClient, s3::S3Service, text_preprocessor::TextPreprocessor,
+        arda_api::ArdaApiClient, document_db::DocumentDbService, modal_embedding::ModalEmbeddingClient,
+        modal_extract::ModalExtractClient, modal_ocr::ModalOcrClient, s3::S3Service,
+        text_preprocessor::TextPreprocessor,
     },
 };
 use std::time::Duration;
@@ -12,7 +13,7 @@ use uuid::Uuid;
 
 /// Pipeline orchestrator coordinates the document ingestion flow
 ///
-/// Manages: S3 download → OCR processing → Text preprocessing → NuExtract → Result storage → PostgreSQL insertion
+/// Manages: S3 download → OCR processing → Text preprocessing → Parallel (NuExtract + Embeddings) → Result storage → PostgreSQL insertion
 /// with automatic retry logic and error handling.
 #[derive(Clone)]
 pub struct PipelineOrchestrator {
@@ -20,6 +21,7 @@ pub struct PipelineOrchestrator {
     document_db: DocumentDbService,
     modal_ocr: ModalOcrClient,
     modal_extract: ModalExtractClient,
+    modal_embedding: ModalEmbeddingClient,
     arda_api: ArdaApiClient,
     text_preprocessor: TextPreprocessor,
 }
@@ -35,14 +37,16 @@ impl PipelineOrchestrator {
         document_db: DocumentDbService,
         modal_ocr: ModalOcrClient,
         modal_extract: ModalExtractClient,
+        modal_embedding: ModalEmbeddingClient,
         arda_api: ArdaApiClient,
     ) -> Self {
-        info!("Initialized Pipeline Orchestrator");
+        info!("Initialized Pipeline Orchestrator with embedding support");
         Self {
             s3_service,
             document_db,
             modal_ocr,
             modal_extract,
+            modal_embedding,
             arda_api,
             text_preprocessor: TextPreprocessor::new(),
         }
@@ -327,12 +331,24 @@ impl PipelineOrchestrator {
 
         info!("OCR pipeline step completed for document {}", document_id);
 
-        // Step 4: Start extraction pipeline
-        info!("Starting extraction pipeline for document {}", document_id);
-        if let Err(e) = self.process_extraction(document_id, &ocr_text, document_type).await {
+        // Step 4: Start extraction and embedding pipelines in parallel
+        info!("Starting parallel extraction and embedding pipelines for document {}", document_id);
+
+        // Clone necessary data for parallel tasks
+        let extraction_text = ocr_text.clone();
+        let embedding_text = ocr_text.clone();
+        let extraction_doc_id = *document_id;
+        let embedding_doc_id = *document_id;
+
+        // Run extraction and embedding in parallel using tokio::join!
+        let (extraction_result, embedding_result) = tokio::join!(
+            self.process_extraction(&extraction_doc_id, &extraction_text, document_type),
+            self.process_embeddings(&embedding_doc_id, &embedding_text)
+        );
+
+        // Handle extraction result
+        if let Err(e) = extraction_result {
             error!("Extraction pipeline failed for document {}: {}", document_id, e);
-            // Don't fail the entire pipeline if extraction fails
-            // We still have the OCR text stored
             if let Err(db_err) = self.document_db
                 .record_error(
                     document_id,
@@ -342,7 +358,25 @@ impl PipelineOrchestrator {
                 .await {
                 error!("Failed to record extraction error in database: {}", db_err);
             }
+            return Err(e);
         }
+
+        // Handle embedding result (embedding failures block the pipeline)
+        if let Err(e) = embedding_result {
+            error!("Embedding pipeline failed for document {}: {}", document_id, e);
+            if let Err(db_err) = self.document_db
+                .record_error(
+                    document_id,
+                    format!("Embedding failed: {}", e),
+                    PipelineStatus::Failed,
+                )
+                .await {
+                error!("Failed to record embedding error in database: {}", db_err);
+            }
+            return Err(e);
+        }
+
+        info!("✅ Parallel extraction and embedding completed successfully for document {}", document_id);
 
         Ok(())
     }
@@ -445,6 +479,63 @@ impl PipelineOrchestrator {
         }
 
         info!("✅ Extraction pipeline completed successfully for document {}", document_id);
+
+        Ok(())
+    }
+
+    /// Process embeddings from OCR text
+    ///
+    /// Splits text into chunks, generates embeddings, and stores them in SurrealDB.
+    async fn process_embeddings(
+        &self,
+        document_id: &Uuid,
+        ocr_text: &str,
+    ) -> Result<(), AppError> {
+        info!("Processing embeddings for document {}", document_id);
+
+        // Step 1: Preprocess OCR text
+        info!("Preprocessing OCR text for embeddings");
+        let cleaned_text = self.text_preprocessor.preprocess(ocr_text);
+
+        // Step 2: Split into sections/chunks
+        info!("Splitting text into chunks for embedding");
+        let chunks = self.text_preprocessor.split_into_sections(&cleaned_text);
+        info!("Split into {} chunks for embedding", chunks.len());
+
+        if chunks.is_empty() {
+            warn!("No text chunks to embed for document {}", document_id);
+            return Ok(());
+        }
+
+        // Step 3: Generate embeddings for all chunks
+        info!("Generating embeddings for {} chunks", chunks.len());
+        let embedding_result = self
+            .modal_embedding
+            .embed_batch(&document_id.to_string(), chunks)
+            .await?;
+
+        info!(
+            "✓ Embeddings generated: {}/{} chunks successful ({:.1}% success rate)",
+            embedding_result.successful,
+            embedding_result.total_chunks,
+            embedding_result.success_rate()
+        );
+
+        // Step 4: Store embeddings in SurrealDB
+        info!(
+            "Storing {} embedding chunks in SurrealDB for document {}",
+            embedding_result.chunks.len(),
+            document_id
+        );
+
+        self.document_db
+            .store_embeddings(embedding_result.chunks)
+            .await?;
+
+        info!(
+            "✅ Embedding pipeline completed successfully for document {}",
+            document_id
+        );
 
         Ok(())
     }
