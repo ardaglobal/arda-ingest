@@ -24,6 +24,7 @@ use crate::{
         pipeline::{DocumentStatusResponse, PipelineStatus},
     },
     routes::{
+        chat::{chat_with_document, generate_priority_tasks, get_embeddings, get_extraction},
         status::{get_document_status, list_documents_by_status},
         upload::upload_document,
     },
@@ -34,8 +35,10 @@ use crate::{
         modal_extract::ModalExtractClient,
         modal_heartbeat::ModalHeartbeatService,
         modal_ocr::ModalOcrClient,
+        openrouter::OpenRouterClient,
         orchestrator::PipelineOrchestrator,
         s3::S3Service,
+        semantic_search::SemanticSearchService,
     },
     state::AppState,
 };
@@ -144,6 +147,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     info!("Pipeline orchestrator initialized");
 
+    // Initialize OpenRouter client
+    let openrouter = OpenRouterClient::new(
+        config.openrouter.api_key.clone(),
+        config.openrouter.model.clone(),
+    );
+    info!("OpenRouter client initialized");
+
+    // Initialize semantic search service
+    let semantic_search = SemanticSearchService::new(
+        document_db.get_db_client(),
+        modal_embedding.clone(),
+    );
+    info!("Semantic search service initialized");
+
     // Create application state
     let app_state = Arc::new(AppState::new(
         s3_service,
@@ -153,6 +170,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         modal_embedding,
         arda_api,
         orchestrator,
+        openrouter,
+        semantic_search,
     ));
     info!("Application state initialized");
 
@@ -165,6 +184,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             "/api/v1/documents/by-status/:status",
             get(list_documents_by_status),
         )
+        .route("/api/v1/documents/:id/extraction", get(get_extraction))
+        .route("/api/v1/documents/:id/embeddings", get(get_embeddings))
+        .route("/api/v1/documents/:id/generate-tasks", post(generate_priority_tasks))
+        .route("/api/v1/chat", post(chat_with_document))
         .route("/health", get(health_check))
         .route("/metrics", get(metrics))
         // Swagger UI

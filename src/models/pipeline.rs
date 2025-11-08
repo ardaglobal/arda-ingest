@@ -94,6 +94,9 @@ pub struct DocumentStatusResponse {
     /// S3 key where document is stored
     pub s3_key: String,
 
+    /// Full S3 URL for accessing the document
+    pub s3_url: String,
+
     /// Original filename
     pub filename: String,
 
