@@ -8,6 +8,7 @@ pub struct Config {
     pub surrealdb: SurrealDbConfig,
     pub surrealdb_docs: SurrealDbConfig,
     pub modal: ModalConfig,
+    pub openrouter: OpenRouterConfig,
 }
 
 #[derive(Debug, Clone)]
@@ -33,6 +34,12 @@ pub struct ModalConfig {
     pub ocr_health_endpoint: String,
     pub extract_health_endpoint: String,
     pub embedding_health_endpoint: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct OpenRouterConfig {
+    pub api_key: String,
+    pub model: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -120,6 +127,11 @@ impl Config {
                 ),
                 embedding_health_endpoint: env::var("MODAL_EMBEDDING_HEALTH_ENDPOINT")
                     .unwrap_or_else(|_| "https://ardaglobal--health.modal.run".to_string()),
+            },
+            openrouter: OpenRouterConfig {
+                api_key: env::var("OPENROUTER_API_KEY")
+                    .expect("OPENROUTER_API_KEY must be set"),
+                model: env::var("OPENROUTER_MODEL").ok(),
             },
         })
     }

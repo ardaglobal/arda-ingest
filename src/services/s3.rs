@@ -98,6 +98,35 @@ impl S3Service {
         }
     }
 
+    /// Generate a presigned URL for accessing an S3 object
+    ///
+    /// Returns a temporary URL that allows access to the object for a limited time (default 1 hour).
+    pub async fn get_presigned_url(&self, key: &str, expires_in_secs: u64) -> Result<String, AppError> {
+        use aws_sdk_s3::presigning::PresigningConfig;
+        use std::time::Duration;
+
+        info!("Generating presigned URL for key: {} (expires in {} seconds)", key, expires_in_secs);
+
+        let presigning_config = PresigningConfig::builder()
+            .expires_in(Duration::from_secs(expires_in_secs))
+            .build()
+            .map_err(|e| AppError::InternalError(format!("Failed to build presigning config: {}", e)))?;
+
+        let presigned_request = self
+            .client
+            .get_object()
+            .bucket(&self.bucket_name)
+            .key(key)
+            .presigned(presigning_config)
+            .await
+            .map_err(|e| AppError::InternalError(format!("Failed to generate presigned URL: {}", e)))?;
+
+        let url = presigned_request.uri().to_string();
+        info!("Generated presigned URL: {}", url);
+
+        Ok(url)
+    }
+
     /// Validate that the ARN matches the bucket name
     ///
     /// ARN format: arn:aws:s3:::bucket-name

@@ -138,11 +138,39 @@ pub async fn upload_document(
     tokio::spawn(async move {
         info!("Starting background processing for document: {}", doc_id);
 
-        // Step 1: Construct S3 URL
-        let s3_url = state_clone.s3_service.get_object_url(&s3_key);
+        // Step 1: Upload to S3 first, then generate presigned URL
+        let s3_uploaded = match state_clone
+            .s3_service
+            .upload_file(&s3_key, data_bytes.clone(), &content_type_clone)
+            .await
+        {
+            Ok(_) => {
+                info!("Successfully uploaded document to S3: {}", doc_id);
+                true
+            }
+            Err(e) => {
+                warn!("S3 upload failed (continuing with OCR anyway): {}", e);
+                false
+            }
+        };
+
+        // Generate presigned URL (7 days expiry)
+        let s3_url = if s3_uploaded {
+            state_clone
+                .s3_service
+                .get_presigned_url(&s3_key, 7 * 24 * 3600)
+                .await
+                .unwrap_or_else(|e| {
+                    warn!("Failed to generate presigned URL: {}", e);
+                    state_clone.s3_service.get_object_url(&s3_key)
+                })
+        } else {
+            state_clone.s3_service.get_object_url(&s3_key)
+        };
+
         info!("Document will be accessible at: {}", s3_url);
 
-        // Step 2: Create document record in database FIRST
+        // Step 2: Create document record in database
         match state_clone
             .document_db
             .create_document(
@@ -165,23 +193,7 @@ pub async fn upload_document(
             }
         }
 
-        // Step 3: Try to upload to S3 (but don't fail if this doesn't work)
-        let s3_uploaded = match state_clone
-            .s3_service
-            .upload_file(&s3_key, data_bytes.clone(), &content_type_clone)
-            .await
-        {
-            Ok(_) => {
-                info!("Successfully uploaded document to S3: {}", doc_id);
-                true
-            }
-            Err(e) => {
-                warn!("S3 upload failed (continuing with OCR anyway): {}", e);
-                false
-            }
-        };
-
-        // Step 4: Start OCR pipeline regardless of S3 status
+        // Step 3: Start OCR pipeline
         // Pass the in-memory bytes and document_type to orchestrator for OCR processing
         info!("Starting OCR pipeline for document: {} (S3: {}, type: {:?})", doc_id, if s3_uploaded { "uploaded" } else { "skipped" }, document_type_clone);
         state_clone

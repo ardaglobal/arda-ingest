@@ -1,0 +1,162 @@
+// API Response Types
+
+export type DocumentStatus =
+  | 'uploading'
+  | 'uploaded'
+  | 'ocr_processing'
+  | 'ocr_complete'
+  | 'ocr_failed'
+  | 'sectioning'
+  | 'extracting'
+  | 'validating'
+  | 'inserting'
+  | 'complete'
+  | 'failed';
+
+export type DocumentType =
+  | 'credit_agreement'
+  | 'fee_letter'
+  | 'security_agreement'
+  | 'guaranty'
+  | 'assignment'
+  | 'participation'
+  | 'legal_opinion'
+  | 'generic';
+
+export interface DocumentResponse {
+  id: string;
+  status: DocumentStatus;
+  s3_key: string;
+  s3_url?: string;
+  filename: string;
+  size_bytes: number;
+  content_type: string;
+  created_at: string;
+  updated_at?: string;
+  error_message?: string | null;
+  retry_count?: number;
+  ocr_text?: string;
+  ocr_metadata?: OcrMetadata;
+}
+
+export interface OcrMetadata {
+  page_count?: number;
+  language?: string;
+  confidence?: number;
+  processing_time_ms?: number;
+  model_version?: string;
+  warnings?: string[];
+}
+
+export interface Party {
+  role: string;
+  name: string;
+  description: string;
+}
+
+export interface FinancialTerm {
+  term_type: string;
+  value: string;
+  description: string;
+}
+
+export interface DateEntry {
+  date_type: string;
+  date: string;
+  description: string;
+}
+
+export interface Responsibility {
+  party: string;
+  responsibility_type: string;
+  description: string;
+}
+
+export interface DocumentInfo {
+  document_type: string;
+  title: string;
+  summary: string;
+  governing_law?: string;
+  [key: string]: any; // Allow additional fields
+}
+
+export interface Extraction {
+  document_info: DocumentInfo;
+  parties: Party[];
+  financial_terms: FinancialTerm[];
+  dates: DateEntry[];
+  responsibilities: Responsibility[];
+  additional_fields: Record<string, any>;
+}
+
+export interface ExtractionMetadata {
+  model_version: string;
+  processing_time_ms: number;
+  confidence: number;
+  warnings: string[];
+}
+
+export interface ExtractionResult {
+  extraction: Extraction;
+  source_text: string;
+  metadata: ExtractionMetadata;
+}
+
+export interface ExtractionResponse {
+  document_id: string;
+  document_type?: string;
+  extraction_results?: ExtractionResult[];
+}
+
+export interface EmbeddingChunkInfo {
+  chunk_index: number;
+  chunk_text: string;
+  char_count: number;
+}
+
+export interface EmbeddingsResponse {
+  document_id: string;
+  chunks: EmbeddingChunkInfo[];
+}
+
+export interface ChatMessage {
+  role: 'user' | 'assistant' | 'system';
+  content: string;
+}
+
+export interface SourceInfo {
+  chunk_id: string;
+  chunk_text: string;
+  similarity_score: number;
+  chunk_index: number;
+}
+
+export interface TokenUsage {
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+}
+
+export interface ChatResponse {
+  response: string;
+  sources: SourceInfo[];
+  usage?: TokenUsage;
+}
+
+export interface ChatRequest {
+  document_id: string;
+  message: string;
+  conversation_history?: ChatMessage[];
+}
+
+export interface PriorityTask {
+  title: string;
+  description: string;
+  priority: 'high' | 'medium' | 'low';
+  category: string;
+}
+
+export interface TaskGenerationResponse {
+  document_id: string;
+  tasks: PriorityTask[];
+}

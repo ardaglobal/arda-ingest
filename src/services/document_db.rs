@@ -121,6 +121,11 @@ impl DocumentDbService {
         Ok(Self { db })
     }
 
+    /// Get a clone of the database client
+    pub fn get_db_client(&self) -> Surreal<Any> {
+        self.db.clone()
+    }
+
     /// Create a new document record
     pub async fn create_document(
         &self,

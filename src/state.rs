@@ -1,7 +1,8 @@
 use crate::services::{
     arda_api::ArdaApiClient, document_db::DocumentDbService, modal_embedding::ModalEmbeddingClient,
     modal_extract::ModalExtractClient, modal_ocr::ModalOcrClient,
-    orchestrator::PipelineOrchestrator, s3::S3Service,
+    openrouter::OpenRouterClient, orchestrator::PipelineOrchestrator, s3::S3Service,
+    semantic_search::SemanticSearchService,
 };
 
 /// Centralized application state shared across all routes
@@ -30,6 +31,12 @@ pub struct AppState {
 
     /// Pipeline orchestrator for coordinating OCR, extraction, and embedding workflow
     pub orchestrator: PipelineOrchestrator,
+
+    /// OpenRouter client for AI inference
+    pub openrouter: OpenRouterClient,
+
+    /// Semantic search service for vector similarity queries
+    pub semantic_search: SemanticSearchService,
 }
 
 impl AppState {
@@ -42,6 +49,8 @@ impl AppState {
         modal_embedding: ModalEmbeddingClient,
         arda_api: ArdaApiClient,
         orchestrator: PipelineOrchestrator,
+        openrouter: OpenRouterClient,
+        semantic_search: SemanticSearchService,
     ) -> Self {
         Self {
             s3_service,
@@ -51,6 +60,8 @@ impl AppState {
             modal_embedding,
             arda_api,
             orchestrator,
+            openrouter,
+            semantic_search,
         }
     }
 }
