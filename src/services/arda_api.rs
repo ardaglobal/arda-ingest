@@ -301,4 +301,31 @@ impl ArdaApiClient {
             }
         }
     }
+
+    /// Insert deal tape data to ARDA taxonomy (PLACEHOLDER)
+    ///
+    /// TODO: This is a placeholder for the future ARDA Credit Server deal tape endpoint
+    /// that will be built to receive and process deal tape data.
+    ///
+    /// # Arguments
+    /// * `document_id` - UUID of the document
+    /// * `deal_tape_data` - Parsed and validated deal tape JSON
+    pub async fn insert_deal_tape_taxonomy(
+        &self,
+        _document_id: &uuid::Uuid,
+        _deal_tape_data: serde_json::Value,
+    ) -> Result<(), AppError> {
+        info!("TODO: Insert deal tape data to ARDA Credit Server (placeholder)");
+
+        // TODO: Implement actual API call when endpoint is ready
+        // Example:
+        // let url = self.build_url("deal-tapes");
+        // let response = self
+        //     .request_builder(reqwest::Method::POST, &url)
+        //     .json(&deal_tape_data)
+        //     .send()
+        //     .await?;
+
+        Ok(())
+    }
 }

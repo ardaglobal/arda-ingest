@@ -2,9 +2,10 @@ use crate::{
     error::AppError,
     models::{document_types::DocumentType, extraction::ExtractionTemplate, pipeline::PipelineStatus},
     services::{
-        arda_api::ArdaApiClient, document_db::DocumentDbService, modal_embedding::ModalEmbeddingClient,
-        modal_extract::ModalExtractClient, modal_ocr::ModalOcrClient, s3::S3Service,
-        text_preprocessor::TextPreprocessor,
+        arda_api::ArdaApiClient, deal_tape_parser::DealTapeParser,
+        deal_tape_validator::DealTapeValidator, document_db::DocumentDbService,
+        modal_embedding::ModalEmbeddingClient, modal_extract::ModalExtractClient,
+        modal_ocr::ModalOcrClient, s3::S3Service, text_preprocessor::TextPreprocessor,
     },
 };
 use std::time::Duration;
@@ -150,6 +151,156 @@ impl PipelineOrchestrator {
                 }
             }
         }
+    }
+
+    /// Process a deal tape (.xlsx/.csv file)
+    ///
+    /// Parses the file, validates data, stores raw JSON, and sends to ARDA Credit Server
+    ///
+    /// # Arguments
+    /// * `document_id` - UUID of the uploaded document
+    /// * `file_bytes` - Raw file bytes
+    /// * `filename` - Original filename
+    pub async fn process_deal_tape(
+        &self,
+        document_id: Uuid,
+        file_bytes: Vec<u8>,
+        filename: String,
+    ) {
+        info!(
+            "Starting deal tape processing for document {}: {} ({} bytes)",
+            document_id,
+            filename,
+            file_bytes.len()
+        );
+
+        // Step 1: Parse the deal tape
+        let parsed = match DealTapeParser::parse(&file_bytes, &filename) {
+            Ok(parsed) => {
+                info!(
+                    "Successfully parsed deal tape: {} sheets, {} total rows",
+                    parsed.sheets.len(),
+                    parsed.total_rows
+                );
+                parsed
+            }
+            Err(e) => {
+                error!("Failed to parse deal tape: {}", e);
+                if let Err(db_err) = self
+                    .document_db
+                    .record_error(
+                        &document_id,
+                        format!("Deal tape parsing failed: {}", e),
+                        PipelineStatus::Failed,
+                    )
+                    .await
+                {
+                    error!("Failed to record error in database: {}", db_err);
+                }
+                return;
+            }
+        };
+
+        // Step 2: Validate the deal tape
+        let validation = match DealTapeValidator::validate(&parsed) {
+            Ok(validation) => validation,
+            Err(e) => {
+                error!("Failed to validate deal tape: {}", e);
+                if let Err(db_err) = self
+                    .document_db
+                    .record_error(
+                        &document_id,
+                        format!("Deal tape validation failed: {}", e),
+                        PipelineStatus::Failed,
+                    )
+                    .await
+                {
+                    error!("Failed to record error in database: {}", db_err);
+                }
+                return;
+            }
+        };
+
+        if !validation.valid {
+            error!(
+                "Deal tape validation failed with {} errors: {:?}",
+                validation.errors.len(),
+                validation.errors
+            );
+            if let Err(db_err) = self
+                .document_db
+                .record_error(
+                    &document_id,
+                    format!("Deal tape validation failed: {} errors", validation.errors.len()),
+                    PipelineStatus::Failed,
+                )
+                .await
+            {
+                error!("Failed to record error in database: {}", db_err);
+            }
+            return;
+        }
+
+        if !validation.warnings.is_empty() {
+            warn!(
+                "Deal tape has {} warnings: {:?}",
+                validation.warnings.len(),
+                validation.warnings
+            );
+        }
+
+        // Step 3: Convert to JSON for storage
+        let deal_tape_json = match serde_json::to_value(&parsed) {
+            Ok(json) => json,
+            Err(e) => {
+                error!("Failed to serialize deal tape to JSON: {}", e);
+                if let Err(db_err) = self
+                    .document_db
+                    .record_error(
+                        &document_id,
+                        format!("Failed to serialize deal tape: {}", e),
+                        PipelineStatus::Failed,
+                    )
+                    .await
+                {
+                    error!("Failed to record error in database: {}", db_err);
+                }
+                return;
+            }
+        };
+
+        // Step 4: Store raw JSON in SurrealDB
+        if let Err(e) = self
+            .document_db
+            .store_deal_tape_data(&document_id, deal_tape_json.clone())
+            .await
+        {
+            error!("Failed to store deal tape data: {}", e);
+            if let Err(db_err) = self
+                .document_db
+                .record_error(
+                    &document_id,
+                    format!("Failed to store deal tape data: {}", e),
+                    PipelineStatus::Failed,
+                )
+                .await
+            {
+                error!("Failed to record error in database: {}", db_err);
+            }
+            return;
+        }
+
+        // Step 5: TODO: Send to ARDA Credit Server deal tape endpoint
+        // TODO: self.arda_api.insert_deal_tape_taxonomy(&document_id, deal_tape_json).await
+        info!(
+            "TODO: Send deal tape data to ARDA Credit Server endpoint (document {})",
+            document_id
+        );
+
+        info!(
+            "✅ Deal tape processing completed successfully for document {}",
+            document_id
+        );
     }
 
     /// Process document with retry logic (downloads from S3)

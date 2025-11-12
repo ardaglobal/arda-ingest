@@ -60,6 +60,9 @@ pub struct DocumentRecord {
     /// Extraction results (if extraction complete)
     pub extraction_results: Option<Vec<ExtractionResult>>,
 
+    /// Deal tape data (if this is a deal tape document)
+    pub deal_tape_data: Option<serde_json::Value>,
+
     /// Error message if processing failed
     pub error_message: Option<String>,
 
@@ -255,6 +258,30 @@ impl DocumentDbService {
                 AppError::InternalError(format!("Database update failed: {}", e))
             })?;
 
+        Ok(())
+    }
+
+    /// Store deal tape data (raw JSON)
+    pub async fn store_deal_tape_data(
+        &self,
+        id: &Uuid,
+        deal_tape_data: serde_json::Value,
+    ) -> Result<(), AppError> {
+        info!("Storing deal tape data for document {}", id);
+
+        // Store the raw deal tape JSON
+        self.db
+            .query("UPDATE type::thing('documents', $id) MERGE { deal_tape_data: $data, status: 'complete', updated_at: $updated_at }")
+            .bind(("id", id.to_string()))
+            .bind(("data", deal_tape_data))
+            .bind(("updated_at", Utc::now().to_rfc3339()))
+            .await
+            .map_err(|e| {
+                error!("Failed to store deal tape data: {}", e);
+                AppError::InternalError(format!("Database update failed: {}", e))
+            })?;
+
+        info!("Successfully stored deal tape data for document {}", id);
         Ok(())
     }
 
