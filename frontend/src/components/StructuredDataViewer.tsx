@@ -5,16 +5,63 @@ import type { ExtractionResult } from '../api/types';
 interface StructuredDataViewerProps {
   extractionResults?: ExtractionResult[];
   documentType?: string;
+  dealTapeData?: any; // Deal tape data for Excel/CSV files
 }
 
 export default function StructuredDataViewer({
   extractionResults,
   documentType,
+  dealTapeData,
 }: StructuredDataViewerProps) {
   const [viewMode, setViewMode] = useState<'formatted' | 'raw'>('formatted');
   const [expandedSections, setExpandedSections] = useState<Set<string>>(
     new Set(['document_info', 'parties', 'financial_terms'])
   );
+
+  // Show deal tape data if available
+  if (dealTapeData) {
+    return (
+      <div className="bg-white rounded-lg border border-gray-200">
+        <div className="p-4 border-b border-gray-200 flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <Database className="w-5 h-5 text-indigo-600" />
+            <h2 className="text-lg font-semibold text-gray-900">Deal Tape Data</h2>
+          </div>
+          <button
+            onClick={() => setViewMode(viewMode === 'formatted' ? 'raw' : 'formatted')}
+            className="px-3 py-1.5 bg-gray-100 hover:bg-gray-200 rounded-lg text-sm font-medium text-gray-700 transition-colors"
+          >
+            {viewMode === 'formatted' ? 'View Raw' : 'View Formatted'}
+          </button>
+        </div>
+
+        <div className="p-4">
+          {viewMode === 'raw' ? (
+            <pre className="bg-gray-50 p-4 rounded-lg overflow-auto max-h-[600px] text-xs">
+              {JSON.stringify(dealTapeData, null, 2)}
+            </pre>
+          ) : (
+            <div className="space-y-4">
+              <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
+                <p className="text-sm text-blue-700">
+                  <strong>{dealTapeData.total_rows || 0}</strong> total rows across{' '}
+                  <strong>{dealTapeData.sheets?.length || 0}</strong> sheet(s)
+                </p>
+                <p className="text-xs text-blue-600 mt-1">
+                  Format: {dealTapeData.format || 'unknown'}
+                </p>
+              </div>
+              <div className="overflow-auto max-h-[500px]">
+                <pre className="text-xs bg-gray-50 p-4 rounded-lg">
+                  {JSON.stringify(dealTapeData, null, 2)}
+                </pre>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   if (!extractionResults || extractionResults.length === 0) {
     return (

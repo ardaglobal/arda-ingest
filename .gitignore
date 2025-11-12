@@ -32,3 +32,4 @@ tmp/
 modal-ocr-response.json
 
 *.xlsx
+*.csv

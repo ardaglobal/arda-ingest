@@ -51,6 +51,7 @@ pub async fn get_document_status(
         updated_at: record.updated_at,
         ocr_text: record.ocr_text,
         ocr_metadata: record.ocr_metadata,
+        deal_tape_data: record.deal_tape_data,
     };
 
     Ok(Json(response))
@@ -103,6 +104,7 @@ pub async fn list_documents_by_status(
             updated_at: record.updated_at,
             ocr_text: record.ocr_text,
             ocr_metadata: record.ocr_metadata,
+            deal_tape_data: record.deal_tape_data,
         })
         .collect();
 
@@ -172,6 +174,7 @@ pub async fn get_batch_document_status(
                 updated_at: record.updated_at,
                 ocr_text: record.ocr_text,
                 ocr_metadata: record.ocr_metadata,
+                deal_tape_data: record.deal_tape_data,
             });
         }
     }

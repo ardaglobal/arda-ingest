@@ -16,6 +16,17 @@ use crate::{
 
 const MAX_FILE_SIZE: u64 = 1024 * 1024 * 1024; // 1GB
 
+/// Detect if a file is a deal tape (Excel/CSV) based on extension
+fn is_deal_tape(filename: &str) -> bool {
+    let extension = filename
+        .rsplit('.')
+        .next()
+        .unwrap_or("")
+        .to_lowercase();
+
+    matches!(extension.as_str(), "xlsx" | "xls" | "csv")
+}
+
 /// Upload a document
 ///
 /// Accepts a document upload and returns immediately with a document ID.
@@ -101,12 +112,34 @@ pub async fn upload_document(
         doc_metadata.id, doc_metadata.filename, doc_metadata.size_bytes
     );
 
-    // Prepare response immediately
-    let response = doc_metadata.to_response(DocumentStatus::Uploading);
-
-    // Spawn background task for S3 upload and OCR pipeline
+    // Create database record FIRST (before background task) to avoid race condition
     let doc_id = doc_metadata.id;
     let s3_key = doc_metadata.s3_key.clone();
+    let placeholder_url = state.s3_service.get_object_url(&s3_key);
+
+    state
+        .document_db
+        .create_document(
+            doc_id,
+            s3_key.clone(),
+            placeholder_url.clone(),
+            doc_metadata.filename.clone(),
+            doc_metadata.size_bytes,
+            doc_metadata.content_type.clone(),
+            None,
+        )
+        .await
+        .map_err(|e| {
+            error!("Failed to create document record: {}", e);
+            e
+        })?;
+
+    info!("Created initial document record: {}", doc_id);
+
+    // Prepare response
+    let response = doc_metadata.to_response(DocumentStatus::Uploading);
+
+    // Spawn background task for S3 upload and pipeline processing
     let filename_clone = doc_metadata.filename.clone();
     let size_bytes = doc_metadata.size_bytes;
     let content_type_clone = doc_metadata.content_type.clone();
@@ -148,36 +181,25 @@ pub async fn upload_document(
 
         info!("Document will be accessible at: {}", s3_url);
 
-        // Step 2: Create document record in database
-        match state_clone
-            .document_db
-            .create_document(
-                doc_id,
-                s3_key.clone(),
-                s3_url.clone(),
-                filename_clone.clone(),
-                size_bytes,
-                content_type_clone.clone(),
-                None, // Document type will be inferred during extraction
-            )
-            .await
-        {
-            Ok(_) => {
-                info!("Created document record in database: {}", doc_id);
-            }
-            Err(e) => {
-                error!("Failed to create document record in database: {}", e);
-                // Continue anyway - we can still process OCR
-            }
-        }
+        // Update S3 URL in database record (record was already created before background task)
+        // Note: We don't need to update here as the URL will be updated during pipeline processing
 
-        // Step 3: Start OCR pipeline
-        // Document type will be automatically inferred during extraction
-        info!("Starting OCR pipeline for document: {} (S3: {})", doc_id, if s3_uploaded { "uploaded" } else { "skipped" });
-        state_clone
-            .orchestrator
-            .start_ocr_pipeline_with_bytes(doc_id, data_bytes.to_vec(), filename_clone)
-            .await;
+        // Step 2: Route based on file type
+        if is_deal_tape(&filename_clone) {
+            info!("Detected deal tape file, starting deal tape processing: {}", filename_clone);
+            state_clone
+                .orchestrator
+                .process_deal_tape(doc_id, data_bytes.to_vec(), filename_clone)
+                .await;
+        } else {
+            // Start OCR pipeline for PDF/image documents
+            // Document type will be automatically inferred during extraction
+            info!("Starting OCR pipeline for document: {} (S3: {})", doc_id, if s3_uploaded { "uploaded" } else { "skipped" });
+            state_clone
+                .orchestrator
+                .start_ocr_pipeline_with_bytes(doc_id, data_bytes.to_vec(), filename_clone)
+                .await;
+        }
     });
 
     // Return immediately with 200 status

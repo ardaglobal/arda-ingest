@@ -117,4 +117,7 @@ pub struct DocumentStatusResponse {
 
     /// OCR metadata if available
     pub ocr_metadata: Option<OcrMetadata>,
+
+    /// Deal tape data if this is a deal tape document
+    pub deal_tape_data: Option<serde_json::Value>,
 }

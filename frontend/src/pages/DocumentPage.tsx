@@ -142,6 +142,7 @@ export default function DocumentPage() {
                 <StructuredDataViewer
                   extractionResults={extraction?.extraction_results}
                   documentType={extraction?.document_type}
+                  dealTapeData={document?.deal_tape_data}
                 />
 
                 {/* Right: Priority Tasks */}

@@ -103,16 +103,33 @@ impl BatchProcessor {
                     "Starting pipeline for document"
                 );
 
-                // Process document through full pipeline
-                // Note: start_ocr_pipeline_with_bytes handles errors internally
-                // Document type will be automatically inferred during extraction
-                orchestrator
-                    .start_ocr_pipeline_with_bytes(
-                        document_id,
-                        doc.file_bytes,
-                        filename.clone(),
-                    )
-                    .await;
+                // Route based on file type
+                let is_deal_tape = {
+                    let extension = filename
+                        .rsplit('.')
+                        .next()
+                        .unwrap_or("")
+                        .to_lowercase();
+                    matches!(extension.as_str(), "xlsx" | "xls" | "csv")
+                };
+
+                if is_deal_tape {
+                    // Process as deal tape
+                    orchestrator
+                        .process_deal_tape(document_id, doc.file_bytes, filename.clone())
+                        .await;
+                } else {
+                    // Process document through OCR pipeline
+                    // Note: start_ocr_pipeline_with_bytes handles errors internally
+                    // Document type will be automatically inferred during extraction
+                    orchestrator
+                        .start_ocr_pipeline_with_bytes(
+                            document_id,
+                            doc.file_bytes,
+                            filename.clone(),
+                        )
+                        .await;
+                }
 
                 info!(
                     document_id = %document_id,

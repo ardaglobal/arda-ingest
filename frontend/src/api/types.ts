@@ -37,6 +37,7 @@ export interface DocumentResponse {
   retry_count?: number;
   ocr_text?: string;
   ocr_metadata?: OcrMetadata;
+  deal_tape_data?: any; // Deal tape JSON data for Excel/CSV files
 }
 
 export interface OcrMetadata {

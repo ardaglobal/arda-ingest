@@ -15,14 +15,25 @@ interface Stage {
   icon: string;
 }
 
-const STAGES: Stage[] = [
+const DOCUMENT_STAGES: Stage[] = [
   { id: ['uploading', 'uploaded'], label: 'Upload', icon: '📤' },
   { id: ['ocr_processing', 'ocr_complete'], label: 'OCR', icon: '👁️' },
   { id: ['sectioning', 'extracting', 'validating'], label: 'Extraction', icon: '🧠' },
   { id: ['inserting', 'complete'], label: 'Complete', icon: '✨' },
 ];
 
+const DEAL_TAPE_STAGES: Stage[] = [
+  { id: ['uploading', 'uploaded'], label: 'Upload', icon: '📤' },
+  { id: ['complete'], label: 'Complete', icon: '✨' },
+];
+
 const ERROR_STATUSES: DocumentStatus[] = ['ocr_failed', 'failed'];
+
+// Detect if filename is a deal tape (Excel/CSV)
+const isDealTape = (filename: string): boolean => {
+  const ext = filename.split('.').pop()?.toLowerCase();
+  return ['xlsx', 'xls', 'csv'].includes(ext || '');
+};
 
 export default function ProcessingStatus({
   status,
@@ -33,6 +44,9 @@ export default function ProcessingStatus({
 }: ProcessingStatusProps) {
   const isError = ERROR_STATUSES.includes(status);
   const isComplete = status === 'complete';
+
+  // Use different stages based on file type
+  const STAGES = isDealTape(filename) ? DEAL_TAPE_STAGES : DOCUMENT_STAGES;
 
   const getCurrentStageIndex = (): number => {
     return STAGES.findIndex((stage) => stage.id.includes(status));
