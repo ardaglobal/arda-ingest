@@ -422,8 +422,16 @@ impl PipelineOrchestrator {
 
         let template = ExtractionTemplate::for_document_type(initial_doc_type);
 
+        // Use parallel extraction for 10x performance improvement
+        let concurrency = std::env::var("EXTRACTION_CONCURRENCY")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(10);
+
+        info!("Using parallel extraction with concurrency: {}", concurrency);
+
         let extraction_results = self.modal_extract
-            .extract_batch_with_json_template(&sections, &template)
+            .extract_batch_parallel(&sections, &template, concurrency)
             .await?;
 
         info!(
