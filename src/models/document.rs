@@ -72,3 +72,28 @@ impl DocumentMetadata {
         }
     }
 }
+
+/// Batch upload response for multiple documents
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct BatchUploadResponse {
+    /// Total number of documents in the batch
+    pub total_documents: usize,
+    /// Number of documents successfully accepted for processing
+    pub accepted_documents: usize,
+    /// Array of individual document responses
+    pub documents: Vec<DocumentResponse>,
+    /// Batch acceptance timestamp
+    pub created_at: DateTime<Utc>,
+}
+
+impl BatchUploadResponse {
+    pub fn new(documents: Vec<DocumentResponse>) -> Self {
+        let total = documents.len();
+        Self {
+            total_documents: total,
+            accepted_documents: total,
+            documents,
+            created_at: Utc::now(),
+        }
+    }
+}

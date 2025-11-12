@@ -1,7 +1,8 @@
 use axum::{
-    extract::{Path, State},
+    extract::{Path, Query, State},
     Json,
 };
+use serde::Deserialize;
 use std::sync::Arc;
 use tracing::{debug, error};
 use uuid::Uuid;
@@ -104,6 +105,76 @@ pub async fn list_documents_by_status(
             ocr_metadata: record.ocr_metadata,
         })
         .collect();
+
+    Ok(Json(responses))
+}
+
+/// Query parameters for batch document status
+#[derive(Debug, Deserialize)]
+pub struct BatchStatusQuery {
+    /// Comma-separated list of document IDs
+    ids: String,
+}
+
+/// Get status for multiple documents by IDs
+///
+/// Returns the status of multiple documents in a single request.
+/// Useful for batch upload tracking.
+#[utoipa::path(
+    get,
+    path = "/api/v1/documents/batch/status",
+    params(
+        ("ids" = String, Query, description = "Comma-separated document UUIDs")
+    ),
+    responses(
+        (status = 200, description = "Batch status retrieved", body = Vec<DocumentStatusResponse>),
+        (status = 400, description = "Invalid document IDs"),
+        (status = 500, description = "Internal server error")
+    ),
+    tag = "documents"
+)]
+pub async fn get_batch_document_status(
+    State(state): State<Arc<AppState>>,
+    Query(query): Query<BatchStatusQuery>,
+) -> Result<Json<Vec<DocumentStatusResponse>>, AppError> {
+    debug!("Retrieving batch status for documents: {}", query.ids);
+
+    // Parse comma-separated UUIDs
+    let ids: Vec<Uuid> = query
+        .ids
+        .split(',')
+        .filter_map(|id_str| {
+            id_str.trim().parse::<Uuid>().ok()
+        })
+        .collect();
+
+    if ids.is_empty() {
+        return Err(AppError::ValidationError(
+            "No valid document IDs provided".to_string(),
+        ));
+    }
+
+    debug!("Parsed {} document IDs", ids.len());
+
+    // Fetch each document's status
+    let mut responses = Vec::new();
+    for id in ids {
+        if let Ok(Some(record)) = state.document_db.get_document(&id).await {
+            responses.push(DocumentStatusResponse {
+                id: record.id,
+                status: record.status,
+                s3_key: record.s3_key,
+                s3_url: record.s3_url,
+                filename: record.filename,
+                error_message: record.error_message,
+                retry_count: record.retry_count,
+                created_at: record.created_at,
+                updated_at: record.updated_at,
+                ocr_text: record.ocr_text,
+                ocr_metadata: record.ocr_metadata,
+            });
+        }
+    }
 
     Ok(Json(responses))
 }

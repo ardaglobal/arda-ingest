@@ -65,16 +65,33 @@ export default function StructuredDataViewer({
     );
   };
 
-  const renderKeyValue = (key: string, value: any) => (
-    <div className="grid grid-cols-3 gap-4 py-2 border-t border-gray-100 first:border-t-0">
-      <span className="text-sm font-medium text-gray-600 capitalize">
-        {key.replace(/_/g, ' ')}:
-      </span>
-      <span className="col-span-2 text-sm text-gray-900">
-        {typeof value === 'object' ? JSON.stringify(value) : String(value || 'N/A')}
-      </span>
-    </div>
-  );
+  const renderKeyValue = (key: string, value: any) => {
+    // Don't render null, undefined, or empty string values
+    if (value === null || value === undefined || value === '') {
+      return null;
+    }
+
+    // Format the value
+    let displayValue: string;
+    if (typeof value === 'object') {
+      displayValue = JSON.stringify(value);
+    } else if (typeof value === 'boolean') {
+      displayValue = value ? 'Yes' : 'No';
+    } else {
+      displayValue = String(value);
+    }
+
+    return (
+      <div key={key} className="grid grid-cols-3 gap-4 py-2 border-t border-gray-100 first:border-t-0">
+        <span className="text-sm font-medium text-gray-600 capitalize">
+          {key.replace(/_/g, ' ')}:
+        </span>
+        <span className="col-span-2 text-sm text-gray-900">
+          {displayValue}
+        </span>
+      </div>
+    );
+  };
 
   return (
     <div className="bg-white rounded-lg border border-gray-200">
@@ -122,11 +139,14 @@ export default function StructuredDataViewer({
               'Document Information',
               'document_info',
               <div className="space-y-1">
-                {Object.entries(extraction.document_info).map(([key, value]) => (
-                  <div key={key}>
-                    {renderKeyValue(key, value)}
+                {Object.entries(extraction.document_info)
+                  .map(([key, value]) => renderKeyValue(key, value))
+                  .filter(Boolean)}
+                {Object.values(extraction.document_info).every(v => v === null || v === undefined || v === '') && (
+                  <div className="text-sm text-gray-500 py-2">
+                    No document information extracted yet
                   </div>
-                ))}
+                )}
               </div>
             )}
 
@@ -136,16 +156,24 @@ export default function StructuredDataViewer({
                 `Parties (${extraction.parties.length})`,
                 'parties',
                 <div className="space-y-4">
-                  {extraction.parties.map((party, index) => (
-                    <div
-                      key={index}
-                      className="bg-gray-50 rounded p-3 space-y-1"
-                    >
-                      {renderKeyValue('role', party.role)}
-                      {renderKeyValue('name', party.name)}
-                      {renderKeyValue('description', party.description)}
-                    </div>
-                  ))}
+                  {extraction.parties.map((party, index) => {
+                    const fields = [
+                      renderKeyValue('role', party.role),
+                      renderKeyValue('name', party.name),
+                      renderKeyValue('description', party.description),
+                    ].filter(Boolean);
+
+                    if (fields.length === 0) return null;
+
+                    return (
+                      <div
+                        key={index}
+                        className="bg-gray-50 rounded p-3 space-y-1"
+                      >
+                        {fields}
+                      </div>
+                    );
+                  }).filter(Boolean)}
                 </div>
               )}
 
@@ -155,16 +183,24 @@ export default function StructuredDataViewer({
                 `Financial Terms (${extraction.financial_terms.length})`,
                 'financial_terms',
                 <div className="space-y-4">
-                  {extraction.financial_terms.map((term, index) => (
-                    <div
-                      key={index}
-                      className="bg-gray-50 rounded p-3 space-y-1"
-                    >
-                      {renderKeyValue('type', term.term_type)}
-                      {renderKeyValue('value', term.value)}
-                      {renderKeyValue('description', term.description)}
-                    </div>
-                  ))}
+                  {extraction.financial_terms.map((term, index) => {
+                    const fields = [
+                      renderKeyValue('type', term.term_type),
+                      renderKeyValue('value', term.value),
+                      renderKeyValue('description', term.description),
+                    ].filter(Boolean);
+
+                    if (fields.length === 0) return null;
+
+                    return (
+                      <div
+                        key={index}
+                        className="bg-gray-50 rounded p-3 space-y-1"
+                      >
+                        {fields}
+                      </div>
+                    );
+                  }).filter(Boolean)}
                 </div>
               )}
 
@@ -174,16 +210,24 @@ export default function StructuredDataViewer({
                 `Dates (${extraction.dates.length})`,
                 'dates',
                 <div className="space-y-4">
-                  {extraction.dates.map((date, index) => (
-                    <div
-                      key={index}
-                      className="bg-gray-50 rounded p-3 space-y-1"
-                    >
-                      {renderKeyValue('type', date.date_type)}
-                      {renderKeyValue('date', date.date)}
-                      {renderKeyValue('description', date.description)}
-                    </div>
-                  ))}
+                  {extraction.dates.map((date, index) => {
+                    const fields = [
+                      renderKeyValue('type', date.date_type),
+                      renderKeyValue('date', date.date),
+                      renderKeyValue('description', date.description),
+                    ].filter(Boolean);
+
+                    if (fields.length === 0) return null;
+
+                    return (
+                      <div
+                        key={index}
+                        className="bg-gray-50 rounded p-3 space-y-1"
+                      >
+                        {fields}
+                      </div>
+                    );
+                  }).filter(Boolean)}
                 </div>
               )}
 
@@ -193,16 +237,24 @@ export default function StructuredDataViewer({
                 `Responsibilities (${extraction.responsibilities.length})`,
                 'responsibilities',
                 <div className="space-y-4">
-                  {extraction.responsibilities.map((resp, index) => (
-                    <div
-                      key={index}
-                      className="bg-gray-50 rounded p-3 space-y-1"
-                    >
-                      {renderKeyValue('party', resp.party)}
-                      {renderKeyValue('type', resp.responsibility_type)}
-                      {renderKeyValue('description', resp.description)}
-                    </div>
-                  ))}
+                  {extraction.responsibilities.map((resp, index) => {
+                    const fields = [
+                      renderKeyValue('party', resp.party),
+                      renderKeyValue('type', resp.responsibility_type),
+                      renderKeyValue('description', resp.description),
+                    ].filter(Boolean);
+
+                    if (fields.length === 0) return null;
+
+                    return (
+                      <div
+                        key={index}
+                        className="bg-gray-50 rounded p-3 space-y-1"
+                      >
+                        {fields}
+                      </div>
+                    );
+                  }).filter(Boolean)}
                 </div>
               )}
 
@@ -212,11 +264,9 @@ export default function StructuredDataViewer({
                 'Additional Fields',
                 'additional_fields',
                 <div className="space-y-1">
-                  {Object.entries(extraction.additional_fields).map(([key, value]) => (
-                    <div key={key}>
-                      {renderKeyValue(key, value)}
-                    </div>
-                  ))}
+                  {Object.entries(extraction.additional_fields)
+                    .map(([key, value]) => renderKeyValue(key, value))
+                    .filter(Boolean)}
                 </div>
               )}
 
@@ -225,10 +275,18 @@ export default function StructuredDataViewer({
               'Extraction Metadata',
               'metadata',
               <div className="space-y-1">
-                {renderKeyValue('model_version', metadata.model_version)}
-                {renderKeyValue('confidence', `${(metadata.confidence * 100).toFixed(1)}%`)}
-                {renderKeyValue('processing_time', `${(metadata.processing_time_ms / 1000).toFixed(2)}s`)}
-                {metadata.warnings.length > 0 && renderKeyValue('warnings', metadata.warnings.join(', '))}
+                {[
+                  renderKeyValue('model_version', metadata.model_version),
+                  metadata.confidence !== null && metadata.confidence !== undefined
+                    ? renderKeyValue('confidence', `${(metadata.confidence * 100).toFixed(1)}%`)
+                    : null,
+                  metadata.processing_time_ms
+                    ? renderKeyValue('processing_time', `${(metadata.processing_time_ms / 1000).toFixed(2)}s`)
+                    : null,
+                  metadata.warnings && metadata.warnings.length > 0
+                    ? renderKeyValue('warnings', metadata.warnings.join(', '))
+                    : null,
+                ].filter(Boolean)}
               </div>
             )}
           </>

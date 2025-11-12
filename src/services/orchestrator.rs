@@ -111,22 +111,20 @@ impl PipelineOrchestrator {
     /// * `document_id` - UUID of the uploaded document
     /// * `pdf_bytes` - Raw PDF bytes
     /// * `filename` - Original filename
-    /// * `document_type` - Optional document type for schema selection
     pub async fn start_ocr_pipeline_with_bytes(
         &self,
         document_id: Uuid,
         pdf_bytes: Vec<u8>,
         filename: String,
-        document_type: Option<DocumentType>,
     ) {
         info!(
-            "Starting OCR pipeline with in-memory bytes for document {}: {} ({} bytes, type: {:?})",
-            document_id, filename, pdf_bytes.len(), document_type
+            "Starting OCR pipeline with in-memory bytes for document {}: {} ({} bytes)",
+            document_id, filename, pdf_bytes.len()
         );
 
         // Attempt OCR processing with retries
         match self
-            .process_with_retry_from_bytes(document_id, pdf_bytes, filename.clone(), document_type)
+            .process_with_retry_from_bytes(document_id, pdf_bytes, filename.clone())
             .await
         {
             Ok(_) => {
@@ -212,7 +210,6 @@ impl PipelineOrchestrator {
         document_id: Uuid,
         pdf_bytes: Vec<u8>,
         filename: String,
-        document_type: Option<DocumentType>,
     ) -> Result<(), AppError> {
         let mut retry_count = 0;
 
@@ -225,7 +222,7 @@ impl PipelineOrchestrator {
             }
 
             // Attempt OCR processing
-            match self.process_ocr_from_bytes(&document_id, &pdf_bytes, &filename, document_type).await {
+            match self.process_ocr_from_bytes(&document_id, &pdf_bytes, &filename).await {
                 Ok(_) => {
                     info!("OCR processing successful for document {}", document_id);
                     return Ok(());
@@ -287,8 +284,8 @@ impl PipelineOrchestrator {
             document_id
         );
 
-        // Process with downloaded bytes (no document_type for S3-based pipeline)
-        self.process_ocr_from_bytes(document_id, &pdf_bytes, filename, None).await
+        // Process with downloaded bytes
+        self.process_ocr_from_bytes(document_id, &pdf_bytes, filename).await
     }
 
     /// Perform OCR processing (single attempt) - uses in-memory bytes
@@ -297,7 +294,6 @@ impl PipelineOrchestrator {
         document_id: &Uuid,
         pdf_bytes: &[u8],
         filename: &str,
-        document_type: Option<DocumentType>,
     ) -> Result<(), AppError> {
         info!("Processing OCR for document {} ({} bytes)", document_id, pdf_bytes.len());
 
@@ -342,7 +338,7 @@ impl PipelineOrchestrator {
 
         // Run extraction and embedding in parallel using tokio::join!
         let (extraction_result, embedding_result) = tokio::join!(
-            self.process_extraction(&extraction_doc_id, &extraction_text, document_type),
+            self.process_extraction(&extraction_doc_id, &extraction_text),
             self.process_embeddings(&embedding_doc_id, &embedding_text)
         );
 
@@ -386,7 +382,6 @@ impl PipelineOrchestrator {
         &self,
         document_id: &Uuid,
         ocr_text: &str,
-        document_type: Option<DocumentType>,
     ) -> Result<(), AppError> {
         info!("Processing extraction for document {}", document_id);
 
@@ -416,11 +411,10 @@ impl PipelineOrchestrator {
         // Step 3: Extract structured information using NuExtract
         info!("Extracting structured data for document {}", document_id);
 
-        // Select template based on document type (use Generic for initial extraction)
-        let initial_doc_type = document_type.unwrap_or(DocumentType::Generic);
-        info!("Using extraction template for document type: {:?}", initial_doc_type);
+        // Use Generic template for initial extraction - document type will be inferred from results
+        info!("Using Generic extraction template (document type will be inferred from results)");
 
-        let template = ExtractionTemplate::for_document_type(initial_doc_type);
+        let template = ExtractionTemplate::for_document_type(DocumentType::Generic);
 
         // Use parallel extraction for 10x performance improvement
         let concurrency = std::env::var("EXTRACTION_CONCURRENCY")

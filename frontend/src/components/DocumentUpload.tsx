@@ -1,4 +1,5 @@
 import { useState, useRef } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { Upload, FileText, X, Sparkles, Zap } from 'lucide-react';
 import { api } from '../api/client';
 
@@ -9,7 +10,8 @@ interface DocumentUploadProps {
 const MAX_FILE_SIZE = 1024 * 1024 * 1024; // 1GB
 
 export default function DocumentUpload({ onUploadSuccess }: DocumentUploadProps) {
-  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const navigate = useNavigate();
+  const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
   const [isDragging, setIsDragging] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -27,7 +29,7 @@ export default function DocumentUpload({ onUploadSuccess }: DocumentUploadProps)
 
   const validateFile = (file: File): string | null => {
     if (file.size > MAX_FILE_SIZE) {
-      return `File size (${(file.size / 1024 / 1024).toFixed(1)}MB) exceeds maximum of 1GB`;
+      return `${file.name}: File size (${(file.size / 1024 / 1024).toFixed(1)}MB) exceeds maximum of 1GB`;
     }
     return null;
   };
@@ -37,14 +39,27 @@ export default function DocumentUpload({ onUploadSuccess }: DocumentUploadProps)
     setIsDragging(false);
     setError(null);
 
-    const files = e.dataTransfer.files;
+    const files = Array.from(e.dataTransfer.files);
     if (files.length > 0) {
-      const file = files[0];
-      const validationError = validateFile(file);
-      if (validationError) {
-        setError(validationError);
-      } else {
-        setSelectedFile(file);
+      // Validate all files
+      const validFiles: File[] = [];
+      const errors: string[] = [];
+
+      files.forEach(file => {
+        const validationError = validateFile(file);
+        if (validationError) {
+          errors.push(validationError);
+        } else {
+          validFiles.push(file);
+        }
+      });
+
+      if (errors.length > 0) {
+        setError(errors.join(', '));
+      }
+
+      if (validFiles.length > 0) {
+        setSelectedFiles(validFiles);
       }
     }
   };
@@ -53,37 +68,67 @@ export default function DocumentUpload({ onUploadSuccess }: DocumentUploadProps)
     setError(null);
     const files = e.target.files;
     if (files && files.length > 0) {
-      const file = files[0];
-      const validationError = validateFile(file);
-      if (validationError) {
-        setError(validationError);
-      } else {
-        setSelectedFile(file);
+      const fileArray = Array.from(files);
+
+      // Validate all files
+      const validFiles: File[] = [];
+      const errors: string[] = [];
+
+      fileArray.forEach(file => {
+        const validationError = validateFile(file);
+        if (validationError) {
+          errors.push(validationError);
+        } else {
+          validFiles.push(file);
+        }
+      });
+
+      if (errors.length > 0) {
+        setError(errors.join(', '));
+      }
+
+      if (validFiles.length > 0) {
+        setSelectedFiles(validFiles);
       }
     }
   };
 
   const handleUpload = async () => {
-    if (!selectedFile) return;
+    if (selectedFiles.length === 0) return;
 
     setIsUploading(true);
     setError(null);
 
     try {
-      const response = await api.uploadDocument(selectedFile);
-      onUploadSuccess(response.id);
+      if (selectedFiles.length === 1) {
+        // Single file upload
+        const response = await api.uploadDocument(selectedFiles[0]);
+        onUploadSuccess(response.id);
+      } else {
+        // Batch upload
+        const response = await api.uploadDocumentsBatch(selectedFiles);
+        // Navigate to batch view with all document IDs
+        if (response.documents && response.documents.length > 0) {
+          const documentIds = response.documents.map(doc => doc.id).join(',');
+          navigate(`/batch?ids=${documentIds}`);
+        }
+      }
     } catch (err: any) {
-      setError(err.response?.data?.message || 'Failed to upload document');
+      setError(err.response?.data?.message || 'Failed to upload documents');
       setIsUploading(false);
     }
   };
 
-  const clearFile = () => {
-    setSelectedFile(null);
+  const clearFiles = () => {
+    setSelectedFiles([]);
     setError(null);
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
     }
+  };
+
+  const removeFile = (index: number) => {
+    setSelectedFiles(prev => prev.filter((_, i) => i !== index));
   };
 
   return (
@@ -112,13 +157,13 @@ export default function DocumentUpload({ onUploadSuccess }: DocumentUploadProps)
               onDragOver={handleDragOver}
               onDragLeave={handleDragLeave}
               onDrop={handleDrop}
-              onClick={() => !selectedFile && fileInputRef.current?.click()}
+              onClick={() => selectedFiles.length === 0 && fileInputRef.current?.click()}
               className={`
                 relative border-2 border-dashed rounded-2xl p-12 text-center cursor-pointer
                 transition-all duration-300
                 ${isDragging
                   ? 'border-indigo-500 bg-indigo-50 scale-[1.02]'
-                  : selectedFile
+                  : selectedFiles.length > 0
                   ? 'border-purple-300 bg-purple-50/50'
                   : 'border-gray-300 hover:border-indigo-400 hover:bg-gray-50'
                 }
@@ -130,46 +175,78 @@ export default function DocumentUpload({ onUploadSuccess }: DocumentUploadProps)
                 onChange={handleFileSelect}
                 className="hidden"
                 disabled={isUploading}
-                accept=".pdf,.doc,.docx,.txt"
+                accept=".pdf,.doc,.docx,.txt,.csv"
+                multiple
               />
 
-              {!selectedFile ? (
+              {selectedFiles.length === 0 ? (
                 <div className="space-y-4">
                   <div className="inline-flex items-center justify-center w-16 h-16 bg-gradient-to-br from-indigo-100 to-purple-100 rounded-full">
                     <Upload className="w-8 h-8 text-indigo-600" />
                   </div>
                   <div>
                     <p className="text-xl font-semibold text-gray-900 mb-2">
-                      Drop your document here
+                      Drop your documents here
                     </p>
                     <p className="text-gray-500">
-                      or click to browse • Max 1GB
+                      or click to browse • Multiple files supported • Max 1GB each
                     </p>
                   </div>
                 </div>
               ) : (
-                <div className="flex items-center justify-between bg-white p-6 rounded-xl shadow-md">
-                  <div className="flex items-center gap-4">
-                    <div className="w-14 h-14 bg-gradient-to-br from-indigo-500 to-purple-500 rounded-xl flex items-center justify-center shadow-lg">
-                      <FileText className="w-7 h-7 text-white" />
+                <div className="space-y-3">
+                  {selectedFiles.map((file, index) => (
+                    <div key={index} className="flex items-center justify-between bg-white p-4 rounded-xl shadow-md">
+                      <div className="flex items-center gap-3">
+                        <div className="w-12 h-12 bg-gradient-to-br from-indigo-500 to-purple-500 rounded-lg flex items-center justify-center shadow-lg">
+                          <FileText className="w-6 h-6 text-white" />
+                        </div>
+                        <div className="text-left">
+                          <p className="font-semibold text-gray-900">{file.name}</p>
+                          <p className="text-sm text-gray-500">
+                            {(file.size / 1024 / 1024).toFixed(2)} MB
+                          </p>
+                        </div>
+                      </div>
+                      {!isUploading && (
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            removeFile(index);
+                          }}
+                          className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
+                        >
+                          <X className="w-5 h-5 text-gray-400" />
+                        </button>
+                      )}
                     </div>
-                    <div className="text-left">
-                      <p className="font-semibold text-gray-900 text-lg">{selectedFile.name}</p>
-                      <p className="text-sm text-gray-500">
-                        {(selectedFile.size / 1024 / 1024).toFixed(2)} MB
-                      </p>
+                  ))}
+                  {selectedFiles.length > 0 && (
+                    <div className="flex items-center justify-center gap-4 pt-2">
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          fileInputRef.current?.click();
+                        }}
+                        className="text-indigo-600 hover:text-indigo-700 font-medium text-sm"
+                      >
+                        + Add more files
+                      </button>
+                      {selectedFiles.length > 1 && (
+                        <>
+                          <span className="text-gray-300">•</span>
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              clearFiles();
+                            }}
+                            className="text-red-600 hover:text-red-700 font-medium text-sm"
+                          >
+                            Clear all
+                          </button>
+                        </>
+                      )}
                     </div>
-                  </div>
-                  {!isUploading && (
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        clearFile();
-                      }}
-                      className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
-                    >
-                      <X className="w-6 h-6 text-gray-400" />
-                    </button>
                   )}
                 </div>
               )}
@@ -186,13 +263,13 @@ export default function DocumentUpload({ onUploadSuccess }: DocumentUploadProps)
             )}
 
             {/* Upload Button */}
-            {selectedFile && !isUploading && (
+            {selectedFiles.length > 0 && !isUploading && (
               <button
                 onClick={handleUpload}
                 className="mt-6 w-full py-4 px-6 bg-gradient-to-r from-indigo-600 to-purple-600 text-white rounded-xl font-semibold text-lg hover:shadow-xl hover:shadow-indigo-500/50 transition-all duration-300 flex items-center justify-center gap-2 group"
               >
                 <Zap className="w-5 h-5 group-hover:scale-110 transition-transform" />
-                Analyze Document
+                {selectedFiles.length === 1 ? 'Analyze Document' : `Analyze ${selectedFiles.length} Documents`}
               </button>
             )}
 
@@ -202,7 +279,9 @@ export default function DocumentUpload({ onUploadSuccess }: DocumentUploadProps)
                 <div className="inline-flex items-center justify-center w-12 h-12 bg-gradient-to-br from-indigo-100 to-purple-100 rounded-full mb-3">
                   <div className="w-6 h-6 border-3 border-indigo-600 border-t-transparent rounded-full animate-spin"></div>
                 </div>
-                <p className="text-gray-600 font-medium">Processing your document...</p>
+                <p className="text-gray-600 font-medium">
+                  {selectedFiles.length === 1 ? 'Processing your document...' : `Processing ${selectedFiles.length} documents...`}
+                </p>
               </div>
             )}
           </div>
