@@ -6,16 +6,24 @@ use crate::{
 use reqwest::{Client, StatusCode};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::sync::Arc;
+use tokio::sync::Semaphore;
 use tracing::{debug, error, info, warn};
 
 /// Modal NuExtract client for structured semantic extraction
 ///
 /// Calls the Modal-hosted NuExtract model to extract structured
 /// information from preprocessed text based on a provided schema.
+///
+/// Uses a global semaphore to limit total concurrent requests across
+/// all documents, preventing Modal service overload during batch processing.
 #[derive(Clone)]
 pub struct ModalExtractClient {
     client: Client,
     extract_endpoint: String,
+    /// Global semaphore limiting total concurrent extract API requests
+    /// across all documents and all client instances
+    global_request_limiter: Arc<Semaphore>,
 }
 
 /// Request payload for NuExtract endpoint
@@ -58,16 +66,27 @@ struct ExtractResponse {
 impl ModalExtractClient {
     /// Create a new Modal NuExtract client
     pub fn new(config: ModalConfig) -> Self {
+        // Global limit for concurrent extract requests across ALL documents
+        let max_concurrent_requests = std::env::var("MAX_CONCURRENT_EXTRACT_REQUESTS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(10); // Default to 10 total concurrent requests
+
         let client = Client::builder()
-            .timeout(std::time::Duration::from_secs(120)) // 2 minutes for extraction
+            .timeout(std::time::Duration::from_secs(180)) // 3 minutes (increased from 2 to account for queueing)
             .build()
             .expect("Failed to build HTTP client");
 
-        info!("Initialized Modal NuExtract client: {}", config.extract_endpoint);
+        info!(
+            "Initialized Modal NuExtract client: {} (max concurrent requests: {})",
+            config.extract_endpoint,
+            max_concurrent_requests
+        );
 
         Self {
             client,
             extract_endpoint: config.extract_endpoint,
+            global_request_limiter: Arc::new(Semaphore::new(max_concurrent_requests)),
         }
     }
 
@@ -139,7 +158,16 @@ impl ModalExtractClient {
             template: schema,
         };
 
-        debug!("Sending POST request to Modal NuExtract endpoint");
+        debug!("Waiting for global extract request permit...");
+
+        // Acquire global semaphore permit to limit concurrent requests across all documents
+        let _permit = self.global_request_limiter.acquire().await
+            .map_err(|e| {
+                error!("Failed to acquire global request limiter: {}", e);
+                AppError::InternalError(format!("Semaphore error: {}", e))
+            })?;
+
+        debug!("Acquired global extract request permit, sending POST request to Modal NuExtract endpoint");
 
         // Send request to Modal NuExtract endpoint
         let response = self
@@ -153,6 +181,8 @@ impl ModalExtractClient {
                 error!("Failed to send extract request to {}: {}", self.extract_endpoint, e);
                 AppError::ExternalApiError(format!("Modal NuExtract request failed: {}", e))
             })?;
+
+        // Note: _permit is automatically dropped here, releasing the semaphore
 
         let status = response.status();
         debug!("Received response from Modal NuExtract: status={}", status);

@@ -5,16 +5,24 @@ use crate::{
 };
 use reqwest::{Client, StatusCode};
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
+use tokio::sync::Semaphore;
 use tracing::{debug, error, info};
 
 /// Modal OCR client for DeepSeek multimodal OCR model
 ///
 /// Streams PDF bytes to Modal-hosted DeepSeek OCR endpoint
 /// and returns extracted text with metadata.
+///
+/// Uses a global semaphore to limit total concurrent requests across
+/// all documents, preventing Modal service overload during batch processing.
 #[derive(Clone)]
 pub struct ModalOcrClient {
     client: Client,
     ocr_endpoint: String,
+    /// Global semaphore limiting total concurrent OCR API requests
+    /// across all documents and all client instances
+    global_request_limiter: Arc<Semaphore>,
 }
 
 /// Request payload for OCR endpoint
@@ -71,16 +79,27 @@ struct OcrResponse {
 impl ModalOcrClient {
     /// Create a new Modal OCR client
     pub fn new(config: ModalConfig) -> Self {
+        // Global limit for concurrent OCR requests across ALL documents
+        let max_concurrent_requests = std::env::var("MAX_CONCURRENT_OCR_REQUESTS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(3); // Default to 3 concurrent OCR requests (OCR is more resource-intensive)
+
         let client = Client::builder()
-            .timeout(std::time::Duration::from_secs(300)) // 5 minutes for OCR
+            .timeout(std::time::Duration::from_secs(600)) // 10 minutes (for cold starts and slow OCR processing)
             .build()
             .expect("Failed to build HTTP client");
 
-        info!("Initialized Modal OCR client: {}", config.ocr_endpoint);
+        info!(
+            "Initialized Modal OCR client: {} (max concurrent requests: {})",
+            config.ocr_endpoint,
+            max_concurrent_requests
+        );
 
         Self {
             client,
             ocr_endpoint: config.ocr_endpoint,
+            global_request_limiter: Arc::new(Semaphore::new(max_concurrent_requests)),
         }
     }
 
@@ -123,7 +142,16 @@ impl ModalOcrClient {
             image_url: None,
         };
 
-        debug!("Sending POST request to Modal OCR endpoint with JSON payload");
+        debug!("Waiting for global OCR request permit...");
+
+        // Acquire global semaphore permit to limit concurrent requests across all documents
+        let _permit = self.global_request_limiter.acquire().await
+            .map_err(|e| {
+                error!("Failed to acquire global OCR request limiter: {}", e);
+                AppError::InternalError(format!("Semaphore error: {}", e))
+            })?;
+
+        info!("Acquired global OCR request permit, sending POST request to Modal OCR endpoint");
 
         // Send request to Modal OCR endpoint
         let response = self
@@ -137,6 +165,8 @@ impl ModalOcrClient {
                 error!("Failed to send OCR request to {}: {}", self.ocr_endpoint, e);
                 AppError::ExternalApiError(format!("Modal OCR request failed: {}", e))
             })?;
+
+        // Note: _permit is automatically dropped here, releasing the semaphore
 
         let status = response.status();
         debug!("Received response from Modal OCR: status={}", status);

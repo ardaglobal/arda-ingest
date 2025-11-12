@@ -20,16 +20,17 @@ use std::sync::Arc;
 use crate::{
     config::Config,
     models::{
-        document::{DocumentResponse, DocumentStatus},
+        document::{BatchUploadResponse, DocumentResponse, DocumentStatus},
         pipeline::{DocumentStatusResponse, PipelineStatus},
     },
     routes::{
         chat::{chat_with_document, generate_priority_tasks, get_embeddings, get_extraction},
-        status::{get_document_status, list_documents_by_status},
-        upload::upload_document,
+        status::{get_batch_document_status, get_document_status, list_documents_by_status},
+        upload::{upload_document, upload_documents_batch},
     },
     services::{
         arda_api::ArdaApiClient,
+        batch_processor::BatchProcessor,
         document_db::DocumentDbService,
         modal_embedding::ModalEmbeddingClient,
         modal_extract::ModalExtractClient,
@@ -47,12 +48,14 @@ use crate::{
 #[openapi(
     paths(
         routes::upload::upload_document,
+        routes::upload::upload_documents_batch,
         routes::status::get_document_status,
+        routes::status::get_batch_document_status,
         routes::status::list_documents_by_status,
         health_check,
     ),
     components(
-        schemas(DocumentResponse, DocumentStatus, DocumentStatusResponse, PipelineStatus)
+        schemas(DocumentResponse, BatchUploadResponse, DocumentStatus, DocumentStatusResponse, PipelineStatus)
     ),
     tags(
         (name = "documents", description = "Document upload and status tracking"),
@@ -147,6 +150,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     info!("Pipeline orchestrator initialized");
 
+    // Initialize batch processor with configurable concurrency
+    let document_concurrency = std::env::var("DOCUMENT_CONCURRENCY")
+        .unwrap_or_else(|_| "5".to_string())
+        .parse::<usize>()
+        .unwrap_or(5);
+    let batch_processor = BatchProcessor::new(orchestrator.clone(), document_concurrency);
+    info!(
+        "Batch processor initialized with concurrency={}",
+        document_concurrency
+    );
+
     // Initialize OpenRouter client
     let openrouter = OpenRouterClient::new(
         config.openrouter.api_key.clone(),
@@ -170,6 +184,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         modal_embedding,
         arda_api,
         orchestrator,
+        batch_processor,
         openrouter,
         semantic_search,
     ));
@@ -179,7 +194,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let app = Router::new()
         // API routes
         .route("/api/v1/documents/upload", post(upload_document))
+        .route("/api/v1/documents/upload/batch", post(upload_documents_batch))
         .route("/api/v1/documents/:id/status", get(get_document_status))
+        .route("/api/v1/documents/batch/status", get(get_batch_document_status))
         .route(
             "/api/v1/documents/by-status/:status",
             get(list_documents_by_status),

@@ -6,7 +6,6 @@ import type {
   ChatRequest,
   ChatResponse,
   TaskGenerationResponse,
-  DocumentType,
 } from './types';
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5678';
@@ -19,19 +18,32 @@ const apiClient = axios.create({
 });
 
 export const api = {
-  // Upload a document
-  uploadDocument: async (
-    file: File,
-    documentType?: DocumentType
-  ): Promise<DocumentResponse> => {
+  // Upload a document (document type is automatically inferred during extraction)
+  uploadDocument: async (file: File): Promise<DocumentResponse> => {
     const formData = new FormData();
     formData.append('file', file);
-    if (documentType) {
-      formData.append('document_type', documentType);
-    }
 
     const response = await apiClient.post<DocumentResponse>(
       '/api/v1/documents/upload',
+      formData,
+      {
+        headers: {
+          'Content-Type': 'multipart/form-data',
+        },
+      }
+    );
+    return response.data;
+  },
+
+  // Upload multiple documents in a batch (document types are automatically inferred)
+  uploadDocumentsBatch: async (files: File[]): Promise<{ documents: DocumentResponse[] }> => {
+    const formData = new FormData();
+    files.forEach(file => {
+      formData.append('file', file);
+    });
+
+    const response = await apiClient.post<{ documents: DocumentResponse[] }>(
+      '/api/v1/documents/upload/batch',
       formData,
       {
         headers: {
@@ -46,6 +58,14 @@ export const api = {
   getDocumentStatus: async (documentId: string): Promise<DocumentResponse> => {
     const response = await apiClient.get<DocumentResponse>(
       `/api/v1/documents/${documentId}/status`
+    );
+    return response.data;
+  },
+
+  // Get batch document status
+  getBatchDocumentStatus: async (documentIds: string[]): Promise<DocumentResponse[]> => {
+    const response = await apiClient.get<DocumentResponse[]>(
+      `/api/v1/documents/batch/status?ids=${documentIds.join(',')}`
     );
     return response.data;
   },

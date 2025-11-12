@@ -9,8 +9,8 @@ use tracing::{error, info, warn};
 
 use crate::{
     error::AppError,
-    models::document::{DocumentMetadata, DocumentResponse, DocumentStatus},
-    models::document_types::DocumentType,
+    models::document::{BatchUploadResponse, DocumentMetadata, DocumentResponse, DocumentStatus},
+    services::batch_processor::BatchDocument,
     state::AppState,
 };
 
@@ -41,7 +41,6 @@ pub async fn upload_document(
     let mut file_data: Option<Vec<u8>> = None;
     let mut filename: Option<String> = None;
     let mut content_type: Option<String> = None;
-    let mut document_type: Option<DocumentType> = None;
 
     // Parse multipart form data
     while let Some(field) = multipart
@@ -80,23 +79,6 @@ pub async fn upload_document(
 
                 file_data = Some(data);
             }
-            "document_type" => {
-                let doc_type_str = field
-                    .text()
-                    .await
-                    .map_err(|e| {
-                        AppError::InvalidFile(format!("Failed to read document_type: {}", e))
-                    })?;
-
-                // Parse document type from string
-                if !doc_type_str.is_empty() {
-                    document_type = DocumentType::from_str(&doc_type_str);
-                    if document_type.is_none() {
-                        warn!("Invalid document_type '{}', will use Generic", doc_type_str);
-                        document_type = Some(DocumentType::Generic);
-                    }
-                }
-            }
             _ => {
                 warn!("Unexpected field: {}", field_name);
             }
@@ -114,12 +96,9 @@ pub async fn upload_document(
     // Create document metadata
     let doc_metadata = DocumentMetadata::new(filename, content_type, file_data);
 
-    // Use Generic as default if no document_type specified
-    let document_type = document_type.unwrap_or(DocumentType::Generic);
-
     info!(
-        "Document accepted: id={}, filename={}, size={} bytes, type={:?}",
-        doc_metadata.id, doc_metadata.filename, doc_metadata.size_bytes, document_type
+        "Document accepted: id={}, filename={}, size={} bytes",
+        doc_metadata.id, doc_metadata.filename, doc_metadata.size_bytes
     );
 
     // Prepare response immediately
@@ -133,7 +112,6 @@ pub async fn upload_document(
     let content_type_clone = doc_metadata.content_type.clone();
     let data_bytes = Bytes::from(doc_metadata.data);
     let state_clone = state.clone();
-    let document_type_clone = document_type;
 
     tokio::spawn(async move {
         info!("Starting background processing for document: {}", doc_id);
@@ -180,7 +158,7 @@ pub async fn upload_document(
                 filename_clone.clone(),
                 size_bytes,
                 content_type_clone.clone(),
-                Some(document_type_clone.as_str().to_string()),
+                None, // Document type will be inferred during extraction
             )
             .await
         {
@@ -194,16 +172,235 @@ pub async fn upload_document(
         }
 
         // Step 3: Start OCR pipeline
-        // Pass the in-memory bytes and document_type to orchestrator for OCR processing
-        info!("Starting OCR pipeline for document: {} (S3: {}, type: {:?})", doc_id, if s3_uploaded { "uploaded" } else { "skipped" }, document_type_clone);
+        // Document type will be automatically inferred during extraction
+        info!("Starting OCR pipeline for document: {} (S3: {})", doc_id, if s3_uploaded { "uploaded" } else { "skipped" });
         state_clone
             .orchestrator
-            .start_ocr_pipeline_with_bytes(doc_id, data_bytes.to_vec(), filename_clone, Some(document_type_clone))
+            .start_ocr_pipeline_with_bytes(doc_id, data_bytes.to_vec(), filename_clone)
             .await;
     });
 
     // Return immediately with 200 status
     Ok((StatusCode::OK, Json(response)))
+}
+
+/// Upload multiple documents in a batch
+///
+/// Accepts multiple document uploads and returns immediately with all document IDs.
+/// Documents are processed in parallel with bounded concurrency in the background.
+#[utoipa::path(
+    post,
+    path = "/api/v1/documents/upload/batch",
+    request_body(content = inline(MultipartFormData), content_type = "multipart/form-data"),
+    responses(
+        (status = 200, description = "Documents accepted for upload", body = BatchUploadResponse),
+        (status = 400, description = "Invalid request"),
+        (status = 413, description = "File too large"),
+        (status = 500, description = "Internal server error")
+    ),
+    tag = "documents"
+)]
+pub async fn upload_documents_batch(
+    State(state): State<Arc<AppState>>,
+    mut multipart: Multipart,
+) -> Result<(StatusCode, Json<BatchUploadResponse>), AppError> {
+    info!("Received batch document upload request");
+
+    let mut documents: Vec<DocumentMetadata> = Vec::new();
+    let mut file_index = 0;
+
+    // Parse multipart form data
+    while let Some(field) = multipart
+        .next_field()
+        .await
+        .map_err(|e| AppError::InvalidFile(format!("Failed to read multipart field: {}", e)))?
+    {
+        let field_name = field.name().unwrap_or("unknown").to_string();
+
+        if field_name == "file" {
+            // Extract file data
+            let filename = field
+                .file_name()
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| format!("unnamed_file_{}", file_index));
+
+            let content_type = field
+                .content_type()
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| "application/octet-stream".to_string());
+
+            let data = field
+                .bytes()
+                .await
+                .map_err(|e| AppError::InvalidFile(format!("Failed to read file data: {}", e)))?
+                .to_vec();
+
+            // Check file size
+            if data.len() as u64 > MAX_FILE_SIZE {
+                warn!(
+                    "File {} exceeds maximum size, skipping (size: {} bytes)",
+                    filename,
+                    data.len()
+                );
+                continue;
+            }
+
+            let doc_metadata = DocumentMetadata::new(filename, content_type, data);
+            documents.push(doc_metadata);
+            file_index += 1;
+        } else {
+            warn!("Unexpected field in batch upload: {}", field_name);
+        }
+    }
+
+    // Validate we received at least one file
+    if documents.is_empty() {
+        return Err(AppError::InvalidFile(
+            "No files provided in batch upload".to_string(),
+        ));
+    }
+
+    info!(
+        "Batch upload accepted: {} documents",
+        documents.len()
+    );
+
+    // Prepare response with all document metadata
+    let responses: Vec<DocumentResponse> = documents
+        .iter()
+        .map(|doc| doc.to_response(DocumentStatus::Uploading))
+        .collect();
+
+    let batch_response = BatchUploadResponse::new(responses);
+
+    // Prepare documents for batch processing
+    let mut batch_documents = Vec::new();
+
+    for doc_metadata in documents {
+        let doc_id = doc_metadata.id;
+        let s3_key = doc_metadata.s3_key.clone();
+        let filename = doc_metadata.filename.clone();
+        let size_bytes = doc_metadata.size_bytes;
+        let content_type = doc_metadata.content_type.clone();
+        let data_bytes = doc_metadata.data.clone();
+
+        // Store for batch processing
+        batch_documents.push((
+            doc_id,
+            s3_key,
+            filename,
+            size_bytes,
+            content_type,
+            data_bytes,
+        ));
+    }
+
+    // Spawn background task for batch processing
+    let state_clone = state.clone();
+    tokio::spawn(async move {
+        info!(
+            "Starting background batch processing for {} documents",
+            batch_documents.len()
+        );
+
+        // Parallelize S3 uploads and database operations
+        let upload_tasks: Vec<_> = batch_documents
+            .into_iter()
+            .map(|(doc_id, s3_key, filename, size_bytes, content_type, data_bytes)| {
+                let state = state_clone.clone();
+                async move {
+                    // Upload to S3 (parallel)
+                    let s3_uploaded = match state
+                        .s3_service
+                        .upload_file(&s3_key, Bytes::from(data_bytes.clone()), &content_type)
+                        .await
+                    {
+                        Ok(_) => {
+                            info!("Successfully uploaded document to S3: {}", doc_id);
+                            true
+                        }
+                        Err(e) => {
+                            warn!("S3 upload failed for {} (continuing anyway): {}", doc_id, e);
+                            false
+                        }
+                    };
+
+                    // Generate presigned URL (parallel)
+                    let s3_url = if s3_uploaded {
+                        state
+                            .s3_service
+                            .get_presigned_url(&s3_key, 7 * 24 * 3600)
+                            .await
+                            .unwrap_or_else(|e| {
+                                warn!("Failed to generate presigned URL: {}", e);
+                                state.s3_service.get_object_url(&s3_key)
+                            })
+                    } else {
+                        state.s3_service.get_object_url(&s3_key)
+                    };
+
+                    // Create document record in database (parallel)
+                    // Document type will be inferred during extraction
+                    match state
+                        .document_db
+                        .create_document(
+                            doc_id,
+                            s3_key.clone(),
+                            s3_url.clone(),
+                            filename.clone(),
+                            size_bytes,
+                            content_type.clone(),
+                            None, // Document type will be inferred during extraction
+                        )
+                        .await
+                    {
+                        Ok(_) => {
+                            info!("Created document record in database: {}", doc_id);
+                        }
+                        Err(e) => {
+                            error!("Failed to create document record in database: {}", e);
+                        }
+                    }
+
+                    // Return BatchDocument for pipeline processing
+                    BatchDocument {
+                        document_id: doc_id,
+                        file_bytes: data_bytes,
+                        document_type: None, // Document type will be inferred during extraction
+                        filename,
+                    }
+                }
+            })
+            .collect();
+
+        // Execute all uploads and DB operations in parallel
+        let processed_docs = futures::future::join_all(upload_tasks).await;
+
+        info!(
+            "Completed parallel S3 uploads and DB inserts for {} documents",
+            processed_docs.len()
+        );
+
+        // Process documents through pipeline with bounded concurrency
+        match state_clone
+            .batch_processor
+            .process_batch(processed_docs)
+            .await
+        {
+            Ok(spawned) => {
+                info!(
+                    "Successfully spawned {} document pipelines for batch processing",
+                    spawned
+                );
+            }
+            Err(e) => {
+                error!("Failed to start batch processing: {}", e);
+            }
+        }
+    });
+
+    // Return immediately with 200 status
+    Ok((StatusCode::OK, Json(batch_response)))
 }
 
 // Helper struct for OpenAPI documentation
@@ -212,8 +409,4 @@ struct MultipartFormData {
     /// The document file to upload
     #[schema(format = "binary")]
     file: String,
-
-    /// Optional document type (credit_agreement, fee_letter, security_agreement, guaranty, assignment, participation, legal_opinion, or generic)
-    /// If not provided, defaults to generic
-    document_type: Option<String>,
 }
