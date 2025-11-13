@@ -1,8 +1,11 @@
-use crate::services::{
-    arda_api::ArdaApiClient, batch_processor::BatchProcessor, document_db::DocumentDbService,
-    modal_embedding::ModalEmbeddingClient, modal_extract::ModalExtractClient,
-    modal_ocr::ModalOcrClient, openrouter::OpenRouterClient, orchestrator::PipelineOrchestrator,
-    s3::S3Service, semantic_search::SemanticSearchService,
+use crate::{
+    config::Config,
+    services::{
+        arda_api::ArdaApiClient, batch_processor::BatchProcessor, document_db::DocumentDbService,
+        modal_embedding::ModalEmbeddingClient, modal_extract::ModalExtractClient,
+        modal_ocr::ModalOcrClient, openrouter::OpenRouterClient, orchestrator::PipelineOrchestrator,
+        s3::S3Service, semantic_search::SemanticSearchService,
+    },
 };
 
 /// Centralized application state shared across all routes
@@ -11,6 +14,9 @@ use crate::services::{
 /// This is passed to the Axum router as shared state.
 #[derive(Clone)]
 pub struct AppState {
+    /// Application configuration
+    pub config: Config,
+
     /// S3 service for document storage
     pub s3_service: S3Service,
 
@@ -45,6 +51,7 @@ pub struct AppState {
 impl AppState {
     /// Create new application state with all services
     pub fn new(
+        config: Config,
         s3_service: S3Service,
         document_db: DocumentDbService,
         modal_ocr: ModalOcrClient,
@@ -57,6 +64,7 @@ impl AppState {
         semantic_search: SemanticSearchService,
     ) -> Self {
         Self {
+            config,
             s3_service,
             document_db,
             modal_ocr,
