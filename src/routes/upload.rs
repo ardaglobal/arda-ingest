@@ -6,6 +6,7 @@ use axum::{
 use bytes::Bytes;
 use std::sync::Arc;
 use tracing::{error, info, warn};
+use uuid;
 
 use crate::{
     error::AppError,
@@ -187,9 +188,19 @@ pub async fn upload_document(
         // Step 2: Route based on file type
         if is_deal_tape(&filename_clone) {
             info!("Detected deal tape file, starting deal tape processing: {}", filename_clone);
+
+            // Get originator_id from config or use a default placeholder
+            let originator_id = state_clone
+                .config
+                .default_originator_id
+                .unwrap_or_else(|| {
+                    warn!("No DEFAULT_ORIGINATOR_ID configured, using placeholder UUID");
+                    uuid::Uuid::nil()
+                });
+
             state_clone
                 .orchestrator
-                .process_deal_tape(doc_id, data_bytes.to_vec(), filename_clone)
+                .process_deal_tape(doc_id, data_bytes.to_vec(), filename_clone, originator_id)
                 .await;
         } else {
             // Start OCR pipeline for PDF/image documents

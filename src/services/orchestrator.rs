@@ -1,11 +1,12 @@
 use crate::{
     error::AppError,
-    models::{document_types::DocumentType, extraction::ExtractionTemplate, pipeline::PipelineStatus},
+    models::{document_types::DocumentType, extraction::ExtractionTemplate, loan_tape::BulkCreateLoanTapeRequest, pipeline::PipelineStatus},
     services::{
         arda_api::ArdaApiClient, deal_tape_parser::DealTapeParser,
         deal_tape_validator::DealTapeValidator, document_db::DocumentDbService,
-        modal_embedding::ModalEmbeddingClient, modal_extract::ModalExtractClient,
-        modal_ocr::ModalOcrClient, s3::S3Service, text_preprocessor::TextPreprocessor,
+        loan_tape_transformer::LoanTapeTransformer, modal_embedding::ModalEmbeddingClient,
+        modal_extract::ModalExtractClient, modal_ocr::ModalOcrClient, s3::S3Service,
+        text_preprocessor::TextPreprocessor,
     },
 };
 use std::time::Duration;
@@ -166,6 +167,7 @@ impl PipelineOrchestrator {
         document_id: Uuid,
         file_bytes: Vec<u8>,
         filename: String,
+        originator_id: Uuid,
     ) {
         info!(
             "Starting deal tape processing for document {}: {} ({} bytes)",
@@ -290,12 +292,70 @@ impl PipelineOrchestrator {
             return;
         }
 
-        // Step 5: TODO: Send to ARDA Credit Server deal tape endpoint
-        // TODO: self.arda_api.insert_deal_tape_taxonomy(&document_id, deal_tape_json).await
-        info!(
-            "TODO: Send deal tape data to ARDA Credit Server endpoint (document {})",
-            document_id
-        );
+        // Step 5: Transform parsed data to loan tape requests
+        let loan_tape_requests = match LoanTapeTransformer::transform(&parsed, originator_id) {
+            Ok(requests) => {
+                info!(
+                    "Successfully transformed {} loan tape records",
+                    requests.len()
+                );
+                requests
+            }
+            Err(e) => {
+                error!("Failed to transform deal tape data: {}", e);
+                if let Err(db_err) = self
+                    .document_db
+                    .record_error(
+                        &document_id,
+                        format!("Deal tape transformation failed: {}", e),
+                        PipelineStatus::Failed,
+                    )
+                    .await
+                {
+                    error!("Failed to record error in database: {}", db_err);
+                }
+                return;
+            }
+        };
+
+        // Step 6: Send to ARDA Credit Server loan tape endpoint
+        let bulk_request = BulkCreateLoanTapeRequest {
+            records: loan_tape_requests,
+        };
+
+        match self.arda_api.create_bulk_loan_tape(bulk_request).await {
+            Ok(response) => {
+                info!(
+                    "✅ Successfully created {} loan tape records in ARDA Credit Server (document {})",
+                    response.created_count,
+                    document_id
+                );
+
+                // Update document status to completed
+                if let Err(db_err) = self
+                    .document_db
+                    .update_pipeline_status(&document_id, PipelineStatus::Completed)
+                    .await
+                {
+                    error!("Failed to update document status: {}", db_err);
+                }
+            }
+            Err(e) => {
+                error!("Failed to create loan tape records: {}", e);
+                if let Err(db_err) = self
+                    .document_db
+                    .record_error(
+                        &document_id,
+                        format!("Failed to create loan tape records: {}", e),
+                        PipelineStatus::Failed,
+                    )
+                    .await
+                {
+                    error!("Failed to record error in database: {}", db_err);
+                }
+                return;
+            }
+        }
 
         info!(
             "✅ Deal tape processing completed successfully for document {}",

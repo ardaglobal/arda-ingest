@@ -9,6 +9,7 @@ pub struct Config {
     pub surrealdb_docs: SurrealDbConfig,
     pub modal: ModalConfig,
     pub openrouter: OpenRouterConfig,
+    pub default_originator_id: Option<uuid::Uuid>,
 }
 
 #[derive(Debug, Clone)]
@@ -133,6 +134,9 @@ impl Config {
                     .expect("OPENROUTER_API_KEY must be set"),
                 model: env::var("OPENROUTER_MODEL").ok(),
             },
+            default_originator_id: env::var("DEFAULT_ORIGINATOR_ID")
+                .ok()
+                .and_then(|s| uuid::Uuid::parse_str(&s).ok()),
         })
     }
 }

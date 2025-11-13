@@ -177,6 +177,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Create application state
     let app_state = Arc::new(AppState::new(
+        config.clone(),
         s3_service,
         document_db,
         modal_ocr,
