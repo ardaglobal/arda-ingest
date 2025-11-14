@@ -68,8 +68,8 @@ pub async fn chat_with_document(
             AppError::InternalError(format!("Semantic search failed: {}", e))
         })?;
 
-    // Get the document's extraction results for additional context
-    let document = state
+    // Verify the document exists (we rely on semantic search for content)
+    let _document = state
         .document_db
         .get_document(&document_uuid)
         .await
@@ -95,18 +95,14 @@ pub async fn chat_with_document(
         }
     }
 
-    // Add structured extraction data if available
-    if let Some(extraction_results) = &document.extraction_results {
-        context.push_str("## Structured Data:\n\n");
-        context.push_str(&serde_json::to_string_pretty(&extraction_results).unwrap_or_default());
-        context.push_str("\n\n");
-    }
+    // Note: We don't include full extraction_results here as they can be massive for large documents
+    // The semantic search results above already provide the most relevant context
+    // If you need structured data, query specific sections or use the /extraction endpoint
 
     // Build the prompt for OpenRouter
     let system_message = format!(
         "You are a helpful assistant analyzing a document. \
-        You have access to the document's text content through semantic search \
-        and structured data extracted from the document. \
+        You have access to relevant sections from the document retrieved through semantic search. \
         Answer the user's question based on the provided context. \
         If you cannot find the answer in the context, say so clearly.\n\n\
         Context:\n{}",
@@ -200,22 +196,21 @@ pub async fn generate_priority_tasks(
     let mut context = String::new();
 
     if let Some(ocr_text) = &document.ocr_text {
-        context.push_str("## Document Text:\n\n");
-        // Limit to first 10000 characters to avoid token limits
-        let truncated_text = if ocr_text.len() > 10000 {
-            &ocr_text[..10000]
+        context.push_str("## Document Overview:\n\n");
+        // Limit to first 5000 characters to stay well within token limits
+        // This provides enough context for task generation without overwhelming the model
+        let truncated_text = if ocr_text.len() > 5000 {
+            let truncated = &ocr_text[..5000];
+            format!("{}...\n\n[Document truncated - total length: {} characters]", truncated, ocr_text.len())
         } else {
-            ocr_text
+            ocr_text.to_string()
         };
-        context.push_str(truncated_text);
+        context.push_str(&truncated_text);
         context.push_str("\n\n");
     }
 
-    if let Some(extraction_results) = &document.extraction_results {
-        context.push_str("## Structured Data:\n\n");
-        context.push_str(&serde_json::to_string_pretty(&extraction_results).unwrap_or_default());
-        context.push_str("\n\n");
-    }
+    // Note: Extraction results excluded to avoid token limits for large documents
+    // Task generation works best with document overview rather than detailed structured data
 
     // Create prompt for task generation
     let prompt = format!(
