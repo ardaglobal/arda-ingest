@@ -1,7 +1,7 @@
 use crate::{
     error::AppError,
     models::loan_tape::CreateLoanTapeRequest,
-    services::deal_tape_parser::{DealTapeSheet, ParsedDealTape},
+    services::deal_tape_parser::ParsedDealTape,
 };
 use chrono::{DateTime, NaiveDate, Utc};
 use std::collections::HashMap;

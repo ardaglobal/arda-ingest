@@ -5,7 +5,7 @@ use crate::{
 };
 use std::sync::Arc;
 use tokio::sync::Semaphore;
-use tracing::{debug, error, info};
+use tracing::{debug, error, info, warn};
 use uuid::Uuid;
 
 /// Batch processor manages concurrent document processing with bounded parallelism
@@ -28,6 +28,7 @@ pub struct BatchDocument {
     pub file_bytes: Vec<u8>,
     pub document_type: Option<DocumentType>,
     pub filename: String,
+    pub originator_id: Option<Uuid>,
 }
 
 impl BatchProcessor {
@@ -115,8 +116,12 @@ impl BatchProcessor {
 
                 if is_deal_tape {
                     // Process as deal tape
+                    let originator_id = doc.originator_id.unwrap_or_else(|| {
+                        warn!("No originator_id provided for deal tape, using nil UUID");
+                        Uuid::nil()
+                    });
                     orchestrator
-                        .process_deal_tape(document_id, doc.file_bytes, filename.clone())
+                        .process_deal_tape(document_id, doc.file_bytes, filename.clone(), originator_id)
                         .await;
                 } else {
                     // Process document through OCR pipeline

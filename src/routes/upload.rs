@@ -142,7 +142,7 @@ pub async fn upload_document(
 
     // Spawn background task for S3 upload and pipeline processing
     let filename_clone = doc_metadata.filename.clone();
-    let size_bytes = doc_metadata.size_bytes;
+    let _size_bytes = doc_metadata.size_bytes;
     let content_type_clone = doc_metadata.content_type.clone();
     let data_bytes = Bytes::from(doc_metadata.data);
     let state_clone = state.clone();
@@ -395,12 +395,20 @@ pub async fn upload_documents_batch(
                         }
                     }
 
+                    // Get originator_id from config if this is a deal tape
+                    let originator_id = if is_deal_tape(&filename) {
+                        state.config.default_originator_id
+                    } else {
+                        None
+                    };
+
                     // Return BatchDocument for pipeline processing
                     BatchDocument {
                         document_id: doc_id,
                         file_bytes: data_bytes,
                         document_type: None, // Document type will be inferred during extraction
                         filename,
+                        originator_id,
                     }
                 }
             })

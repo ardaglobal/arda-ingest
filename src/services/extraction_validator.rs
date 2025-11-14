@@ -1,7 +1,4 @@
-use crate::{
-    error::AppError,
-    models::document_types::{DocumentType, Escalation},
-};
+use crate::models::document_types::{DocumentType, Escalation};
 use serde_json::Value;
 use tracing::{debug, warn};
 
