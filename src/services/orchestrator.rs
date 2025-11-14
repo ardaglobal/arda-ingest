@@ -334,7 +334,7 @@ impl PipelineOrchestrator {
                 // Update document status to completed
                 if let Err(db_err) = self
                     .document_db
-                    .update_pipeline_status(&document_id, PipelineStatus::Completed)
+                    .update_status(&document_id, PipelineStatus::Complete)
                     .await
                 {
                     error!("Failed to update document status: {}", db_err);
@@ -627,16 +627,17 @@ impl PipelineOrchestrator {
 
         let template = ExtractionTemplate::for_document_type(DocumentType::Generic);
 
-        // Use parallel extraction for 10x performance improvement
-        let concurrency = std::env::var("EXTRACTION_CONCURRENCY")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(10);
+        // Use sequential extraction to avoid Modal cold starts
+        info!("Using sequential extraction to keep Modal container warm");
 
-        info!("Using parallel extraction with concurrency: {}", concurrency);
+        // Convert template to JSON Value for the API
+        let template_json = serde_json::to_value(&template).map_err(|e| {
+            error!("Failed to serialize extraction template: {}", e);
+            AppError::InternalError(format!("Template serialization failed: {}", e))
+        })?;
 
         let extraction_results = self.modal_extract
-            .extract_batch_parallel(&sections, &template, concurrency)
+            .extract_batch_with_json_template(&sections, &template_json)
             .await?;
 
         info!(
