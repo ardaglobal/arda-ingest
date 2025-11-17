@@ -3,6 +3,7 @@
 export type DocumentStatus =
   | 'uploading'
   | 'uploaded'
+  | 'pending_mapping_confirmation'
   | 'ocr_processing'
   | 'ocr_complete'
   | 'ocr_failed'
@@ -38,6 +39,7 @@ export interface DocumentResponse {
   ocr_text?: string;
   ocr_metadata?: OcrMetadata;
   deal_tape_data?: any; // Deal tape JSON data for Excel/CSV files
+  field_mapping_suggestions?: CsvMappingSuggestions; // Field mapping suggestions for CSV files
 }
 
 export interface OcrMetadata {
@@ -160,4 +162,34 @@ export interface PriorityTask {
 export interface TaskGenerationResponse {
   document_id: string;
   tasks: PriorityTask[];
+}
+
+// Field Mapping Types
+export interface FieldMappingSuggestion {
+  source_field: string;
+  target_field: string;
+  confidence: number;
+  explanation: string;
+  sample_values: string[];
+  from_cache: boolean;
+}
+
+export interface CsvMappingSuggestions {
+  total_columns: number;
+  cached_mappings: FieldMappingSuggestion[];
+  suggested_mappings: FieldMappingSuggestion[];
+  uncertain_mappings: FieldMappingSuggestion[];
+}
+
+export interface MappingDecision {
+  source_field: string;
+  target_field: string;
+  approved: boolean;
+  rejection_reason?: string;
+  confidence: number;
+}
+
+export interface ConfirmMappingsRequest {
+  document_id: string;
+  decisions: MappingDecision[];
 }

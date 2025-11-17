@@ -1,12 +1,14 @@
 import { useSearchParams, useNavigate } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
-import { ArrowLeft, Sparkles, FileText, CheckCircle2, XCircle, Clock, Loader2 } from 'lucide-react';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { ArrowLeft, Sparkles, FileText, CheckCircle2, XCircle, Clock, Loader2, AlertTriangle } from 'lucide-react';
 import { api } from '../api/client';
-import type { DocumentResponse } from '../api/types';
+import type { DocumentResponse, MappingDecision } from '../api/types';
+import FieldMappingSuggestions from '../components/FieldMappingSuggestions';
 
 export default function BatchDocumentsPage() {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
 
   // Get document IDs from query params
   const idsParam = searchParams.get('ids');
@@ -31,6 +33,17 @@ export default function BatchDocumentsPage() {
     retry: 3,
   });
 
+  // Mutation for confirming field mappings
+  const confirmMappingsMutation = useMutation({
+    mutationFn: async ({ documentId, decisions }: { documentId: string; decisions: MappingDecision[] }) => {
+      await api.confirmFieldMappings({ document_id: documentId, decisions });
+    },
+    onSuccess: () => {
+      // Invalidate and refetch batch documents
+      queryClient.invalidateQueries({ queryKey: ['batchDocuments', documentIds] });
+    },
+  });
+
   const getStatusIcon = (status: string) => {
     switch (status) {
       case 'complete':
@@ -38,6 +51,8 @@ export default function BatchDocumentsPage() {
       case 'failed':
       case 'ocr_failed':
         return <XCircle className="w-5 h-5 text-red-500" />;
+      case 'pending_mapping_confirmation':
+        return <AlertTriangle className="w-5 h-5 text-orange-500" />;
       case 'pending':
       case 'ocr_processing':
       case 'sectioning':
@@ -55,6 +70,8 @@ export default function BatchDocumentsPage() {
       case 'failed':
       case 'ocr_failed':
         return 'bg-red-50 border-red-200 text-red-700';
+      case 'pending_mapping_confirmation':
+        return 'bg-orange-50 border-orange-200 text-orange-700';
       case 'pending':
       case 'ocr_processing':
       case 'sectioning':
@@ -76,7 +93,13 @@ export default function BatchDocumentsPage() {
   const failedCount = documents.filter((doc) =>
     doc.status === 'failed' || doc.status === 'ocr_failed'
   ).length;
-  const processingCount = documents.length - completedCount - failedCount;
+  const pendingMappingCount = documents.filter((doc) => doc.status === 'pending_mapping_confirmation').length;
+  const processingCount = documents.length - completedCount - failedCount - pendingMappingCount;
+
+  // Get documents requiring mapping confirmation
+  const documentsNeedingConfirmation = documents.filter(
+    doc => doc.status === 'pending_mapping_confirmation' && doc.field_mapping_suggestions
+  );
 
   // Handle errors
   if (isError) {
@@ -157,8 +180,39 @@ export default function BatchDocumentsPage() {
 
       <div className="max-w-7xl mx-auto p-6">
         <div className="space-y-6">
+          {/* Field Mapping Confirmations */}
+          {documentsNeedingConfirmation.length > 0 && (
+            <div className="space-y-6">
+              {documentsNeedingConfirmation.map((doc) => (
+                <div key={doc.id}>
+                  <div className="mb-4">
+                    <h3 className="text-lg font-semibold text-gray-900 flex items-center gap-2">
+                      <FileText className="w-5 h-5 text-indigo-600" />
+                      {doc.filename}
+                    </h3>
+                    <p className="text-sm text-gray-600 mt-1">
+                      CSV file requires field mapping confirmation before processing
+                    </p>
+                  </div>
+                  {doc.field_mapping_suggestions && (
+                    <FieldMappingSuggestions
+                      suggestions={doc.field_mapping_suggestions}
+                      onConfirm={(decisions) => {
+                        confirmMappingsMutation.mutate({
+                          documentId: doc.id,
+                          decisions,
+                        });
+                      }}
+                      isSubmitting={confirmMappingsMutation.isPending}
+                    />
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+
           {/* Summary Stats */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
             <div className="bg-green-50 border border-green-200 rounded-xl p-4">
               <div className="flex items-center justify-between">
                 <div>
@@ -176,6 +230,16 @@ export default function BatchDocumentsPage() {
                   <p className="text-3xl font-bold text-blue-700 mt-1">{processingCount}</p>
                 </div>
                 <Loader2 className="w-8 h-8 text-blue-500 animate-spin" />
+              </div>
+            </div>
+
+            <div className="bg-orange-50 border border-orange-200 rounded-xl p-4">
+              <div className="flex items-center justify-between">
+                <div>
+                  <p className="text-sm text-orange-600 font-medium">Awaiting Review</p>
+                  <p className="text-3xl font-bold text-orange-700 mt-1">{pendingMappingCount}</p>
+                </div>
+                <AlertTriangle className="w-8 h-8 text-orange-500" />
               </div>
             </div>
 
@@ -203,8 +267,17 @@ export default function BatchDocumentsPage() {
               {documents.map((doc) => (
                 <div
                   key={doc.id}
-                  onClick={() => navigate(`/document/${doc.id}`)}
-                  className="p-6 hover:bg-gray-50 transition-colors cursor-pointer"
+                  onClick={() => {
+                    // Don't navigate if pending mapping confirmation
+                    if (doc.status !== 'pending_mapping_confirmation') {
+                      navigate(`/document/${doc.id}`);
+                    }
+                  }}
+                  className={`p-6 transition-colors ${
+                    doc.status === 'pending_mapping_confirmation'
+                      ? 'cursor-default'
+                      : 'hover:bg-gray-50 cursor-pointer'
+                  }`}
                 >
                   <div className="flex items-start gap-4">
                     {/* Icon */}
