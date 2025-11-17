@@ -2,9 +2,9 @@ use crate::{
     config::Config,
     services::{
         arda_api::ArdaApiClient, batch_processor::BatchProcessor, document_db::DocumentDbService,
-        modal_embedding::ModalEmbeddingClient, modal_extract::ModalExtractClient,
-        modal_ocr::ModalOcrClient, openrouter::OpenRouterClient, orchestrator::PipelineOrchestrator,
-        s3::S3Service, semantic_search::SemanticSearchService,
+        field_mapper::FieldMapperService, modal_embedding::ModalEmbeddingClient,
+        modal_extract::ModalExtractClient, modal_ocr::ModalOcrClient, openrouter::OpenRouterClient,
+        orchestrator::PipelineOrchestrator, s3::S3Service, semantic_search::SemanticSearchService,
     },
 };
 
@@ -46,6 +46,9 @@ pub struct AppState {
 
     /// Semantic search service for vector similarity queries
     pub semantic_search: SemanticSearchService,
+
+    /// Field mapping service for intelligent CSV column mapping
+    pub field_mapper: FieldMapperService,
 }
 
 impl AppState {
@@ -62,6 +65,7 @@ impl AppState {
         batch_processor: BatchProcessor,
         openrouter: OpenRouterClient,
         semantic_search: SemanticSearchService,
+        field_mapper: FieldMapperService,
     ) -> Self {
         Self {
             config,
@@ -75,6 +79,7 @@ impl AppState {
             batch_processor,
             openrouter,
             semantic_search,
+            field_mapper,
         }
     }
 }

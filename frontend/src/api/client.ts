@@ -6,6 +6,7 @@ import type {
   ChatRequest,
   ChatResponse,
   TaskGenerationResponse,
+  ConfirmMappingsRequest,
 } from './types';
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5678';
@@ -112,6 +113,14 @@ export const api = {
   healthCheck: async (): Promise<string> => {
     const response = await apiClient.get<string>('/health');
     return response.data;
+  },
+
+  // Confirm field mappings for a CSV document
+  confirmFieldMappings: async (request: ConfirmMappingsRequest): Promise<void> => {
+    await apiClient.post(
+      '/api/v1/documents/field-mappings/confirm',
+      request
+    );
   },
 };
 

@@ -25,11 +25,16 @@ use crate::{
     },
     routes::{
         chat::{chat_with_document, generate_priority_tasks, get_embeddings, get_extraction},
+        field_mapping::{
+            apply_field_mappings, confirm_document_mappings, export_training_data,
+            list_field_mappings, preview_field_mappings,
+        },
         status::{get_batch_document_status, get_document_status, list_documents_by_status},
         upload::{upload_document, upload_documents_batch},
     },
     services::{
         arda_api::ArdaApiClient,
+        field_mapper::FieldMapperService,
         batch_processor::BatchProcessor,
         document_db::DocumentDbService,
         modal_embedding::ModalEmbeddingClient,
@@ -175,6 +180,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     info!("Semantic search service initialized");
 
+    // Initialize field mapper service
+    let field_mapper = FieldMapperService::new(
+        config.surrealdb_docs.clone(),
+        modal_extract.clone(),
+    )
+    .await?;
+    info!("Field mapper service initialized");
+
     // Create application state
     let app_state = Arc::new(AppState::new(
         config.clone(),
@@ -188,6 +201,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         batch_processor,
         openrouter,
         semantic_search,
+        field_mapper,
     ));
     info!("Application state initialized");
 
@@ -206,6 +220,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/v1/documents/:id/embeddings", get(get_embeddings))
         .route("/api/v1/documents/:id/generate-tasks", post(generate_priority_tasks))
         .route("/api/v1/chat", post(chat_with_document))
+        // Field mapping routes
+        .route("/api/v1/deal-tape/preview-mapping", post(preview_field_mappings))
+        .route("/api/v1/deal-tape/apply-mapping", post(apply_field_mappings))
+        .route("/api/v1/documents/confirm-mappings", post(confirm_document_mappings))
+        .route("/api/v1/field-mappings", get(list_field_mappings))
+        .route("/api/v1/field-mappings/export-training", get(export_training_data))
         .route("/health", get(health_check))
         .route("/metrics", get(metrics))
         // Swagger UI

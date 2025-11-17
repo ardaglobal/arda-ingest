@@ -3,6 +3,8 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use crate::models::field_mapping::FieldMappingSuggestion;
+
 /// Document upload status
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "lowercase")]
@@ -13,6 +15,8 @@ pub enum DocumentStatus {
     Uploaded,
     /// Upload failed
     Failed,
+    /// CSV document awaiting field mapping confirmation
+    PendingMappingConfirmation,
 }
 
 /// Document metadata returned after upload acceptance
@@ -32,6 +36,25 @@ pub struct DocumentResponse {
     pub content_type: String,
     /// Upload acceptance timestamp
     pub created_at: DateTime<Utc>,
+    /// Field mapping suggestions for CSV files (only present if confirmation needed)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub field_mapping_suggestions: Option<CsvMappingSuggestions>,
+}
+
+/// CSV field mapping suggestions requiring user confirmation
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct CsvMappingSuggestions {
+    /// Total number of columns in the CSV
+    pub total_columns: usize,
+    /// Mappings from cache (auto-applied, shown for transparency)
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    pub cached_mappings: Vec<FieldMappingSuggestion>,
+    /// High-confidence AI suggestions (≥0.7)
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    pub suggested_mappings: Vec<FieldMappingSuggestion>,
+    /// Low-confidence suggestions requiring review (<0.7)
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    pub uncertain_mappings: Vec<FieldMappingSuggestion>,
 }
 
 /// Internal document metadata for tracking uploads
@@ -69,6 +92,24 @@ impl DocumentMetadata {
             size_bytes: self.size_bytes,
             content_type: self.content_type.clone(),
             created_at: Utc::now(),
+            field_mapping_suggestions: None,
+        }
+    }
+
+    pub fn to_response_with_mappings(
+        &self,
+        status: DocumentStatus,
+        suggestions: CsvMappingSuggestions,
+    ) -> DocumentResponse {
+        DocumentResponse {
+            id: self.id,
+            status,
+            s3_key: self.s3_key.clone(),
+            filename: self.filename.clone(),
+            size_bytes: self.size_bytes,
+            content_type: self.content_type.clone(),
+            created_at: Utc::now(),
+            field_mapping_suggestions: Some(suggestions),
         }
     }
 }

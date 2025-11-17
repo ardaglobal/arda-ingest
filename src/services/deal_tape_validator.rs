@@ -235,8 +235,10 @@ impl DealTapeValidator {
 
     /// Validate a date value
     ///
-    /// Supports common date formats: MM/DD/YYYY, YYYY-MM-DD
+    /// Supports common date formats: MM/DD/YYYY, YYYY-MM-DD, ISO 8601 (with or without timezone)
     fn validate_date(value: &str) -> Result<NaiveDate, String> {
+        use chrono::DateTime;
+
         // Try MM/DD/YYYY format
         if let Ok(date) = NaiveDate::parse_from_str(value, "%m/%d/%Y") {
             return Ok(date);
@@ -252,7 +254,17 @@ impl DealTapeValidator {
             return Ok(date);
         }
 
-        Err(format!("Invalid date format: '{}' (expected MM/DD/YYYY or YYYY-MM-DD)", value))
+        // Try ISO 8601 datetime with timezone (e.g., 2024-01-15T09:30:00Z)
+        if let Ok(datetime) = DateTime::parse_from_rfc3339(value) {
+            return Ok(datetime.date_naive());
+        }
+
+        // Try ISO 8601 datetime without timezone (e.g., 2024-01-15T09:30:00)
+        if let Ok(datetime) = chrono::NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S") {
+            return Ok(datetime.date());
+        }
+
+        Err(format!("Invalid date format: '{}' (expected MM/DD/YYYY, YYYY-MM-DD, or ISO 8601)", value))
     }
 }
 

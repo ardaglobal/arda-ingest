@@ -110,6 +110,16 @@ impl LoanTapeTransformer {
                 return Ok(date.and_hms_opt(0, 0, 0).unwrap().and_utc());
             }
 
+            // Try ISO 8601 datetime with timezone (e.g., 2024-01-15T09:30:00Z)
+            if let Ok(datetime) = DateTime::parse_from_rfc3339(value) {
+                return Ok(datetime.with_timezone(&Utc));
+            }
+
+            // Try ISO 8601 datetime without timezone (e.g., 2024-01-15T09:30:00)
+            if let Ok(naive_datetime) = chrono::NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S") {
+                return Ok(naive_datetime.and_utc());
+            }
+
             Err(format!("Invalid date format: {}", value))
         };
 
@@ -141,7 +151,7 @@ impl LoanTapeTransformer {
         ])
         .unwrap_or_else(|| principal_amount.clone()); // Default to principal amount if not provided
 
-        let interest_rate_bps = get_value(&["Interest Rate", "APR", "interest_rate"])
+        let interest_rate_bps = get_value(&["Interest Rate", "APR", "interest_rate", "interest_rate_bps", "interest_rate_apr"])
             .ok_or_else(|| {
                 AppError::ValidationError(format!(
                     "Sheet '{}', Row {}: Missing required 'Interest Rate' or 'APR'",

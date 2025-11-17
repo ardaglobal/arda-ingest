@@ -7,6 +7,7 @@ use bytes::Bytes;
 use std::sync::Arc;
 use tracing::{error, info, warn};
 use uuid;
+use uuid::Uuid;
 
 use crate::{
     error::AppError,
@@ -298,16 +299,133 @@ pub async fn upload_documents_batch(
         documents.len()
     );
 
-    // Prepare response with all document metadata
-    let responses: Vec<DocumentResponse> = documents
-        .iter()
-        .map(|doc| doc.to_response(DocumentStatus::Uploading))
-        .collect();
+    // Analyze CSVs for field mapping and prepare responses
+    let mut responses: Vec<DocumentResponse> = Vec::new();
+    let mut documents_needing_confirmation: Vec<Uuid> = Vec::new();
+
+    for doc in &documents {
+        if is_deal_tape(&doc.filename) {
+            info!("Analyzing CSV for field mapping: {}", doc.filename);
+
+            // Parse CSV to analyze field mappings
+            match crate::services::deal_tape_parser::DealTapeParser::parse(&doc.data, &doc.filename) {
+                Ok(parsed_csv) => {
+                    if !parsed_csv.sheets.is_empty() {
+                        let sheet = &parsed_csv.sheets[0];
+                        let headers = &sheet.headers;
+                        let rows = &sheet.rows;
+
+                        // Take first 5 rows as samples
+                        let sample_rows: Vec<std::collections::HashMap<String, String>> = rows
+                            .iter()
+                            .take(5)
+                            .cloned()
+                            .collect();
+
+                        // Check cache and generate AI suggestions
+                        let mut cached_mappings = Vec::new();
+                        let mut unknown_fields = Vec::new();
+
+                        for header in headers {
+                            // Try to get cached mapping, but gracefully handle errors
+                            match state.field_mapper.get_cached_mapping(header).await {
+                                Ok(Some(cached)) => {
+                                    info!("Found cached mapping for '{}': {}", header, cached.target_field);
+                                    cached_mappings.push(crate::models::field_mapping::FieldMappingSuggestion {
+                                        source_field: header.to_string(),
+                                        target_field: cached.target_field,
+                                        confidence: cached.confidence_score,
+                                        explanation: format!("Previously approved (used {} times)", cached.usage_count),
+                                        sample_values: sample_rows
+                                            .iter()
+                                            .filter_map(|r| r.get(header).cloned())
+                                            .filter(|v| !v.is_empty())
+                                            .take(3)
+                                            .collect(),
+                                        from_cache: true,
+                                    });
+                                }
+                                Ok(None) => {
+                                    // No cache entry, will use AI
+                                    unknown_fields.push(header.to_string());
+                                }
+                                Err(e) => {
+                                    // Cache error (permissions, table doesn't exist, etc.)
+                                    // Log warning but continue - AI will handle it
+                                    warn!("Failed to check cache for '{}': {} (will use AI instead)", header, e);
+                                    unknown_fields.push(header.to_string());
+                                }
+                            }
+                        }
+
+                        // Generate AI suggestions for unknown fields
+                        let mut suggested_mappings = Vec::new();
+                        let mut uncertain_mappings = Vec::new();
+
+                        if !unknown_fields.is_empty() {
+                            info!("Generating AI suggestions for {} unknown fields in {}", unknown_fields.len(), doc.filename);
+
+                            match state.field_mapper.generate_suggestions(&unknown_fields, &sample_rows).await {
+                                Ok(ai_suggestions) => {
+                                    for suggestion in ai_suggestions {
+                                        if suggestion.confidence >= 0.7 {
+                                            suggested_mappings.push(suggestion);
+                                        } else {
+                                            uncertain_mappings.push(suggestion);
+                                        }
+                                    }
+                                }
+                                Err(e) => {
+                                    warn!("Failed to generate AI suggestions for {}: {}", doc.filename, e);
+                                }
+                            }
+                        }
+
+                        // If there are any uncertain or suggested mappings, require confirmation
+                        let needs_confirmation = !suggested_mappings.is_empty() || !uncertain_mappings.is_empty();
+
+                        if needs_confirmation {
+                            info!("CSV {} requires field mapping confirmation", doc.filename);
+                            documents_needing_confirmation.push(doc.id);
+
+                            let suggestions = crate::models::document::CsvMappingSuggestions {
+                                total_columns: headers.len(),
+                                cached_mappings,
+                                suggested_mappings,
+                                uncertain_mappings,
+                            };
+
+                            responses.push(doc.to_response_with_mappings(
+                                crate::models::document::DocumentStatus::PendingMappingConfirmation,
+                                suggestions,
+                            ));
+                        } else {
+                            info!("CSV {} has all fields mapped from cache", doc.filename);
+                            responses.push(doc.to_response(DocumentStatus::Uploading));
+                        }
+                    } else {
+                        warn!("CSV {} has no sheets, treating as normal upload", doc.filename);
+                        responses.push(doc.to_response(DocumentStatus::Uploading));
+                    }
+                }
+                Err(e) => {
+                    warn!("Failed to parse CSV {}: {}, treating as normal upload", doc.filename, e);
+                    responses.push(doc.to_response(DocumentStatus::Uploading));
+                }
+            }
+        } else {
+            // Non-CSV documents (PDFs, etc.) proceed normally
+            responses.push(doc.to_response(DocumentStatus::Uploading));
+        }
+    }
 
     let batch_response = BatchUploadResponse::new(responses);
 
     // Prepare documents for batch processing
+    // Upload CSVs needing confirmation to S3 and DB (but don't process them yet)
+    // Process other documents immediately
     let mut batch_documents = Vec::new();
+    let mut csv_upload_tasks = Vec::new();
 
     for doc_metadata in documents {
         let doc_id = doc_metadata.id;
@@ -317,24 +435,95 @@ pub async fn upload_documents_batch(
         let content_type = doc_metadata.content_type.clone();
         let data_bytes = doc_metadata.data.clone();
 
-        // Store for batch processing
-        batch_documents.push((
-            doc_id,
-            s3_key,
-            filename,
-            size_bytes,
-            content_type,
-            data_bytes,
-        ));
+        if documents_needing_confirmation.contains(&doc_id) {
+            // CSV needs confirmation: Upload to S3 and create DB record, but don't process yet
+            info!("Uploading CSV {} to S3 (pending mapping confirmation)", filename);
+
+            let state_clone = state.clone();
+            csv_upload_tasks.push(tokio::spawn(async move {
+                // Upload to S3
+                match state_clone
+                    .s3_service
+                    .upload_file(&s3_key, Bytes::from(data_bytes), &content_type)
+                    .await
+                {
+                    Ok(_) => {
+                        info!("Successfully uploaded CSV to S3: {}", doc_id);
+                    }
+                    Err(e) => {
+                        error!("S3 upload failed for CSV {}: {}", doc_id, e);
+                    }
+                }
+
+                // Generate presigned URL
+                let s3_url = state_clone
+                    .s3_service
+                    .get_presigned_url(&s3_key, 7 * 24 * 3600)
+                    .await
+                    .unwrap_or_else(|e| {
+                        warn!("Failed to generate presigned URL: {}", e);
+                        state_clone.s3_service.get_object_url(&s3_key)
+                    });
+
+                // Create document record with pending_mapping_confirmation status
+                match state_clone
+                    .document_db
+                    .create_document(
+                        doc_id,
+                        s3_key.clone(),
+                        s3_url.clone(),
+                        filename.clone(),
+                        size_bytes,
+                        content_type.clone(),
+                        None, // Document type will be inferred
+                    )
+                    .await
+                {
+                    Ok(_) => {
+                        info!("Created pending CSV document record in database: {}", doc_id);
+
+                        // Update status to pending_mapping_confirmation
+                        if let Err(e) = state_clone
+                            .document_db
+                            .update_status(&doc_id, crate::models::pipeline::PipelineStatus::Uploaded)
+                            .await
+                        {
+                            error!("Failed to update CSV document status: {}", e);
+                        }
+                    }
+                    Err(e) => {
+                        error!("Failed to create CSV document record: {}", e);
+                    }
+                }
+            }));
+        } else {
+            // Non-CSV or CSV with all fields cached: process immediately
+            batch_documents.push((
+                doc_id,
+                s3_key,
+                filename,
+                size_bytes,
+                content_type,
+                data_bytes,
+            ));
+        }
     }
 
-    // Spawn background task for batch processing
-    let state_clone = state.clone();
-    tokio::spawn(async move {
-        info!(
-            "Starting background batch processing for {} documents",
-            batch_documents.len()
-        );
+    // Wait for CSV uploads to complete
+    if !csv_upload_tasks.is_empty() {
+        info!("Waiting for {} CSV uploads to S3...", csv_upload_tasks.len());
+        futures::future::join_all(csv_upload_tasks).await;
+        info!("All CSV uploads completed");
+    }
+
+    // Spawn background task for batch processing (only for documents ready to process)
+    if !batch_documents.is_empty() {
+        let state_clone = state.clone();
+        tokio::spawn(async move {
+            info!(
+                "Starting background batch processing for {} documents",
+                batch_documents.len()
+            );
 
         // Parallelize S3 uploads and database operations
         let upload_tasks: Vec<_> = batch_documents
@@ -438,7 +627,10 @@ pub async fn upload_documents_batch(
                 error!("Failed to start batch processing: {}", e);
             }
         }
-    });
+        });
+    } else {
+        info!("No documents to process in background (all require confirmation or failed validation)");
+    }
 
     // Return immediately with 200 status
     Ok((StatusCode::OK, Json(batch_response)))

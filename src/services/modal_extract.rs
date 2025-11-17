@@ -481,6 +481,154 @@ impl ModalExtractClient {
             "Incomplete JSON object in raw_output".to_string(),
         ))
     }
+
+    /// Extract structured information and return raw JSON Value (for custom schemas)
+    ///
+    /// This method is useful when you want to extract data with a custom schema
+    /// that doesn't match the GeneralExtractionSchema structure.
+    ///
+    /// # Arguments
+    /// * `text` - Text to extract information from
+    /// * `schema` - JSON schema template defining extraction structure
+    ///
+    /// # Returns
+    /// Raw JSON Value containing the extracted data
+    pub async fn extract_raw_json(
+        &self,
+        text: &str,
+        schema: Value,
+    ) -> Result<Value, AppError> {
+        info!(
+            "Extracting structured data (raw JSON) from text ({} characters)",
+            text.len()
+        );
+
+        // Create request payload
+        let request_payload = ExtractRequest {
+            text: text.to_string(),
+            template: schema,
+        };
+
+        debug!("Waiting for global extract request permit...");
+
+        // Acquire global semaphore permit
+        let _permit = self.global_request_limiter.acquire().await
+            .map_err(|e| {
+                error!("Failed to acquire global request limiter: {}", e);
+                AppError::InternalError(format!("Semaphore error: {}", e))
+            })?;
+
+        debug!("Acquired global extract request permit, sending POST request to Modal NuExtract endpoint");
+
+        // Send request to Modal NuExtract endpoint
+        let response = self
+            .client
+            .post(&self.extract_endpoint)
+            .header("Content-Type", "application/json")
+            .json(&request_payload)
+            .send()
+            .await
+            .map_err(|e| {
+                error!("Failed to send extract request to {}: {}", self.extract_endpoint, e);
+                AppError::ExternalApiError(format!("Modal NuExtract request failed: {}", e))
+            })?;
+
+        let status = response.status();
+        debug!("Received response from Modal NuExtract: status={}", status);
+
+        match status {
+            StatusCode::OK => {
+                debug!("Extraction request successful");
+
+                // Get raw response text
+                let response_text = response.text().await.map_err(|e| {
+                    error!("Failed to read response body: {}", e);
+                    AppError::ExternalApiError(format!("Failed to read NuExtract response: {}", e))
+                })?;
+
+                debug!("NuExtract raw response text: {}", response_text);
+
+                // Parse the response
+                let extract_response: ExtractResponse = serde_json::from_str(&response_text)
+                    .map_err(|e| {
+                        error!("Failed to parse extract response: {}", e);
+                        error!("Response text was: {}", response_text);
+                        AppError::ExternalApiError(format!(
+                            "Failed to parse Modal NuExtract response: {}",
+                            e
+                        ))
+                    })?;
+
+                // Handle the extracted_data field which may be direct JSON or contain raw_output string
+                let extracted_json = if let Some(raw_output) = extract_response.extracted_data.get("raw_output") {
+                    // If there's a raw_output field, parse it as JSON
+                    let raw_str = raw_output.as_str().ok_or_else(|| {
+                        AppError::ExternalApiError("raw_output is not a string".to_string())
+                    })?;
+
+                    // Extract just the first complete JSON object
+                    let cleaned = Self::extract_first_json(raw_str)?;
+
+                    serde_json::from_str(&cleaned).map_err(|e| {
+                        error!("Failed to parse raw_output JSON: {}", e);
+                        AppError::ExternalApiError(format!("Failed to parse raw_output: {}", e))
+                    })?
+                } else {
+                    // Otherwise use extracted_data directly
+                    extract_response.extracted_data.clone()
+                };
+
+                // Log the extraction result
+                if let Ok(pretty_json) = serde_json::to_string_pretty(&extracted_json) {
+                    debug!("NuExtract extracted data:\n{}", pretty_json);
+                }
+
+                // Log metadata
+                if let Some(model) = &extract_response.model {
+                    debug!("Model: {}", model);
+                }
+                if let Some(processing_time) = extract_response.processing_time_ms {
+                    debug!("Processing time: {:.2}ms", processing_time);
+                }
+                if let Some(backend) = &extract_response.backend {
+                    debug!("Backend: {}", backend);
+                }
+
+                Ok(extracted_json)
+            }
+            StatusCode::BAD_REQUEST => {
+                let error_text = response.text().await.unwrap_or_default();
+                error!("Extract bad request (400): {}", error_text);
+                Err(AppError::ValidationError(format!(
+                    "Invalid extraction request: {}",
+                    error_text
+                )))
+            }
+            StatusCode::UNAUTHORIZED => {
+                let error_text = response.text().await.unwrap_or_default();
+                error!("Extract unauthorized (401): {}", error_text);
+                Err(AppError::ExternalApiError(
+                    "Unauthorized: Check Modal API key".to_string(),
+                ))
+            }
+            StatusCode::INTERNAL_SERVER_ERROR => {
+                let error_text = response.text().await.unwrap_or_default();
+                error!("Extract server error (500): {}", error_text);
+                Err(AppError::ExternalApiError(format!(
+                    "Modal NuExtract server error (500): {}",
+                    error_text
+                )))
+            }
+            _ => {
+                let error_text = response.text().await.unwrap_or_default();
+                error!("Unexpected extract response status {}: {}", status, error_text);
+                Err(AppError::ExternalApiError(format!(
+                    "Unexpected response status {}: {}",
+                    status, error_text
+                )))
+            }
+        }
+    }
 }
 
 #[cfg(test)]
