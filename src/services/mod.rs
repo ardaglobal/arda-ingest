@@ -5,6 +5,7 @@ pub mod deal_tape_validator;
 pub mod document_db;
 pub mod extraction_transformer;
 pub mod extraction_validator;
+pub mod field_mapper;
 pub mod loan_tape_transformer;
 pub mod modal_embedding;
 pub mod modal_extract;
