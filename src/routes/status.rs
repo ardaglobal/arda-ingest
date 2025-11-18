@@ -38,12 +38,22 @@ pub async fn get_document_status(
         AppError::InvalidFile(format!("Document not found: {}", id))
     })?;
 
+    // Regenerate presigned URL with 7-day expiry for fresh access
+    let fresh_s3_url = state
+        .s3_service
+        .get_presigned_url(&record.s3_key, 7 * 24 * 3600)
+        .await
+        .unwrap_or_else(|e| {
+            error!("Failed to generate presigned URL: {}", e);
+            record.s3_url.clone()
+        });
+
     // Convert to response
     let response = DocumentStatusResponse {
         id: record.id,
         status: record.status,
         s3_key: record.s3_key,
-        s3_url: record.s3_url,
+        s3_url: fresh_s3_url, // Use freshly generated presigned URL
         filename: record.filename,
         error_message: record.error_message,
         retry_count: record.retry_count,
@@ -89,14 +99,24 @@ pub async fn list_documents_by_status(
     // Query documents
     let records = state.document_db.get_documents_by_status(status).await?;
 
-    // Convert to responses
-    let responses: Vec<DocumentStatusResponse> = records
-        .into_iter()
-        .map(|record| DocumentStatusResponse {
+    // Convert to responses with fresh presigned URLs
+    let mut responses = Vec::new();
+    for record in records {
+        // Regenerate presigned URL for fresh access
+        let fresh_s3_url = state
+            .s3_service
+            .get_presigned_url(&record.s3_key, 7 * 24 * 3600)
+            .await
+            .unwrap_or_else(|e| {
+                error!("Failed to generate presigned URL: {}", e);
+                record.s3_url.clone()
+            });
+
+        responses.push(DocumentStatusResponse {
             id: record.id,
             status: record.status,
             s3_key: record.s3_key,
-            s3_url: record.s3_url,
+            s3_url: fresh_s3_url, // Use freshly generated presigned URL
             filename: record.filename,
             error_message: record.error_message,
             retry_count: record.retry_count,
@@ -105,8 +125,8 @@ pub async fn list_documents_by_status(
             ocr_text: record.ocr_text,
             ocr_metadata: record.ocr_metadata,
             deal_tape_data: record.deal_tape_data,
-        })
-        .collect();
+        });
+    }
 
     Ok(Json(responses))
 }
@@ -162,11 +182,21 @@ pub async fn get_batch_document_status(
     let mut responses = Vec::new();
     for id in ids {
         if let Ok(Some(record)) = state.document_db.get_document(&id).await {
+            // Regenerate presigned URL for fresh access
+            let fresh_s3_url = state
+                .s3_service
+                .get_presigned_url(&record.s3_key, 7 * 24 * 3600)
+                .await
+                .unwrap_or_else(|e| {
+                    error!("Failed to generate presigned URL: {}", e);
+                    record.s3_url.clone()
+                });
+
             responses.push(DocumentStatusResponse {
                 id: record.id,
                 status: record.status,
                 s3_key: record.s3_key,
-                s3_url: record.s3_url,
+                s3_url: fresh_s3_url, // Use freshly generated presigned URL
                 filename: record.filename,
                 error_message: record.error_message,
                 retry_count: record.retry_count,

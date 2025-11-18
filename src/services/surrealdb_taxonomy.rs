@@ -334,6 +334,96 @@ impl SurrealDbTaxonomyService {
 
         Ok(count_result.map(|r| r.total).unwrap_or(0))
     }
+
+    /// Query covenants from Credit Agreement documents
+    ///
+    /// This method extracts covenant arrays from Credit Agreement documents
+    /// stored in SurrealDB. Useful for MCP tools that need to analyze covenant data.
+    ///
+    /// # Arguments
+    /// * `document_id` - Optional document_id to filter by specific credit agreement
+    /// * `covenant_type` - Optional covenant type to filter (Financial, Reporting, etc.)
+    ///
+    /// # Returns
+    /// Vector of covenant objects with their source document information
+    pub async fn query_covenants(
+        &self,
+        document_id: Option<&str>,
+        covenant_type: Option<&str>,
+    ) -> Result<Vec<Value>, AppError> {
+        info!("Querying covenants from Credit Agreement documents");
+
+        // Build query based on filters
+        let query = if let Some(doc_id) = document_id {
+            format!(
+                "SELECT id, document_id, structured_data.covenants FROM taxonomy_documents \
+                 WHERE document_type = 'credit_agreement' AND document_id = $doc_id"
+            )
+        } else {
+            "SELECT id, document_id, structured_data.covenants FROM taxonomy_documents \
+             WHERE document_type = 'credit_agreement'"
+                .to_string()
+        };
+
+        let mut result = if let Some(doc_id) = document_id {
+            self.db
+                .query(query)
+                .bind(("doc_id", doc_id.to_string()))
+                .await
+        } else {
+            self.db.query(query).await
+        }
+        .map_err(|e| {
+            error!("Failed to query covenants from SurrealDB: {}", e);
+            AppError::InternalError(format!("Covenant query failed: {}", e))
+        })?;
+
+        #[derive(Deserialize)]
+        struct CovenantQueryResult {
+            id: String,
+            document_id: String,
+            covenants: Option<Vec<Value>>,
+        }
+
+        let results: Vec<CovenantQueryResult> = result.take(0).map_err(|e| {
+            error!("Failed to parse covenant query results: {}", e);
+            AppError::InternalError(format!("SurrealDB result parsing failed: {}", e))
+        })?;
+
+        // Flatten covenants and optionally filter by type
+        let mut all_covenants = Vec::new();
+        for doc_result in results {
+            if let Some(covenants) = doc_result.covenants {
+                for covenant in covenants {
+                    // Filter by covenant_type if specified
+                    if let Some(filter_type) = covenant_type {
+                        if let Some(cov_type) = covenant.get("covenant_type").and_then(|v| v.as_str()) {
+                            if cov_type.eq_ignore_ascii_case(filter_type) {
+                                // Add document context to covenant
+                                let mut covenant_with_context = covenant.clone();
+                                if let Some(obj) = covenant_with_context.as_object_mut() {
+                                    obj.insert("source_document_id".to_string(), serde_json::json!(doc_result.document_id));
+                                    obj.insert("source_record_id".to_string(), serde_json::json!(doc_result.id));
+                                }
+                                all_covenants.push(covenant_with_context);
+                            }
+                        }
+                    } else {
+                        // No filter, include all covenants
+                        let mut covenant_with_context = covenant.clone();
+                        if let Some(obj) = covenant_with_context.as_object_mut() {
+                            obj.insert("source_document_id".to_string(), serde_json::json!(doc_result.document_id));
+                            obj.insert("source_record_id".to_string(), serde_json::json!(doc_result.id));
+                        }
+                        all_covenants.push(covenant_with_context);
+                    }
+                }
+            }
+        }
+
+        info!("Retrieved {} covenants from SurrealDB", all_covenants.len());
+        Ok(all_covenants)
+    }
 }
 
 #[cfg(test)]

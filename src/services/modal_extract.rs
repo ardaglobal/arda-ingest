@@ -1,7 +1,7 @@
 use crate::{
     config::ModalConfig,
     error::AppError,
-    models::extraction::{ExtractionMetadata, ExtractionResult, ExtractionTemplate, GeneralExtractionSchema},
+    models::extraction::{DocumentInfo, ExtractionMetadata, ExtractionResult, ExtractionTemplate, GeneralExtractionSchema},
 };
 use reqwest::{Client, StatusCode};
 use serde::{Deserialize, Serialize};
@@ -244,20 +244,48 @@ impl ModalExtractClient {
                 info!("{}", "=".repeat(80));
 
                 // Parse the extraction result into our typed structure
+                // If it doesn't match GeneralExtractionSchema (e.g., document-specific schema),
+                // create a fallback with the raw JSON in additional_fields
                 let extraction: GeneralExtractionSchema =
-                    serde_json::from_value(extracted_json).map_err(|e| {
-                        warn!("Failed to parse extraction into typed schema, using raw value: {}", e);
-                        // If parsing fails, we'll return it as additional_fields
-                        // This is a fallback - ideally the schema should match
-                        AppError::ValidationError(format!("Extraction schema mismatch: {}", e))
-                    })?;
+                    match serde_json::from_value::<GeneralExtractionSchema>(extracted_json.clone()) {
+                        Ok(schema) => {
+                            info!(
+                                "Extraction completed: {} parties, {} financial terms, {} responsibilities extracted",
+                                schema.parties.len(),
+                                schema.financial_terms.len(),
+                                schema.responsibilities.len()
+                            );
+                            schema
+                        }
+                        Err(e) => {
+                            warn!("Failed to parse extraction into typed schema, using raw value in additional_fields: {}", e);
+                            // Fallback: create minimal GeneralExtractionSchema with raw data in additional_fields
+                            GeneralExtractionSchema {
+                                document_info: DocumentInfo {
+                                    document_type: extracted_json.get("doc_type")
+                                        .and_then(|v| v.as_str())
+                                        .map(|s| s.to_string()),
+                                    title: None,
+                                    summary: None,
+                                    governing_law: extracted_json.get("governing_law")
+                                        .and_then(|v| v.as_str())
+                                        .map(|s| s.to_string()),
+                                },
+                                parties: Vec::new(),
+                                financial_terms: Vec::new(),
+                                dates: Vec::new(),
+                                responsibilities: Vec::new(),
+                                covenants: extracted_json.get("covenants")
+                                    .and_then(|v| serde_json::from_value(v.clone()).ok())
+                                    .unwrap_or_default(),
+                                additional_fields: extracted_json,
+                            }
+                        }
+                    };
 
-                info!(
-                    "Extraction completed: {} parties, {} financial terms, {} responsibilities extracted",
-                    extraction.parties.len(),
-                    extraction.financial_terms.len(),
-                    extraction.responsibilities.len()
-                );
+                if extraction.additional_fields.is_object() && !extraction.additional_fields.as_object().unwrap().is_empty() {
+                    info!("Using document-specific schema stored in additional_fields");
+                }
 
                 // Log metadata
                 if let Some(model) = &extract_response.model {

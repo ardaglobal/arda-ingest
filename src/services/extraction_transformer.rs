@@ -114,14 +114,14 @@ impl ExtractionTransformer {
             .unwrap_or_else(|| "0".to_string());
 
         let maturity_date = Self::find_date(extraction, "maturity")
-            .unwrap_or_else(|| "Unknown".to_string());
+            .unwrap_or_else(|| "".to_string());
 
         let effective_date = Self::find_date(extraction, "effective")
-            .unwrap_or_else(|| "Unknown".to_string());
+            .unwrap_or_else(|| "".to_string());
 
         let closing_date = Self::find_date(extraction, "closing")
             .or_else(|| Self::find_date(extraction, "effective"))
-            .unwrap_or_else(|| "Unknown".to_string());
+            .unwrap_or_else(|| "".to_string());
 
         let governing_law = extraction
             .document_info
@@ -423,7 +423,7 @@ impl ExtractionTransformer {
             .unwrap_or_else(|| "Unknown Secured Party".to_string());
 
         let effective_date = Self::find_date(extraction, "effective")
-            .unwrap_or_else(|| "Unknown".to_string());
+            .unwrap_or_else(|| "".to_string());
 
         let governing_law = extraction
             .document_info
@@ -478,7 +478,7 @@ impl ExtractionTransformer {
             .unwrap_or_else(|| "Unknown Beneficiary".to_string());
 
         let effective_date = Self::find_date(extraction, "effective")
-            .unwrap_or_else(|| "Unknown".to_string());
+            .unwrap_or_else(|| "".to_string());
 
         let governing_law = extraction
             .document_info

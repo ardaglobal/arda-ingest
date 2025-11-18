@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ChevronDown, ChevronRight, FileJson, Database } from 'lucide-react';
+import { ChevronDown, ChevronRight, FileJson, Database, Copy, Check } from 'lucide-react';
 import type { ExtractionResult } from '../api/types';
 
 interface StructuredDataViewerProps {
@@ -15,8 +15,18 @@ export default function StructuredDataViewer({
 }: StructuredDataViewerProps) {
   const [viewMode, setViewMode] = useState<'formatted' | 'raw'>('formatted');
   const [expandedSections, setExpandedSections] = useState<Set<string>>(
-    new Set(['document_info', 'parties', 'financial_terms'])
+    new Set(['document_info', 'parties', 'financial_terms', 'covenants'])
   );
+  const [copied, setCopied] = useState(false);
+
+  const handleCopyJson = () => {
+    const jsonData = dealTapeData || extractionResults;
+    if (jsonData) {
+      navigator.clipboard.writeText(JSON.stringify(jsonData, null, 2));
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    }
+  };
 
   // Show deal tape data if available
   if (dealTapeData) {
@@ -27,12 +37,32 @@ export default function StructuredDataViewer({
             <Database className="w-5 h-5 text-indigo-600" />
             <h2 className="text-lg font-semibold text-gray-900">Deal Tape Data</h2>
           </div>
-          <button
-            onClick={() => setViewMode(viewMode === 'formatted' ? 'raw' : 'formatted')}
-            className="px-3 py-1.5 bg-gray-100 hover:bg-gray-200 rounded-lg text-sm font-medium text-gray-700 transition-colors"
-          >
-            {viewMode === 'formatted' ? 'View Raw' : 'View Formatted'}
-          </button>
+          <div className="flex gap-2">
+            <button
+              onClick={() => setViewMode(viewMode === 'formatted' ? 'raw' : 'formatted')}
+              className="px-3 py-1.5 bg-gray-100 hover:bg-gray-200 rounded-lg text-sm font-medium text-gray-700 transition-colors"
+            >
+              {viewMode === 'formatted' ? 'View Raw' : 'View Formatted'}
+            </button>
+            {viewMode === 'raw' && (
+              <button
+                onClick={handleCopyJson}
+                className="px-3 py-1.5 bg-gray-100 hover:bg-gray-200 rounded-lg text-sm font-medium text-gray-700 transition-colors flex items-center gap-1.5"
+              >
+                {copied ? (
+                  <>
+                    <Check className="w-4 h-4 text-green-600" />
+                    <span className="text-green-600">Copied!</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-4 h-4" />
+                    Copy JSON
+                  </>
+                )}
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="p-4">
@@ -78,6 +108,67 @@ export default function StructuredDataViewer({
 
   const extraction = extractionResults[0].extraction;
   const metadata = extractionResults[0].metadata;
+
+  // Aggregate covenants from ALL sections (not just the first one)
+  const aggregateCovenants = () => {
+    const allCovenants: any[] = [];
+    let totalSections = 0;
+    let sectionsWithCovenants = 0;
+    let totalCovenantsFound = 0;
+    let filteredOut = 0;
+
+    extractionResults.forEach((result, sectionIndex) => {
+      totalSections++;
+
+      // Check both direct covenants field and additional_fields.covenants
+      let covenantsList: any[] = [];
+
+      if (result.extraction.covenants && result.extraction.covenants.length > 0) {
+        covenantsList = result.extraction.covenants;
+      } else if (result.extraction.additional_fields?.covenants && Array.isArray(result.extraction.additional_fields.covenants)) {
+        covenantsList = result.extraction.additional_fields.covenants;
+      }
+
+      if (covenantsList.length > 0) {
+        sectionsWithCovenants++;
+        totalCovenantsFound += covenantsList.length;
+
+        covenantsList.forEach((covenant: any) => {
+          // Only add covenants that have meaningful data
+          if (covenant.covenant_type || covenant.definition || covenant.section_reference) {
+            allCovenants.push({
+              ...covenant,
+              _sectionIndex: sectionIndex + 1, // Track which section it came from
+            });
+          } else {
+            filteredOut++;
+          }
+        });
+      }
+    });
+
+    console.log('🔍 Covenant Aggregation Debug:');
+    console.log(`  Total sections: ${totalSections}`);
+    console.log(`  Sections with covenants field: ${sectionsWithCovenants}`);
+    console.log(`  Total covenants found: ${totalCovenantsFound}`);
+    console.log(`  Filtered out (no meaningful data): ${filteredOut}`);
+    console.log(`  Final covenant count: ${allCovenants.length}`);
+    console.log('  First extraction result keys:', Object.keys(extractionResults[0]?.extraction || {}));
+
+    // Check if covenants are in additional_fields instead
+    const firstExtraction = extractionResults[0]?.extraction;
+    if (firstExtraction?.additional_fields) {
+      console.log('  📦 additional_fields found! Keys:', Object.keys(firstExtraction.additional_fields));
+      if (firstExtraction.additional_fields.covenants) {
+        console.log('  🎯 COVENANTS FOUND IN additional_fields!');
+        console.log('  Covenant count in additional_fields:', firstExtraction.additional_fields.covenants?.length);
+      }
+    }
+
+    return allCovenants;
+  };
+
+  const allCovenants = aggregateCovenants();
 
   const toggleSection = (section: string) => {
     setExpandedSections((prev) => {
@@ -174,6 +265,24 @@ export default function StructuredDataViewer({
             <FileJson className="w-4 h-4" />
             Raw JSON
           </button>
+          {viewMode === 'raw' && (
+            <button
+              onClick={handleCopyJson}
+              className="px-3 py-1.5 bg-gray-100 hover:bg-gray-200 rounded-lg text-sm font-medium text-gray-700 transition-colors flex items-center gap-1.5"
+            >
+              {copied ? (
+                <>
+                  <Check className="w-4 h-4 text-green-600" />
+                  <span className="text-green-600">Copied!</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="w-4 h-4" />
+                  Copy
+                </>
+              )}
+            </button>
+          )}
         </div>
       </div>
 
@@ -196,6 +305,108 @@ export default function StructuredDataViewer({
                 )}
               </div>
             )}
+
+            {/* ⭐ COVENANTS - Aggregated from ALL sections - PROMINENTLY DISPLAYED */}
+            {allCovenants.length > 0 &&
+              renderSection(
+                `📋 Covenants (${allCovenants.length}) - All Sections`,
+                'covenants',
+                <div className="space-y-4">
+                  {allCovenants.map((covenant, index) => {
+                    // Render requirements as key-value pairs
+                    const requirementEntries = covenant.requirements
+                      ? Object.entries(covenant.requirements)
+                          .map(([key, value]) => (
+                            <div key={key} className="text-xs">
+                              <span className="font-medium text-gray-600">{key.replace(/_/g, ' ')}:</span>{' '}
+                              <span className="text-gray-900">{JSON.stringify(value)}</span>
+                            </div>
+                          ))
+                      : [];
+
+                    return (
+                      <div
+                        key={index}
+                        className="border border-gray-200 rounded-lg p-4 space-y-3 hover:border-indigo-300 transition-colors"
+                      >
+                        {/* Covenant Type Badge */}
+                        <div className="flex items-center gap-2">
+                          <span className={`px-2 py-1 text-xs font-semibold rounded ${
+                            covenant.covenant_type === 'Financial' ? 'bg-green-100 text-green-800' :
+                            covenant.covenant_type === 'Reporting' ? 'bg-blue-100 text-blue-800' :
+                            covenant.covenant_type === 'Affirmative' ? 'bg-purple-100 text-purple-800' :
+                            covenant.covenant_type === 'Negative' ? 'bg-red-100 text-red-800' :
+                            covenant.covenant_type === 'Operational' ? 'bg-orange-100 text-orange-800' :
+                            covenant.covenant_type === 'Consent' ? 'bg-yellow-100 text-yellow-800' :
+                            covenant.covenant_type === 'Performance' ? 'bg-indigo-100 text-indigo-800' :
+                            'bg-gray-100 text-gray-800'
+                          }`}>
+                            {covenant.covenant_type}
+                          </span>
+                          {covenant.subtype && (
+                            <span className="text-sm font-medium text-gray-900">{covenant.subtype}</span>
+                          )}
+                        </div>
+
+                        {/* Definition */}
+                        {covenant.definition && (
+                          <div>
+                            <div className="text-xs font-medium text-gray-600 mb-1">Definition:</div>
+                            <div className="text-sm text-gray-900">{covenant.definition}</div>
+                          </div>
+                        )}
+
+                        {/* Test Frequency */}
+                        {covenant.test_frequency && (
+                          <div className="flex items-center gap-2">
+                            <span className="text-xs font-medium text-gray-600">Test Frequency:</span>
+                            <span className="text-sm text-gray-900">{covenant.test_frequency}</span>
+                          </div>
+                        )}
+
+                        {/* Requirements */}
+                        {requirementEntries.length > 0 && (
+                          <div>
+                            <div className="text-xs font-medium text-gray-600 mb-2">Requirements:</div>
+                            <div className="bg-gray-50 rounded p-2 space-y-1">
+                              {requirementEntries}
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Actions on Breach */}
+                        {covenant.actions_on_breach && covenant.actions_on_breach.length > 0 && (
+                          <div>
+                            <div className="text-xs font-medium text-gray-600 mb-2">Actions on Breach:</div>
+                            <div className="flex flex-wrap gap-1">
+                              {covenant.actions_on_breach.map((action: string, actionIdx: number) => (
+                                <span
+                                  key={actionIdx}
+                                  className="px-2 py-1 text-xs bg-red-50 text-red-700 rounded border border-red-200"
+                                >
+                                  {action}
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Section Reference */}
+                        {covenant.section_reference && (
+                          <div className="text-xs text-gray-500 pt-2 border-t border-gray-200 flex items-center justify-between">
+                            <span>Section: {covenant.section_reference}</span>
+                            {covenant._sectionIndex && (
+                              <span className="px-2 py-0.5 bg-gray-100 text-gray-600 rounded text-xs">
+                                From section {covenant._sectionIndex}
+                              </span>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
 
             {/* Parties */}
             {extraction.parties.length > 0 &&

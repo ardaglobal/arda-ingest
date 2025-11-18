@@ -1,6 +1,6 @@
 import { useParams, useNavigate } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
-import { ArrowLeft, Sparkles } from 'lucide-react';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { ArrowLeft, Sparkles, CheckCircle2 } from 'lucide-react';
 import { api } from '../api/client';
 import ProcessingStatus from '../components/ProcessingStatus';
 import ChatInterface from '../components/ChatInterface';
@@ -11,8 +11,9 @@ import DocumentViewer from '../components/DocumentViewer';
 export default function DocumentPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
 
-  // Poll document status every 2 seconds until complete
+  // Poll document status every 2 seconds until complete or pending review
   const { data: document, isLoading: isLoadingStatus } = useQuery({
     queryKey: ['document', id],
     queryFn: () => api.getDocumentStatus(id!),
@@ -20,17 +21,17 @@ export default function DocumentPage() {
       const data = query.state.data;
       if (!data) return 2000;
 
-      const terminalStatuses = ['complete', 'failed', 'ocr_failed'];
+      const terminalStatuses = ['complete', 'failed', 'ocr_failed', 'pending_user_review'];
       return terminalStatuses.includes(data.status) ? false : 2000;
     },
     enabled: !!id,
   });
 
-  // Fetch extraction results when complete
+  // Fetch extraction results when complete or pending review
   const { data: extraction } = useQuery({
     queryKey: ['extraction', id],
     queryFn: () => api.getExtraction(id!),
-    enabled: !!id && document?.status === 'complete',
+    enabled: !!id && (document?.status === 'complete' || document?.status === 'pending_user_review'),
   });
 
   // Generate tasks automatically when complete
@@ -46,6 +47,40 @@ export default function DocumentPage() {
 
   const handleGenerateTasks = () => {
     refetchTasks();
+  };
+
+  // Confirmation mutation for pending_user_review documents
+  const confirmMutation = useMutation({
+    mutationFn: async () => {
+      if (!id) throw new Error('No document ID');
+      return await api.confirmExtraction(id);
+    },
+    onSuccess: () => {
+      // Invalidate queries to refetch updated status
+      queryClient.invalidateQueries({ queryKey: ['document', id] });
+      queryClient.invalidateQueries({ queryKey: ['extraction', id] });
+    },
+  });
+
+  // Skip mutation for testing - marks document as complete without inserting
+  const skipMutation = useMutation({
+    mutationFn: async () => {
+      if (!id) throw new Error('No document ID');
+      return await api.skipInsertion(id);
+    },
+    onSuccess: () => {
+      // Invalidate queries to refetch updated status
+      queryClient.invalidateQueries({ queryKey: ['document', id] });
+      queryClient.invalidateQueries({ queryKey: ['extraction', id] });
+    },
+  });
+
+  const handleConfirmExtraction = () => {
+    confirmMutation.mutate();
+  };
+
+  const handleSkipInsertion = () => {
+    skipMutation.mutate();
   };
 
   if (isLoadingStatus) {
@@ -79,6 +114,7 @@ export default function DocumentPage() {
   }
 
   const isComplete = document.status === 'complete';
+  const isPendingReview = document.status === 'pending_user_review';
   const canChat = isComplete;
 
   // Get S3 URL from the document data
@@ -121,7 +157,93 @@ export default function DocumentPage() {
           />
 
           {/* Main Content Grid */}
-          {canChat ? (
+          {isPendingReview ? (
+            <>
+              {/* Review and Confirmation UI */}
+              <div className="bg-gradient-to-r from-orange-50 to-yellow-50 border-l-4 border-orange-500 rounded-lg p-4 mb-6">
+                <div className="flex items-start gap-3">
+                  <div className="flex-shrink-0">
+                    <CheckCircle2 className="w-6 h-6 text-orange-600 mt-0.5" />
+                  </div>
+                  <div className="flex-1">
+                    <h3 className="text-lg font-semibold text-gray-900 mb-1">
+                      Review Extracted Data
+                    </h3>
+                    <p className="text-sm text-gray-700 mb-3">
+                      The extraction is complete. Please review the structured data below and confirm to insert it into the database.
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              {/* Document Viewer + Structured Data */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                {/* Left: Document Viewer */}
+                <div style={{ height: '700px' }}>
+                  <DocumentViewer s3Url={s3Url} filename={document.filename} />
+                </div>
+
+                {/* Right: Structured Data */}
+                <div style={{ height: '700px', overflow: 'auto' }}>
+                  <StructuredDataViewer
+                    extractionResults={extraction?.extraction_results}
+                    documentType={extraction?.document_type}
+                    dealTapeData={document?.deal_tape_data}
+                  />
+                </div>
+              </div>
+
+              {/* Confirmation Buttons */}
+              <div className="flex justify-center gap-4 mt-6">
+                <button
+                  onClick={handleSkipInsertion}
+                  disabled={skipMutation.isPending || confirmMutation.isPending}
+                  className="px-8 py-4 bg-gray-200 text-gray-700 rounded-xl font-semibold hover:bg-gray-300 transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-3 text-lg"
+                >
+                  {skipMutation.isPending ? (
+                    <>
+                      <div className="w-6 h-6 border-2 border-gray-700 border-t-transparent rounded-full animate-spin"></div>
+                      Skipping...
+                    </>
+                  ) : (
+                    'Skip (Testing)'
+                  )}
+                </button>
+                <button
+                  onClick={handleConfirmExtraction}
+                  disabled={confirmMutation.isPending || skipMutation.isPending}
+                  className="px-8 py-4 bg-gradient-to-r from-indigo-600 to-purple-600 text-white rounded-xl font-semibold hover:shadow-xl hover:shadow-indigo-500/50 transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-3 text-lg"
+                >
+                  {confirmMutation.isPending ? (
+                    <>
+                      <div className="w-6 h-6 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
+                      Inserting Data...
+                    </>
+                  ) : (
+                    <>
+                      <CheckCircle2 className="w-6 h-6" />
+                      Confirm & Insert Data
+                    </>
+                  )}
+                </button>
+              </div>
+
+              {/* Error Display */}
+              {(confirmMutation.isError || skipMutation.isError) && (
+                <div className="bg-red-50 border border-red-200 rounded-lg p-4 text-center">
+                  <p className="text-red-700 font-medium">
+                    {confirmMutation.isError
+                      ? `Failed to insert data: ${(confirmMutation.error as Error).message}`
+                      : `Failed to skip: ${(skipMutation.error as Error).message}`
+                    }
+                  </p>
+                  <p className="text-sm text-red-600 mt-1">
+                    Please try again or contact support if the issue persists.
+                  </p>
+                </div>
+              )}
+            </>
+          ) : canChat ? (
             <>
               {/* Document Viewer + Chat Interface */}
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">

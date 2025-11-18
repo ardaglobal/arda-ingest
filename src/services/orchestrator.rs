@@ -672,8 +672,102 @@ impl PipelineOrchestrator {
             warn!("Failed to store extraction results in DB (but extraction was successful): {}", e);
         }
 
-        // Step 6: Insert extracted data into PostgreSQL via ARDA Credit Server
-        info!("💾 Inserting extracted data into PostgreSQL for document {}", document_id);
+        // Step 6: Set status to PendingUserReview - user must confirm before ARDA insertion
+        info!("⏸️  Extraction complete - awaiting user review and confirmation");
+        if let Err(e) = self.document_db
+            .update_status(document_id, PipelineStatus::PendingUserReview)
+            .await {
+            warn!("Failed to update document status to PendingUserReview (continuing anyway): {}", e);
+        }
+
+        info!("✅ Extraction pipeline completed - awaiting user confirmation for document {}", document_id);
+
+        Ok(())
+    }
+
+    /// Confirm extraction and insert into PostgreSQL via ARDA Credit Server
+    ///
+    /// Skip insertion and mark document as complete (for testing)
+    ///
+    /// This method skips the PostgreSQL insertion step and directly marks
+    /// the document as complete. Useful for testing the UI without actually
+    /// inserting data.
+    pub async fn skip_insertion(
+        &self,
+        document_id: &Uuid,
+    ) -> Result<(), AppError> {
+        info!("Skipping insertion for document {} (testing mode)", document_id);
+
+        // Get document record to verify it exists
+        let record = self.document_db.get_document(document_id).await?.ok_or_else(|| {
+            error!("Document not found: {}", document_id);
+            AppError::InvalidFile(format!("Document not found: {}", document_id))
+        })?;
+
+        // Check if document is in PendingUserReview status
+        if record.status != "pending_user_review" {
+            error!("Document {} is not in pending_user_review status (current: {})", document_id, record.status);
+            return Err(AppError::ValidationError(format!(
+                "Document must be in pending_user_review status to skip. Current status: {}",
+                record.status
+            )));
+        }
+
+        // Update status to Complete without inserting data
+        if let Err(e) = self.document_db
+            .update_status(document_id, PipelineStatus::Complete)
+            .await {
+            error!("Failed to update document status to Complete: {}", e);
+            return Err(e);
+        }
+
+        info!("✅ Document {} marked as complete (insertion skipped)", document_id);
+
+        Ok(())
+    }
+
+    /// Called after user reviews and confirms the extraction results.
+    /// This method retrieves the stored extraction results and inserts them into PostgreSQL.
+    pub async fn confirm_and_insert_extraction(
+        &self,
+        document_id: &Uuid,
+    ) -> Result<(), AppError> {
+        info!("User confirmed extraction for document {} - proceeding with PostgreSQL insertion", document_id);
+
+        // Get document record to retrieve extraction results and document type
+        let record = self.document_db.get_document(document_id).await?.ok_or_else(|| {
+            error!("Document not found: {}", document_id);
+            AppError::InvalidFile(format!("Document not found: {}", document_id))
+        })?;
+
+        // Check if document is in PendingUserReview status
+        if record.status != "pending_user_review" {
+            error!("Document {} is not in pending_user_review status (current: {})", document_id, record.status);
+            return Err(AppError::ValidationError(format!(
+                "Document must be in pending_user_review status to confirm extraction. Current status: {}",
+                record.status
+            )));
+        }
+
+        // Get extraction results
+        let extraction_results = record.extraction_results.ok_or_else(|| {
+            error!("No extraction results found for document {}", document_id);
+            AppError::ValidationError("No extraction results available for this document".to_string())
+        })?;
+
+        // Infer document type from extraction results
+        let inferred_doc_type = Self::infer_document_type(&extraction_results);
+        info!("Inferred document type: {:?}", inferred_doc_type);
+
+        // Update status to Inserting
+        if let Err(e) = self.document_db
+            .update_status(document_id, PipelineStatus::Inserting)
+            .await {
+            warn!("Failed to update status to Inserting: {}", e);
+        }
+
+        // Insert into PostgreSQL via ARDA Credit Server
+        info!("💾 Inserting confirmed data into PostgreSQL for document {}", document_id);
         if let Err(e) = self.insert_into_postgres(document_id, &extraction_results, inferred_doc_type).await {
             error!("Failed to insert into PostgreSQL: {}", e);
             // Update status to reflect PostgreSQL insertion failure
@@ -696,7 +790,7 @@ impl PipelineOrchestrator {
             warn!("Failed to update document status to Complete (continuing anyway): {}", e);
         }
 
-        info!("✅ Extraction pipeline completed successfully for document {}", document_id);
+        info!("✅ Extraction confirmed and inserted successfully for document {}", document_id);
 
         Ok(())
     }

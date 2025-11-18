@@ -10,6 +10,7 @@ export type DocumentStatus =
   | 'sectioning'
   | 'extracting'
   | 'validating'
+  | 'pending_user_review'
   | 'inserting'
   | 'complete'
   | 'failed';
@@ -75,6 +76,16 @@ export interface Responsibility {
   description: string;
 }
 
+export interface Covenant {
+  covenant_type: string; // Financial, Reporting, Affirmative, Negative, Operational, Consent, Performance
+  subtype: string;
+  definition: string;
+  test_frequency?: string;
+  requirements: Record<string, any>;
+  actions_on_breach: string[];
+  section_reference?: string;
+}
+
 export interface DocumentInfo {
   document_type: string;
   title: string;
@@ -89,6 +100,7 @@ export interface Extraction {
   financial_terms: FinancialTerm[];
   dates: DateEntry[];
   responsibilities: Responsibility[];
+  covenants?: Covenant[]; // Covenants for credit agreements
   additional_fields: Record<string, any>;
 }
 
@@ -192,4 +204,10 @@ export interface MappingDecision {
 export interface ConfirmMappingsRequest {
   document_id: string;
   decisions: MappingDecision[];
+}
+
+export interface ConfirmExtractionResponse {
+  message: string;
+  document_id: string;
+  status: string;
 }
