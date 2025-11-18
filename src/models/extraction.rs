@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use crate::models::document_types::DocumentType;
+use crate::models::covenant::Covenant;
 
 /// NuExtract extraction schema for general document analysis
 ///
@@ -24,6 +25,10 @@ pub struct GeneralExtractionSchema {
     /// Responsibilities and obligations
     pub responsibilities: Vec<Responsibility>,
 
+    /// Covenants (for credit agreements)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub covenants: Vec<Covenant>,
+
     /// Additional unstructured extractions
     #[serde(default)]
     pub additional_fields: Value,
@@ -37,6 +42,8 @@ pub struct ExtractionTemplate {
     pub financial_terms: Vec<FinancialTermTemplate>,
     pub dates: Vec<DateInfoTemplate>,
     pub responsibilities: Vec<ResponsibilityTemplate>,
+    #[serde(default)]
+    pub covenants: Vec<CovenantTemplate>,
 }
 
 /// Document classification and metadata
@@ -143,6 +150,18 @@ pub struct ResponsibilityTemplate {
     pub description: String,
 }
 
+/// Covenant template for extraction
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CovenantTemplate {
+    pub covenant_type: String,
+    pub subtype: String,
+    pub definition: String,
+    pub test_frequency: String,
+    pub requirements: Value,
+    pub actions_on_breach: Vec<String>,
+    pub section_reference: String,
+}
+
 /// Result from NuExtract processing
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ExtractionResult {
@@ -206,6 +225,15 @@ impl ExtractionTemplate {
                 responsibility_type: String::new(),
                 description: String::new(),
             }],
+            covenants: vec![CovenantTemplate {
+                covenant_type: String::new(),
+                subtype: String::new(),
+                definition: String::new(),
+                test_frequency: String::new(),
+                requirements: json!({}),
+                actions_on_breach: vec![String::new()],
+                section_reference: String::new(),
+            }],
         }
     }
 
@@ -233,6 +261,7 @@ impl ExtractionTemplate {
                 responsibility_type: String::new(),
                 description: String::new(),
             }],
+            covenants: vec![],
         }
     }
 
@@ -263,6 +292,7 @@ impl ExtractionTemplate {
                 description: String::new(),
             }],
             responsibilities: vec![],
+            covenants: vec![],
         }
     }
 
@@ -296,10 +326,15 @@ impl ExtractionTemplate {
             "interest_rate": "",
             "currency": "",
             "maturity_date": "",
-            "covenants": {
-                "leverage_ratio": "",
-                "interest_coverage": ""
-            },
+            "covenants": [{
+                "covenant_type": "",
+                "subtype": "",
+                "definition": "",
+                "test_frequency": "",
+                "requirements": {},
+                "actions_on_breach": [""],
+                "section_reference": ""
+            }],
             "events_of_default": [""],
             "governing_law": "",
             "amendment_mechanics": ""

@@ -90,12 +90,14 @@ impl ExtractionValidator {
 
         // Validate covenants structure
         if let Some(covenants) = data.get("covenants") {
-            if !covenants.is_object() {
+            if !covenants.is_array() {
                 escalations.push(Escalation {
                     escalation_type: "invalid_type".to_string(),
-                    message: "covenants field must be an object".to_string(),
+                    message: "covenants field must be an array".to_string(),
                     route_to: "human_review".to_string(),
                 });
+            } else if let Some(covenant_array) = covenants.as_array() {
+                Self::validate_covenants_array(covenant_array, escalations);
             }
         }
 
@@ -234,6 +236,114 @@ impl ExtractionValidator {
         Self::validate_boolean_field(data, "enforceability_opinion", escalations);
     }
 
+    /// Validate covenant array structure and content
+    fn validate_covenants_array(covenants: &[Value], escalations: &mut Vec<Escalation>) {
+        // Valid covenant types according to documentation
+        const VALID_COVENANT_TYPES: &[&str] = &[
+            "Financial",
+            "Reporting",
+            "Affirmative",
+            "Negative",
+            "Operational",
+            "Consent",
+            "Performance",
+        ];
+
+        for (idx, covenant) in covenants.iter().enumerate() {
+            // Each covenant must be an object
+            if !covenant.is_object() {
+                escalations.push(Escalation {
+                    escalation_type: "invalid_type".to_string(),
+                    message: format!("Covenant at index {} must be an object", idx),
+                    route_to: "human_review".to_string(),
+                });
+                continue;
+            }
+
+            // Validate covenant_type field and enum value
+            match covenant.get("covenant_type").and_then(|v| v.as_str()) {
+                None => {
+                    escalations.push(Escalation {
+                        escalation_type: "missing_field".to_string(),
+                        message: format!("Covenant at index {} is missing 'covenant_type' field", idx),
+                        route_to: "human_review".to_string(),
+                    });
+                }
+                Some(covenant_type) if !VALID_COVENANT_TYPES.contains(&covenant_type) => {
+                    escalations.push(Escalation {
+                        escalation_type: "invalid_enum_value".to_string(),
+                        message: format!(
+                            "Invalid covenant_type '{}' at index {}. Expected one of: {}",
+                            covenant_type,
+                            idx,
+                            VALID_COVENANT_TYPES.join(", ")
+                        ),
+                        route_to: "human_review".to_string(),
+                    });
+                }
+                _ => {
+                    // Valid covenant type
+                }
+            }
+
+            // Validate required fields
+            if covenant.get("subtype").and_then(|v| v.as_str()).map(|s| s.is_empty()).unwrap_or(true) {
+                escalations.push(Escalation {
+                    escalation_type: "missing_field".to_string(),
+                    message: format!("Covenant at index {} is missing or has empty 'subtype' field", idx),
+                    route_to: "human_review".to_string(),
+                });
+            }
+
+            if covenant.get("definition").and_then(|v| v.as_str()).map(|s| s.is_empty()).unwrap_or(true) {
+                escalations.push(Escalation {
+                    escalation_type: "missing_field".to_string(),
+                    message: format!("Covenant at index {} is missing or has empty 'definition' field", idx),
+                    route_to: "human_review".to_string(),
+                });
+            }
+
+            // Validate requirements is an object
+            if let Some(requirements) = covenant.get("requirements") {
+                if !requirements.is_object() {
+                    escalations.push(Escalation {
+                        escalation_type: "invalid_type".to_string(),
+                        message: format!("Covenant at index {} has 'requirements' that is not an object", idx),
+                        route_to: "human_review".to_string(),
+                    });
+                }
+            }
+
+            // Validate actions_on_breach is an array
+            match covenant.get("actions_on_breach") {
+                Some(actions) if !actions.is_array() => {
+                    escalations.push(Escalation {
+                        escalation_type: "invalid_type".to_string(),
+                        message: format!("Covenant at index {} has 'actions_on_breach' that is not an array", idx),
+                        route_to: "human_review".to_string(),
+                    });
+                }
+                Some(actions) if actions.as_array().map(|a| a.is_empty()).unwrap_or(false) => {
+                    escalations.push(Escalation {
+                        escalation_type: "validation_warning".to_string(),
+                        message: format!("Covenant at index {} has empty 'actions_on_breach' array", idx),
+                        route_to: "human_review".to_string(),
+                    });
+                }
+                None => {
+                    escalations.push(Escalation {
+                        escalation_type: "missing_field".to_string(),
+                        message: format!("Covenant at index {} is missing 'actions_on_breach' field", idx),
+                        route_to: "human_review".to_string(),
+                    });
+                }
+                _ => {
+                    // Valid actions_on_breach array
+                }
+            }
+        }
+    }
+
     // ========================================================================
     // Helper validation methods
     // ========================================================================
@@ -313,7 +423,14 @@ mod tests {
             "interest_rate": "5.5%",
             "maturity_date": "2025-12-31",
             "governing_law": "New York",
-            "covenants": {},
+            "covenants": [{
+                "covenant_type": "Financial",
+                "subtype": "Leverage Ratio",
+                "definition": "Total Debt / EBITDA must remain below 4.0x",
+                "test_frequency": "Quarterly",
+                "requirements": {"max_leverage": 4.0},
+                "actions_on_breach": ["Notify Lender"]
+            }],
             "events_of_default": ["nonpayment"]
         });
 

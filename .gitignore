@@ -23,6 +23,7 @@ localstack-data/
 
 # Logs
 *.log
+logs/
 
 tmp/
 
@@ -33,3 +34,6 @@ modal-ocr-response.json
 
 *.xlsx
 *.csv
+*.json
+*.py
+*.sh

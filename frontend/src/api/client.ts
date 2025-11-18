@@ -7,6 +7,7 @@ import type {
   ChatResponse,
   TaskGenerationResponse,
   ConfirmMappingsRequest,
+  ConfirmExtractionResponse,
 } from './types';
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5678';
@@ -121,6 +122,22 @@ export const api = {
       '/api/v1/documents/field-mappings/confirm',
       request
     );
+  },
+
+  // Confirm extraction results and trigger ARDA insertion
+  confirmExtraction: async (documentId: string): Promise<ConfirmExtractionResponse> => {
+    const response = await apiClient.post<ConfirmExtractionResponse>(
+      `/api/v1/documents/${documentId}/confirm-extraction`
+    );
+    return response.data;
+  },
+
+  // Skip insertion and mark document as complete (for testing)
+  skipInsertion: async (documentId: string): Promise<ConfirmExtractionResponse> => {
+    const response = await apiClient.post<ConfirmExtractionResponse>(
+      `/api/v1/documents/${documentId}/skip-insertion`
+    );
+    return response.data;
   },
 };
 

@@ -1,3 +1,4 @@
+pub mod covenant;
 pub mod document;
 pub mod document_types;
 pub mod embedding;

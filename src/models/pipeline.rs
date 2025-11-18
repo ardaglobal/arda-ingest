@@ -20,6 +20,8 @@ pub enum PipelineStatus {
     Extracting,
     /// BAML validation in progress
     Validating,
+    /// Extraction complete, pending user review and confirmation
+    PendingUserReview,
     /// Taxonomy insertion in progress
     Inserting,
     /// Pipeline completed successfully

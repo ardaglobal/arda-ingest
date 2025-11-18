@@ -11,7 +11,7 @@ use axum::{
 };
 use tower_http::{cors::CorsLayer, limit::RequestBodyLimitLayer, trace::TraceLayer};
 use tracing::info;
-use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
+use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, fmt, EnvFilter};
 use utoipa::OpenApi;
 use utoipa_swagger_ui::SwaggerUi;
 
@@ -24,7 +24,9 @@ use crate::{
         pipeline::{DocumentStatusResponse, PipelineStatus},
     },
     routes::{
+        admin::update_document_status,
         chat::{chat_with_document, generate_priority_tasks, get_embeddings, get_extraction},
+        extraction::{confirm_extraction, skip_insertion},
         field_mapping::{
             apply_field_mappings, confirm_document_mappings, export_training_data,
             list_field_mappings, preview_field_mappings,
@@ -57,6 +59,8 @@ use crate::{
         routes::status::get_document_status,
         routes::status::get_batch_document_status,
         routes::status::list_documents_by_status,
+        routes::extraction::confirm_extraction,
+        routes::extraction::skip_insertion,
         health_check,
     ),
     components(
@@ -80,14 +84,21 @@ struct ApiDoc;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // Initialize tracing
+    // Initialize tracing with both console and file output
+    let env_filter = EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| "arda_ingest=debug,tower_http=debug".into());
+
+    // Create a file appender that writes to ./logs directory with daily rotation
+    let file_appender = tracing_appender::rolling::daily("./logs", "arda-ingest.log");
+    let (non_blocking_file, _guard) = tracing_appender::non_blocking(file_appender);
+
     tracing_subscriber::registry()
-        .with(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "arda_ingest=debug,tower_http=debug".into()),
-        )
-        .with(tracing_subscriber::fmt::layer())
+        .with(env_filter)
+        .with(fmt::layer().with_writer(std::io::stdout)) // Console output
+        .with(fmt::layer().with_writer(non_blocking_file).with_ansi(false)) // File output (no ANSI colors)
         .init();
+
+    info!("Logging initialized - writing to console and ./logs/arda-ingest.log");
 
     // Initialize rustls crypto provider for SurrealDB WSS connections
     // This must be done before any SurrealDB connections are established
@@ -217,8 +228,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             get(list_documents_by_status),
         )
         .route("/api/v1/documents/:id/extraction", get(get_extraction))
+        .route("/api/v1/documents/:id/confirm-extraction", post(confirm_extraction))
+        .route("/api/v1/documents/:id/skip-insertion", post(skip_insertion))
         .route("/api/v1/documents/:id/embeddings", get(get_embeddings))
         .route("/api/v1/documents/:id/generate-tasks", post(generate_priority_tasks))
+        // Admin routes
+        .route("/api/v1/admin/documents/:id/status", post(update_document_status))
         .route("/api/v1/chat", post(chat_with_document))
         // Field mapping routes
         .route("/api/v1/deal-tape/preview-mapping", post(preview_field_mappings))

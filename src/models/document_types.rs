@@ -1,6 +1,8 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::models::covenant::Covenant;
+
 /// Document type classification for ARDA taxonomy
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -28,7 +30,7 @@ impl DocumentType {
     pub fn from_str(s: &str) -> Option<Self> {
         let normalized = s.to_lowercase().replace(" ", "_");
         match normalized.as_str() {
-            "credit_agreement" | "creditagreement" => Some(Self::CreditAgreement),
+            "credit_agreement" | "creditagreement" | "loan_agreement" => Some(Self::CreditAgreement),
             "fee_letter" | "feeletter" => Some(Self::FeeLetter),
             "security_agreement" | "securityagreement" => Some(Self::SecurityAgreement),
             "guaranty" => Some(Self::Guaranty),
@@ -114,8 +116,10 @@ pub struct CreditAgreementSchema {
     /// Loan maturity date
     pub maturity_date: Option<String>,
 
-    /// Financial covenants
-    pub covenants: Option<CreditAgreementCovenants>,
+    /// Financial and operational covenants
+    /// Array of structured covenant objects covering all 6 categories:
+    /// Financial, Reporting, Affirmative, Negative, Operational, Consent
+    pub covenants: Option<Vec<Covenant>>,
 
     /// Events that trigger default
     pub events_of_default: Vec<String>,
@@ -125,15 +129,6 @@ pub struct CreditAgreementSchema {
 
     /// Amendment procedures
     pub amendment_mechanics: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct CreditAgreementCovenants {
-    /// Maximum leverage ratio allowed
-    pub leverage_ratio: Option<Value>,
-
-    /// Minimum interest coverage ratio
-    pub interest_coverage: Option<Value>,
 }
 
 // ============================================================================
