@@ -291,12 +291,22 @@ mod tests {
 
     #[test]
     fn test_check_required_columns() {
-        let headers = vec![
+        // Test with all required columns present
+        let headers_complete = vec![
             "Loan ID".to_string(),
             "Asofdate".to_string(),
             "Interest Rate".to_string(),
         ];
-        let missing = DealTapeValidator::check_required_columns(&headers);
-        assert!(!missing.is_empty()); // Should be missing some required columns
+        let missing_complete = DealTapeValidator::check_required_columns(&headers_complete);
+        assert!(missing_complete.is_empty()); // Should have no missing required columns
+        
+        // Test with missing required columns
+        let headers_incomplete = vec![
+            "Asofdate".to_string(),
+            "Interest Rate".to_string(),
+        ];
+        let missing_incomplete = DealTapeValidator::check_required_columns(&headers_incomplete);
+        assert!(!missing_incomplete.is_empty()); // Should be missing "Loan ID"
+        assert!(missing_incomplete.contains(&"Loan ID".to_string()));
     }
 }

@@ -644,3 +644,36 @@ struct MultipartFormData {
     #[allow(dead_code)]
     file: String,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_is_deal_tape() {
+        // Test CSV files
+        assert!(is_deal_tape("test.csv"));
+        assert!(is_deal_tape("data.CSV"));
+        
+        // Test Excel files
+        assert!(is_deal_tape("workbook.xlsx"));
+        assert!(is_deal_tape("legacy.xls"));
+        assert!(is_deal_tape("REPORT.XLSX"));
+        
+        // Test non-deal tape files
+        assert!(!is_deal_tape("document.pdf"));
+        assert!(!is_deal_tape("image.png"));
+        assert!(!is_deal_tape("text.txt"));
+        assert!(!is_deal_tape("no_extension"));
+        
+        // Test edge cases
+        assert!(!is_deal_tape(""));
+        assert!(is_deal_tape(".csv")); // Just extension - still valid
+        assert!(is_deal_tape("file.with.dots.csv"));
+    }
+
+    #[test]
+    fn test_max_file_size_constant() {
+        assert_eq!(MAX_FILE_SIZE, 1024 * 1024 * 1024); // 1GB
+    }
+}

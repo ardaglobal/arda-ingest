@@ -285,3 +285,66 @@ pub async fn get_batch_document_status(
 
     Ok(Json(responses))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_batch_status_query_parsing() {
+        // Test single ID
+        let query = BatchStatusQuery {
+            ids: "550e8400-e29b-41d4-a716-446655440000".to_string(),
+        };
+        let parsed_ids: Vec<Uuid> = query
+            .ids
+            .split(',')
+            .filter_map(|id_str| id_str.trim().parse::<Uuid>().ok())
+            .collect();
+        assert_eq!(parsed_ids.len(), 1);
+
+        // Test multiple IDs
+        let query = BatchStatusQuery {
+            ids: "550e8400-e29b-41d4-a716-446655440000,550e8400-e29b-41d4-a716-446655440001".to_string(),
+        };
+        let parsed_ids: Vec<Uuid> = query
+            .ids
+            .split(',')
+            .filter_map(|id_str| id_str.trim().parse::<Uuid>().ok())
+            .collect();
+        assert_eq!(parsed_ids.len(), 2);
+
+        // Test with spaces
+        let query = BatchStatusQuery {
+            ids: " 550e8400-e29b-41d4-a716-446655440000 , 550e8400-e29b-41d4-a716-446655440001 ".to_string(),
+        };
+        let parsed_ids: Vec<Uuid> = query
+            .ids
+            .split(',')
+            .filter_map(|id_str| id_str.trim().parse::<Uuid>().ok())
+            .collect();
+        assert_eq!(parsed_ids.len(), 2);
+
+        // Test invalid IDs are filtered out
+        let query = BatchStatusQuery {
+            ids: "invalid-id,550e8400-e29b-41d4-a716-446655440000,another-invalid".to_string(),
+        };
+        let parsed_ids: Vec<Uuid> = query
+            .ids
+            .split(',')
+            .filter_map(|id_str| id_str.trim().parse::<Uuid>().ok())
+            .collect();
+        assert_eq!(parsed_ids.len(), 1);
+
+        // Test empty string
+        let query = BatchStatusQuery {
+            ids: "".to_string(),
+        };
+        let parsed_ids: Vec<Uuid> = query
+            .ids
+            .split(',')
+            .filter_map(|id_str| id_str.trim().parse::<Uuid>().ok())
+            .collect();
+        assert_eq!(parsed_ids.len(), 0);
+    }
+}

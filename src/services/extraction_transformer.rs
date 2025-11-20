@@ -673,6 +673,7 @@ mod tests {
                 },
             ],
             responsibilities: vec![],
+            covenants: vec![],
             additional_fields: serde_json::json!({}),
         };
 

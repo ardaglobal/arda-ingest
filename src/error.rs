@@ -62,3 +62,77 @@ impl From<anyhow::Error> for AppError {
         AppError::InternalError(err.to_string())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::http::StatusCode;
+
+    #[test]
+    fn test_app_error_status_codes() {
+        // Test S3Error maps to INTERNAL_SERVER_ERROR
+        let error = AppError::S3Error("S3 failed".to_string());
+        let response = error.into_response();
+        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+
+        // Test InvalidFile maps to BAD_REQUEST
+        let error = AppError::InvalidFile("Invalid file".to_string());
+        let response = error.into_response();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+
+        // Test FileTooLarge maps to PAYLOAD_TOO_LARGE
+        let error = AppError::FileTooLarge("File too large".to_string());
+        let response = error.into_response();
+        assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
+
+        // Test ConfigError maps to INTERNAL_SERVER_ERROR
+        let error = AppError::ConfigError("Config error".to_string());
+        let response = error.into_response();
+        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+
+        // Test ExternalApiError maps to BAD_GATEWAY
+        let error = AppError::ExternalApiError("API error".to_string());
+        let response = error.into_response();
+        assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+
+        // Test ValidationError maps to BAD_REQUEST
+        let error = AppError::ValidationError("Validation failed".to_string());
+        let response = error.into_response();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+
+        // Test InternalError maps to INTERNAL_SERVER_ERROR
+        let error = AppError::InternalError("Internal error".to_string());
+        let response = error.into_response();
+        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+
+        // Test NotFound maps to NOT_FOUND
+        let error = AppError::NotFound("Not found".to_string());
+        let response = error.into_response();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[test]
+    fn test_error_display() {
+        let error = AppError::S3Error("Upload failed".to_string());
+        assert_eq!(error.to_string(), "S3 upload failed: Upload failed");
+
+        let error = AppError::InvalidFile("Bad format".to_string());
+        assert_eq!(error.to_string(), "Invalid file: Bad format");
+
+        let error = AppError::ValidationError("Missing field".to_string());
+        assert_eq!(error.to_string(), "Validation error: Missing field");
+    }
+
+    #[test]
+    fn test_from_anyhow_error() {
+        let anyhow_error = anyhow::anyhow!("Something went wrong");
+        let app_error: AppError = anyhow_error.into();
+        
+        match app_error {
+            AppError::InternalError(msg) => {
+                assert_eq!(msg, "Something went wrong");
+            }
+            _ => panic!("Expected InternalError"),
+        }
+    }
+}
