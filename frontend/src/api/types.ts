@@ -44,6 +44,7 @@ export interface DocumentResponse {
   field_mapping_suggestions?: CsvMappingSuggestions; // Field mapping suggestions for CSV files
   deal_extraction?: DealExtraction; // Deal extraction data for credit agreements
   deal_extraction_error?: string | null; // Error message if deal extraction failed
+  total_processing_time_seconds?: number; // Total time from upload to current state
 }
 
 export interface OcrMetadata {
