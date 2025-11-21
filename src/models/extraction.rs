@@ -475,4 +475,78 @@ impl ExtractionTemplate {
             "document_hash": ""
         })
     }
+
+    /// Deal-level information extraction template
+    ///
+    /// Extracts high-level deal/loan metadata for creating loan tape records.
+    /// This is used to extract deal information from credit agreements, loan documents,
+    /// and other documents that describe a complete deal/loan.
+    ///
+    /// The template includes context about party role synonyms to help NuExtract
+    /// identify borrowers, originators, and investors correctly across different
+    /// document types (credit agreements, syndicated loans, etc.)
+    pub fn deal_level_template() -> Value {
+        json!({
+            "_context": "Extract loan/deal information from credit agreements. Focus on the first 2-3 pages, cover page, or signature pages for party information. Look for 'Aggregate Commitments', 'Total Commitments', 'Facility Amount', or 'Credit Facility' for amounts.
+
+PARTY IDENTIFICATION GUIDE:
+
+BORROWER (company receiving the loan):
+• Search terms: 'Borrower', 'Borrowers', 'Company', 'The Company', 'Obligor', 'Obligors', 'Debtor', 'Credit Party', 'Loan Party', 'Obligated Party', 'Parent Borrower', 'Co-Borrower', 'Subsidiary Borrower', 'Primary Borrower'
+• Extract the full legal entity name including entity type (Inc., LLC, Corp., etc.)
+• If multiple borrowers listed, extract the primary/parent borrower
+
+ORIGINATOR (lender/bank providing the loan):
+• Search terms: 'Administrative Agent', 'Facility Agent', 'Agent', 'Collateral Agent', 'Security Agent', 'Issuing Lender', 'Issuing Bank', 'Lead Lender', 'Initial Lender', 'Original Lender', 'Lender', 'Swingline Lender', 'Swing Line Lender', 'Fronting Lender', 'L/C Issuer', 'Letter of Credit Issuer', 'Facility Administrator', 'Loan Administrator', 'Syndication Agent', 'Documentation Agent'
+• Common patterns: '[Bank Name], as Administrative Agent' or '[Bank Name] acting as Agent for the Lenders'
+• PRIORITY if multiple agents: Administrative Agent > Facility Agent > Collateral Agent > Security Agent > Lead Lender > Issuing Lender > Lender
+• Extract ONLY the bank/institution name, remove ALL role titles
+• Note: In bilateral loans, may be listed simply as 'Lender' without agent roles
+
+INVESTOR (arranger/capital markets role):
+• Search terms: 'Lead Arranger', 'Sole Lead Arranger', 'Joint Lead Arranger', 'Co-Lead Arranger', 'Co-Arranger', 'Arranger', 'Book Runner', 'Bookrunner', 'Sole Bookrunner', 'Joint Bookrunner', 'Co-Bookrunner', 'Lead Manager', 'Manager', 'Managing Agent', 'Placement Agent', 'Underwriter', 'Initial Purchaser', 'Participating Lender', 'Mandated Lead Arranger', 'MLA'
+• Common patterns: '[Firm Name], as Lead Arranger and Bookrunner' or '[Firm Name], as Sole Lead Arranger'
+• Extract ONLY the company name, remove all titles
+• Note: Same entity often serves as both Administrative Agent (originator) AND Lead Arranger (investor) - this is normal in syndicated loans
+• If multiple arrangers listed, extract the lead/sole arranger first
+
+EXTRACTION EXAMPLES:
+Example 1: Document shows 'JPMORGAN CHASE BANK, N.A., as Administrative Agent and Collateral Agent'
+→ Extract: originator_name='JPMORGAN CHASE BANK, N.A.'
+
+Example 2: Document shows 'WELLS FARGO SECURITIES, LLC, as Sole Lead Arranger and Sole Bookrunner'
+→ Extract: investor_name='WELLS FARGO SECURITIES, LLC'
+
+Example 3: Document shows 'ACME HOLDINGS, INC., a Delaware corporation (the \"Borrower\")'
+→ Extract: borrower_name='ACME HOLDINGS, INC.'
+
+Example 4: Document shows 'BANK OF AMERICA, N.A., as Administrative Agent' and 'BOFA SECURITIES, INC., as Lead Arranger'
+→ Extract: originator_name='BANK OF AMERICA, N.A.' AND investor_name='BOFA SECURITIES, INC.'
+
+Now extract from the document below following these exact patterns:",
+
+            "borrower_name": "Full legal name of company receiving the loan",
+            "originator_name": "Bank/lender name ONLY without role titles",
+            "investor_name": "Lead Arranger/Book Runner name ONLY without titles",
+            "principal_amount": "Total loan amount (e.g., '$500,000,000', '500000000', '$500MM')",
+            "outstanding_balance": "Current balance if different from principal",
+            "interest_rate": "Rate as percentage or basis points (e.g., '5.75%', '575 bps', 'SOFR + 275')",
+            "deal_status": "Current status (e.g., 'active', 'originated', 'closed')",
+            "originated_at": "Loan origination or closing date (e.g., 'March 15, 2024', '2024-03-15')",
+            "maturity_date": "Loan maturity or termination date (e.g., 'March 15, 2029', '2029-03-15')",
+            "custom_deal_id": "Any deal reference number or ID in the document",
+            "title": "Brief title (e.g., 'Senior Secured Credit Agreement')",
+            "description": "Brief description of the facility type and purpose",
+            "industry": "Borrower's industry (e.g., 'Healthcare', 'Technology', 'Real Estate')",
+            "asset_class": "Type of loan (e.g., 'Senior Secured Loan', 'Term Loan', 'Revolving Credit')",
+            "region": "Geographic region (e.g., 'United States', 'North America', 'Europe')",
+            "risk_level": "Risk assessment if stated (e.g., 'low', 'medium', 'high')",
+            "payment_frequency": "How often payments are due (e.g., 'monthly', 'quarterly', 'semi-annually')",
+            "collateral_type": "Type of collateral securing the loan",
+            "collateral_value": "Value of collateral if stated",
+            "ltv_ratio": "Loan-to-value ratio as percentage (e.g., '75%', '0.75')",
+            "dscr": "Debt service coverage ratio (e.g., '1.25', '1.25x')",
+            "credit_score": "Credit score if mentioned (300-850 range)"
+        })
+    }
 }

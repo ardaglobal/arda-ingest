@@ -26,6 +26,8 @@ pub struct PipelineOrchestrator {
     modal_embedding: ModalEmbeddingClient,
     arda_api: ArdaApiClient,
     text_preprocessor: TextPreprocessor,
+    company_service: crate::services::company_service::CompanyService,
+    deal_transformer: crate::services::deal_transformer::DealTransformer,
 }
 
 /// Retry configuration
@@ -41,8 +43,10 @@ impl PipelineOrchestrator {
         modal_extract: ModalExtractClient,
         modal_embedding: ModalEmbeddingClient,
         arda_api: ArdaApiClient,
+        company_service: crate::services::company_service::CompanyService,
+        deal_transformer: crate::services::deal_transformer::DealTransformer,
     ) -> Self {
-        info!("Initialized Pipeline Orchestrator with embedding support");
+        info!("Initialized Pipeline Orchestrator with embedding and deal extraction support");
         Self {
             s3_service,
             document_db,
@@ -51,6 +55,47 @@ impl PipelineOrchestrator {
             modal_embedding,
             arda_api,
             text_preprocessor: TextPreprocessor::new(),
+            company_service,
+            deal_transformer,
+        }
+    }
+
+    /// Update progress for a document (helper method)
+    async fn update_progress_step(
+        &self,
+        document_id: &Uuid,
+        step: String,
+        description: String,
+    ) {
+        // Get current progress or create new
+        let mut progress = match self.document_db.get_document(document_id).await {
+            Ok(Some(doc)) => doc.progress
+                .and_then(|p| serde_json::from_value::<crate::models::progress::ProcessingProgress>(p).ok())
+                .unwrap_or_else(crate::models::progress::ProcessingProgress::new),
+            _ => crate::models::progress::ProcessingProgress::new(),
+        };
+
+        progress.start_step(step, description);
+
+        // Save updated progress
+        if let Err(e) = self.document_db.update_progress(document_id, &progress).await {
+            warn!("Failed to update progress for {}: {}", document_id, e);
+        }
+    }
+
+    /// Complete the current progress step
+    async fn complete_progress_step(&self, document_id: &Uuid, success: bool, error: Option<String>) {
+        if let Ok(Some(doc)) = self.document_db.get_document(document_id).await {
+            if let Some(progress_json) = doc.progress {
+                if let Ok(mut progress) = serde_json::from_value::<crate::models::progress::ProcessingProgress>(progress_json) {
+                    progress.complete_step(success, error);
+                    progress.estimate_remaining_time();
+
+                    if let Err(e) = self.document_db.update_progress(document_id, &progress).await {
+                        warn!("Failed to complete progress step for {}: {}", document_id, e);
+                    }
+                }
+            }
         }
     }
 
@@ -339,6 +384,16 @@ impl PipelineOrchestrator {
                 {
                     error!("Failed to update document status: {}", db_err);
                 }
+
+                // Mark progress as 100% complete
+                if let Ok(Some(doc)) = self.document_db.get_document(&document_id).await {
+                    if let Some(progress_json) = doc.progress {
+                        if let Ok(mut progress) = serde_json::from_value::<crate::models::progress::ProcessingProgress>(progress_json) {
+                            progress.mark_complete();
+                            let _ = self.document_db.update_progress(&document_id, &progress).await;
+                        }
+                    }
+                }
             }
             Err(e) => {
                 error!("Failed to create loan tape records: {}", e);
@@ -508,9 +563,19 @@ impl PipelineOrchestrator {
     ) -> Result<(), AppError> {
         info!("Processing OCR for document {} ({} bytes)", document_id, pdf_bytes.len());
 
+        // Update progress: OCR starting
+        self.update_progress_step(
+            document_id,
+            "OCR Processing".to_string(),
+            "Extracting text from document using AI-powered OCR".to_string(),
+        ).await;
+
         // Step 1: Process document via Modal OCR
         info!("Sending document to Modal OCR: {}", filename);
         let ocr_result = self.modal_ocr.process_document(pdf_bytes.to_vec(), filename).await?;
+
+        // Mark OCR step complete
+        self.complete_progress_step(document_id, true, None).await;
 
         // Step 2: Log OCR output (first 500 characters as preview)
         let preview_len = std::cmp::min(500, ocr_result.text.len());
@@ -538,20 +603,63 @@ impl PipelineOrchestrator {
 
         info!("OCR pipeline step completed for document {}", document_id);
 
-        // Step 4: Start extraction and embedding pipelines in parallel
-        info!("Starting parallel extraction and embedding pipelines for document {}", document_id);
+        // Update progress: Starting extraction
+        self.update_progress_step(
+            document_id,
+            "Text Extraction".to_string(),
+            "Analyzing document structure and extracting structured data".to_string(),
+        ).await;
+
+        // Step 4: Start extraction, deal extraction, and embedding pipelines in parallel
+        info!("Starting parallel extraction, deal extraction, and embedding pipelines for document {}", document_id);
 
         // Clone necessary data for parallel tasks
         let extraction_text = ocr_text.clone();
+        let deal_text = ocr_text.clone();
         let embedding_text = ocr_text.clone();
         let extraction_doc_id = *document_id;
+        let deal_doc_id = *document_id;
         let embedding_doc_id = *document_id;
 
-        // Run extraction and embedding in parallel using tokio::join!
-        let (extraction_result, embedding_result) = tokio::join!(
+        // Run extraction, deal extraction, and embedding in parallel using tokio::join!
+        let (extraction_result, deal_extraction_result, embedding_result) = tokio::join!(
             self.process_extraction(&extraction_doc_id, &extraction_text),
+            self.extract_deal_from_pdf(&deal_doc_id, &deal_text),
             self.process_embeddings(&embedding_doc_id, &embedding_text)
         );
+
+        // Mark extraction step complete
+        self.complete_progress_step(
+            document_id,
+            extraction_result.is_ok(),
+            extraction_result.as_ref().err().map(|e| e.to_string())
+        ).await;
+
+        // Handle deal extraction result - always store what we got
+        match &deal_extraction_result {
+            Ok(_) => {
+                info!("✅ Deal extraction completed successfully");
+            }
+            Err(e) => {
+                error!("❌ Deal extraction failed: {}", e);
+                // Store error status so frontend can show manual entry form
+                if let Err(db_err) = self.document_db
+                    .store_deal_extraction(
+                        document_id,
+                        serde_json::json!({
+                            "document_id": document_id,
+                            "deal": null,
+                            "extracted_at": chrono::Utc::now(),
+                            "confirmed": false,
+                            "loan_tape_id": null,
+                            "extraction_error": e.to_string()
+                        })
+                    )
+                    .await {
+                    error!("Failed to store deal extraction error: {}", db_err);
+                }
+            }
+        }
 
         // Handle extraction result
         if let Err(e) = extraction_result {
@@ -636,8 +744,42 @@ impl PipelineOrchestrator {
             AppError::InternalError(format!("Template serialization failed: {}", e))
         })?;
 
+        // Clone document_id for the callback
+        let doc_id_for_callback = *document_id;
+        let document_db_clone = self.document_db.clone();
+
+        // Create progress callback that updates after each section
+        let progress_callback = move |completed: usize, total: usize| {
+            let doc_id = doc_id_for_callback;
+            let db = document_db_clone.clone();
+
+            // Spawn async task to update progress
+            tokio::spawn(async move {
+                if let Ok(Some(doc)) = db.get_document(&doc_id).await {
+                    if let Some(progress_json) = doc.progress {
+                        if let Ok(mut progress) = serde_json::from_value::<crate::models::progress::ProcessingProgress>(progress_json) {
+                            // Calculate extraction progress (extraction is ~40% of total pipeline)
+                            // Base progress is ~30% (after OCR), extraction adds up to 40% more
+                            let extraction_progress = (completed as f64 / total as f64) * 40.0;
+                            let total_progress = 30.0 + extraction_progress;
+
+                            progress.progress_percentage = total_progress.min(70.0) as u8;
+                            progress.update_operation(format!(
+                                "Processing section {} of {} ({:.1}%)",
+                                completed,
+                                total,
+                                (completed as f64 / total as f64) * 100.0
+                            ));
+
+                            let _ = db.update_progress(&doc_id, &progress).await;
+                        }
+                    }
+                }
+            });
+        };
+
         let extraction_results = self.modal_extract
-            .extract_batch_with_json_template(&sections, &template_json)
+            .extract_batch_with_json_template_and_progress(&sections, &template_json, Some(progress_callback))
             .await?;
 
         info!(
@@ -680,6 +822,19 @@ impl PipelineOrchestrator {
             warn!("Failed to update document status to PendingUserReview (continuing anyway): {}", e);
         }
 
+        // Update progress to show extraction is complete (95% - awaiting user confirmation)
+        if let Ok(Some(doc)) = self.document_db.get_document(document_id).await {
+            if let Some(progress_json) = doc.progress {
+                if let Ok(mut progress) = serde_json::from_value::<crate::models::progress::ProcessingProgress>(progress_json) {
+                    progress.progress_percentage = 95;
+                    progress.current_step = "Pending User Review".to_string();
+                    progress.current_operation = Some("Extraction complete - awaiting user review and confirmation".to_string());
+                    progress.is_processing = false;
+                    let _ = self.document_db.update_progress(document_id, &progress).await;
+                }
+            }
+        }
+
         info!("✅ Extraction pipeline completed - awaiting user confirmation for document {}", document_id);
 
         Ok(())
@@ -719,6 +874,14 @@ impl PipelineOrchestrator {
             .await {
             error!("Failed to update document status to Complete: {}", e);
             return Err(e);
+        }
+
+        // Mark progress as 100% complete
+        if let Some(progress_json) = record.progress {
+            if let Ok(mut progress) = serde_json::from_value::<crate::models::progress::ProcessingProgress>(progress_json) {
+                progress.mark_complete();
+                let _ = self.document_db.update_progress(document_id, &progress).await;
+            }
         }
 
         info!("✅ Document {} marked as complete (insertion skipped)", document_id);
@@ -788,6 +951,16 @@ impl PipelineOrchestrator {
             .update_status(document_id, PipelineStatus::Complete)
             .await {
             warn!("Failed to update document status to Complete (continuing anyway): {}", e);
+        }
+
+        // Mark progress as 100% complete
+        if let Ok(Some(doc)) = self.document_db.get_document(document_id).await {
+            if let Some(progress_json) = doc.progress {
+                if let Ok(mut progress) = serde_json::from_value::<crate::models::progress::ProcessingProgress>(progress_json) {
+                    progress.mark_complete();
+                    let _ = self.document_db.update_progress(document_id, &progress).await;
+                }
+            }
         }
 
         info!("✅ Extraction confirmed and inserted successfully for document {}", document_id);
@@ -1028,6 +1201,519 @@ impl PipelineOrchestrator {
         }
 
         Ok(())
+    }
+
+    /// Extract deal-level information from document text
+    ///
+    /// This extracts high-level deal metadata (originator, investor, amounts, rates, etc.)
+    /// in parallel with the regular taxonomy extraction. Results are stored for user review.
+    pub async fn extract_deal_from_pdf(
+        &self,
+        document_id: &Uuid,
+        ocr_text: &str,
+    ) -> Result<(), AppError> {
+        info!("Extracting deal-level information for document {}", document_id);
+
+        // Use the deal-level extraction template
+        let template = crate::models::extraction::ExtractionTemplate::deal_level_template();
+
+        // Preprocess text
+        let cleaned_text = self.text_preprocessor.preprocess(ocr_text);
+
+        // Split into sections (like taxonomy extraction)
+        let all_sections = self.text_preprocessor.split_into_sections(&cleaned_text);
+
+        // Process first 3 sections only (cover page, parties, key terms)
+        // This avoids sending 100+ pages to NuExtract which exceeds context limits
+        let relevant_sections: Vec<String> = all_sections
+            .into_iter()
+            .take(3)
+            .collect();
+
+        info!(
+            "Processing first {} sections for deal extraction (instead of full document)",
+            relevant_sections.len()
+        );
+
+        // Extract deal information from sections using NuExtract
+        let extraction_results = self
+            .modal_extract
+            .extract_batch_with_json_template(&relevant_sections, &template)
+            .await?;
+
+        // Merge extraction results from multiple sections
+        let mut deal_extraction = self.merge_deal_extractions(extraction_results)?;
+
+        // If extraction is still empty, try to populate from taxonomy extraction
+        if deal_extraction.is_empty() {
+            info!("Deal extraction empty - attempting to map from taxonomy extraction");
+            self.map_taxonomy_to_deal(document_id, &mut deal_extraction).await?;
+        }
+
+        // Apply business rules to deal extraction
+
+        // Rule: If no investor is specified, assume originator is also the investor
+        if deal_extraction.investor_name.is_none()
+            || deal_extraction.investor_name.as_ref().map(|s| s.trim().is_empty()).unwrap_or(false) {
+            if let Some(ref originator) = deal_extraction.originator_name {
+                if !originator.trim().is_empty() {
+                    info!("No investor found, using originator as investor: {}", originator);
+                    deal_extraction.investor_name = Some(originator.clone());
+                }
+            }
+        }
+
+        // Validate critical fields
+        let mut validation_warnings = Vec::new();
+
+        if deal_extraction.borrower_name.is_none()
+            || deal_extraction.borrower_name.as_ref().map(|s| s.trim().is_empty()).unwrap_or(true) {
+            warn!("⚠️ No borrower name extracted for document {}", document_id);
+            validation_warnings.push("Missing borrower name");
+        }
+
+        if deal_extraction.originator_name.is_none()
+            || deal_extraction.originator_name.as_ref().map(|s| s.trim().is_empty()).unwrap_or(true) {
+            warn!("⚠️ No originator name extracted for document {}", document_id);
+            validation_warnings.push("Missing originator name");
+        }
+
+        if deal_extraction.principal_amount.is_none()
+            || deal_extraction.principal_amount.as_ref().map(|s| s.trim().is_empty()).unwrap_or(true) {
+            warn!("⚠️ No principal amount extracted for document {}", document_id);
+            validation_warnings.push("Missing principal amount");
+        }
+
+        if !validation_warnings.is_empty() {
+            warn!("Deal extraction incomplete: {} issues found", validation_warnings.len());
+        } else {
+            info!("✅ Deal extraction validation passed - all critical fields present");
+        }
+
+        // Store the deal extraction
+        let stored = crate::models::deal_extraction::StoredDealExtraction {
+            document_id: *document_id,
+            deal: deal_extraction,
+            extracted_at: chrono::Utc::now(),
+            confirmed: false,
+            loan_tape_id: None,
+        };
+
+        let stored_json = serde_json::to_value(&stored).map_err(|e| {
+            error!("Failed to serialize deal extraction: {}", e);
+            AppError::InternalError(format!("Failed to serialize deal extraction: {}", e))
+        })?;
+
+        self.document_db
+            .store_deal_extraction(document_id, stored_json)
+            .await?;
+
+        info!("✅ Deal extraction completed for document {}", document_id);
+
+        Ok(())
+    }
+
+    /// Merge deal extraction results from multiple sections
+    ///
+    /// Takes extraction results from multiple document sections and combines them
+    /// into a single DealExtractionResult, prioritizing earlier sections.
+    fn merge_deal_extractions(
+        &self,
+        extraction_results: Vec<crate::models::extraction::ExtractionResult>,
+    ) -> Result<crate::models::deal_extraction::DealExtractionResult, AppError> {
+        let mut merged = crate::models::deal_extraction::DealExtractionResult::default();
+
+        info!("Merging deal extraction from {} sections", extraction_results.len());
+
+        for (idx, result) in extraction_results.iter().enumerate() {
+            // Try to parse deal data from this section's extraction
+            let section_deal: crate::models::deal_extraction::DealExtractionResult =
+                if !result.extraction.additional_fields.is_null() {
+                    // Try parsing from additional_fields
+                    match serde_json::from_value(result.extraction.additional_fields.clone()) {
+                        Ok(deal) => {
+                            debug!("Parsed deal data from section {} additional_fields", idx);
+                            deal
+                        },
+                        Err(_) => {
+                            // Try serializing entire extraction
+                            match serde_json::to_value(&result.extraction) {
+                                Ok(json) => match serde_json::from_value(json) {
+                                    Ok(deal) => {
+                                        debug!("Parsed deal data from section {} full extraction", idx);
+                                        deal
+                                    },
+                                    Err(_) => {
+                                        debug!("No deal data in section {}", idx);
+                                        continue;
+                                    }
+                                },
+                                Err(_) => continue,
+                            }
+                        }
+                    }
+                } else {
+                    debug!("Section {} has no additional_fields", idx);
+                    continue;
+                };
+
+            // Merge this section's data into the combined result
+            merged.merge_with(&section_deal);
+        }
+
+        if merged.is_empty() {
+            warn!("All sections returned empty deal extraction");
+        } else {
+            info!("Successfully merged deal extraction from sections");
+        }
+
+        Ok(merged)
+    }
+
+    /// Map taxonomy extraction results to deal fields as fallback
+    ///
+    /// When deal extraction fails/returns empty, this method populates deal fields
+    /// from the taxonomy extraction's parties and financial_terms arrays.
+    /// This provides semantic mapping: "Administrative Agent" → originator, "Lender" → originator, etc.
+    async fn map_taxonomy_to_deal(
+        &self,
+        document_id: &Uuid,
+        deal_extraction: &mut crate::models::deal_extraction::DealExtractionResult,
+    ) -> Result<(), AppError> {
+        info!("Mapping taxonomy extraction results to deal fields for document {}", document_id);
+
+        // Get the document record with taxonomy extraction
+        let record = self.document_db.get_document(document_id).await?.ok_or_else(|| {
+            error!("Document not found: {}", document_id);
+            AppError::NotFound(format!("Document not found: {}", document_id))
+        })?;
+
+        let taxonomy_results = record.extraction_results.unwrap_or_default();
+
+        if taxonomy_results.is_empty() {
+            warn!("No taxonomy extraction results available for mapping");
+            return Ok(());
+        }
+
+        info!("Found {} taxonomy extraction sections to map from", taxonomy_results.len());
+
+        // Map borrower with confidence scoring
+        if deal_extraction.borrower_name.is_none() {
+            let borrower_roles = [
+                "borrower",
+                "obligor",
+                "debtor",
+                "credit party",
+                "loan party",
+                "obligated party",
+            ];
+
+            let mut candidates: Vec<(String, &str)> = Vec::new();
+
+            for role_pattern in &borrower_roles {
+                for result in &taxonomy_results {
+                    for party in &result.extraction.parties {
+                        if let Some(role) = &party.role {
+                            if role.to_lowercase().contains(role_pattern) {
+                                if let Some(name) = &party.name {
+                                    candidates.push((name.clone(), role_pattern));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if !candidates.is_empty() {
+                // Take the first candidate (highest priority role)
+                let (borrower_name, matched_role) = &candidates[0];
+                deal_extraction.borrower_name = Some(borrower_name.clone());
+
+                // Set confidence based on specificity
+                if matched_role.contains("borrower") {
+                    deal_extraction.borrower_confidence = crate::models::deal_extraction::ConfidenceLevel::High;
+                } else {
+                    deal_extraction.borrower_confidence = crate::models::deal_extraction::ConfidenceLevel::Medium;
+                }
+
+                info!("Mapped borrower from taxonomy role '{}': {}", matched_role, borrower_name);
+
+                // Warn if multiple candidates found
+                if candidates.len() > 1 {
+                    let warning = format!("Multiple borrower candidates found in document ({}). Using: {}",
+                        candidates.len(), borrower_name);
+                    deal_extraction.add_warning(warning.clone());
+                    warn!("{}", warning);
+                    deal_extraction.borrower_confidence = crate::models::deal_extraction::ConfidenceLevel::Ambiguous;
+                }
+            }
+        }
+
+        // Map originator (lender) - semantic understanding of lender roles with confidence scoring
+        if deal_extraction.originator_name.is_none() {
+            // Priority order for originator roles (expanded comprehensive list)
+            let originator_roles = [
+                ("administrative agent", crate::models::deal_extraction::ConfidenceLevel::High),
+                ("facility agent", crate::models::deal_extraction::ConfidenceLevel::High),
+                ("collateral agent", crate::models::deal_extraction::ConfidenceLevel::High),
+                ("security agent", crate::models::deal_extraction::ConfidenceLevel::High),
+                ("lead lender", crate::models::deal_extraction::ConfidenceLevel::High),
+                ("issuing lender", crate::models::deal_extraction::ConfidenceLevel::High),
+                ("issuing bank", crate::models::deal_extraction::ConfidenceLevel::High),
+                ("l/c issuer", crate::models::deal_extraction::ConfidenceLevel::High),
+                ("letter of credit issuer", crate::models::deal_extraction::ConfidenceLevel::High),
+                ("swingline lender", crate::models::deal_extraction::ConfidenceLevel::High),
+                ("fronting lender", crate::models::deal_extraction::ConfidenceLevel::High),
+                ("facility administrator", crate::models::deal_extraction::ConfidenceLevel::Medium),
+                ("loan administrator", crate::models::deal_extraction::ConfidenceLevel::Medium),
+                ("syndication agent", crate::models::deal_extraction::ConfidenceLevel::Medium),
+                ("documentation agent", crate::models::deal_extraction::ConfidenceLevel::Medium),
+                ("lender", crate::models::deal_extraction::ConfidenceLevel::Medium),
+                ("agent", crate::models::deal_extraction::ConfidenceLevel::Low),
+            ];
+
+            let mut candidates: Vec<(String, &str, crate::models::deal_extraction::ConfidenceLevel)> = Vec::new();
+
+            for (role_pattern, confidence) in &originator_roles {
+                for result in &taxonomy_results {
+                    for party in &result.extraction.parties {
+                        if let Some(role) = &party.role {
+                            if role.to_lowercase().contains(role_pattern) {
+                                if let Some(name) = &party.name {
+                                    candidates.push((name.clone(), role_pattern, *confidence));
+                                }
+                            }
+                        }
+                    }
+                }
+                // Break after first match (highest priority)
+                if !candidates.is_empty() {
+                    break;
+                }
+            }
+
+            if !candidates.is_empty() {
+                let (originator_name, matched_role, confidence) = &candidates[0];
+                deal_extraction.originator_name = Some(originator_name.clone());
+                deal_extraction.originator_confidence = *confidence;
+                info!("Mapped originator from taxonomy role '{}': {} (confidence: {:?})",
+                    matched_role, originator_name, confidence);
+
+                // Warn if multiple candidates found at same priority level
+                if candidates.len() > 1 {
+                    let warning = format!("Multiple originator candidates found with role '{}' ({}). Using: {}",
+                        matched_role, candidates.len(), originator_name);
+                    deal_extraction.add_warning(warning.clone());
+                    warn!("{}", warning);
+                    deal_extraction.originator_confidence = crate::models::deal_extraction::ConfidenceLevel::Ambiguous;
+                }
+            }
+        }
+
+        // Map investor (Lead Arranger/Book Runner) with confidence scoring
+        if deal_extraction.investor_name.is_none() {
+            // Priority order for investor roles (expanded comprehensive list)
+            let investor_roles = [
+                ("sole lead arranger", crate::models::deal_extraction::ConfidenceLevel::High),
+                ("lead arranger", crate::models::deal_extraction::ConfidenceLevel::High),
+                ("joint lead arranger", crate::models::deal_extraction::ConfidenceLevel::High),
+                ("co-lead arranger", crate::models::deal_extraction::ConfidenceLevel::High),
+                ("mandated lead arranger", crate::models::deal_extraction::ConfidenceLevel::High),
+                ("mla", crate::models::deal_extraction::ConfidenceLevel::High),
+                ("sole bookrunner", crate::models::deal_extraction::ConfidenceLevel::High),
+                ("book runner", crate::models::deal_extraction::ConfidenceLevel::High),
+                ("bookrunner", crate::models::deal_extraction::ConfidenceLevel::High),
+                ("joint bookrunner", crate::models::deal_extraction::ConfidenceLevel::High),
+                ("co-bookrunner", crate::models::deal_extraction::ConfidenceLevel::High),
+                ("lead manager", crate::models::deal_extraction::ConfidenceLevel::High),
+                ("co-arranger", crate::models::deal_extraction::ConfidenceLevel::Medium),
+                ("arranger", crate::models::deal_extraction::ConfidenceLevel::Medium),
+                ("placement agent", crate::models::deal_extraction::ConfidenceLevel::Medium),
+                ("managing agent", crate::models::deal_extraction::ConfidenceLevel::Medium),
+                ("underwriter", crate::models::deal_extraction::ConfidenceLevel::Medium),
+                ("initial purchaser", crate::models::deal_extraction::ConfidenceLevel::Medium),
+                ("manager", crate::models::deal_extraction::ConfidenceLevel::Low),
+            ];
+
+            let mut candidates: Vec<(String, &str, crate::models::deal_extraction::ConfidenceLevel)> = Vec::new();
+
+            for (role_pattern, confidence) in &investor_roles {
+                for result in &taxonomy_results {
+                    for party in &result.extraction.parties {
+                        if let Some(role) = &party.role {
+                            if role.to_lowercase().contains(role_pattern) {
+                                if let Some(name) = &party.name {
+                                    candidates.push((name.clone(), role_pattern, *confidence));
+                                }
+                            }
+                        }
+                    }
+                }
+                // Break after first match (highest priority)
+                if !candidates.is_empty() {
+                    break;
+                }
+            }
+
+            if !candidates.is_empty() {
+                let (investor_name, matched_role, confidence) = &candidates[0];
+                deal_extraction.investor_name = Some(investor_name.clone());
+                deal_extraction.investor_confidence = *confidence;
+                info!("Mapped investor from taxonomy role '{}': {} (confidence: {:?})",
+                    matched_role, investor_name, confidence);
+
+                // Warn if multiple candidates found at same priority level
+                if candidates.len() > 1 {
+                    let warning = format!("Multiple investor candidates found with role '{}' ({}). Using: {}",
+                        matched_role, candidates.len(), investor_name);
+                    deal_extraction.add_warning(warning.clone());
+                    warn!("{}", warning);
+                    deal_extraction.investor_confidence = crate::models::deal_extraction::ConfidenceLevel::Ambiguous;
+                }
+            }
+        }
+
+        // Map principal amount
+        if deal_extraction.principal_amount.is_none() {
+            let amount_terms = [
+                "principal",
+                "facility amount",
+                "aggregate commitment",
+                "total commitment",
+                "loan amount",
+            ];
+
+            'outer: for term_pattern in &amount_terms {
+                for result in &taxonomy_results {
+                    for financial_term in &result.extraction.financial_terms {
+                        if let Some(term_type) = &financial_term.term_type {
+                            if term_type.to_lowercase().contains(term_pattern) {
+                                if let Some(value) = &financial_term.value {
+                                    info!("Mapped principal amount from taxonomy: {}", value);
+                                    deal_extraction.principal_amount = Some(value.clone());
+                                    break 'outer;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Map interest rate
+        if deal_extraction.interest_rate.is_none() {
+            for result in &taxonomy_results {
+                for financial_term in &result.extraction.financial_terms {
+                    if let Some(term_type) = &financial_term.term_type {
+                        let term_lower = term_type.to_lowercase();
+                        if term_lower.contains("interest") || term_lower.contains("rate") {
+                            if let Some(value) = &financial_term.value {
+                                info!("Mapped interest rate from taxonomy: {}", value);
+                                deal_extraction.interest_rate = Some(value.clone());
+                                break;
+                            }
+                        }
+                    }
+                }
+                if deal_extraction.interest_rate.is_some() {
+                    break;
+                }
+            }
+        }
+
+        // Log mapping results
+        let mapped_fields = [
+            deal_extraction.borrower_name.is_some(),
+            deal_extraction.originator_name.is_some(),
+            deal_extraction.investor_name.is_some(),
+            deal_extraction.principal_amount.is_some(),
+            deal_extraction.interest_rate.is_some(),
+        ].iter().filter(|&&x| x).count();
+
+        info!("Taxonomy mapping completed: {} fields populated", mapped_fields);
+
+        Ok(())
+    }
+
+    /// Get stored deal extraction results for a document
+    pub async fn get_deal_extraction(
+        &self,
+        document_id: &Uuid,
+    ) -> Result<Option<crate::models::deal_extraction::StoredDealExtraction>, AppError> {
+        debug!("Getting deal extraction for document {}", document_id);
+
+        let record = self.document_db.get_document(document_id).await?.ok_or_else(|| {
+            error!("Document not found: {}", document_id);
+            AppError::NotFound(format!("Document not found: {}", document_id))
+        })?;
+
+        if let Some(deal_extraction_json) = record.deal_extraction {
+            let stored: crate::models::deal_extraction::StoredDealExtraction =
+                serde_json::from_value(deal_extraction_json).map_err(|e| {
+                    error!("Failed to parse stored deal extraction: {}", e);
+                    AppError::InternalError(format!("Failed to parse deal extraction: {}", e))
+                })?;
+
+            Ok(Some(stored))
+        } else {
+            Ok(None)
+        }
+    }
+
+    /// Confirm deal extraction and create loan tape record
+    ///
+    /// This method:
+    /// 1. Transforms the extraction to CreateLoanTapeRequest
+    /// 2. Resolves company names to UUIDs (creating if needed)
+    /// 3. Calls ARDA API to create the loan tape
+    /// 4. Updates the document with the loan_tape_id
+    pub async fn confirm_and_create_loan_tape(
+        &self,
+        document_id: &Uuid,
+        request: crate::models::deal_extraction::ConfirmDealRequest,
+    ) -> Result<crate::models::deal_extraction::ConfirmDealResponse, AppError> {
+        info!("Confirming deal and creating loan tape for document {}", document_id);
+
+        // Transform the deal extraction to CreateLoanTapeRequest
+        let (loan_tape_request, warnings) = self
+            .deal_transformer
+            .transform(
+                &request.deal,
+                request.originator_id_override,
+                request.investor_id_override,
+                request.auto_create_companies,
+            )
+            .await?;
+
+        info!("Transformed deal extraction to loan tape request");
+        if !warnings.is_empty() {
+            info!("Transformation warnings: {:?}", warnings);
+        }
+
+        // Create the loan tape via ARDA API
+        let loan_tape_response = self.arda_api.create_loan_tape(loan_tape_request.clone()).await?;
+
+        let loan_tape_id = loan_tape_response.record.loan_id;
+
+        info!("Successfully created loan tape: {}", loan_tape_id);
+
+        // Update the document with the loan_tape_id
+        self.document_db
+            .update_loan_tape_id(document_id, &loan_tape_id)
+            .await?;
+
+        info!("Updated document {} with loan_tape_id {}", document_id, loan_tape_id);
+
+        // Return success response
+        Ok(crate::models::deal_extraction::ConfirmDealResponse {
+            success: true,
+            loan_tape_id: Some(loan_tape_id),
+            borrower_id: request.borrower_id_override, // Will be None until credit server supports borrower
+            originator_id: Some(loan_tape_request.originator_id),
+            investor_id: loan_tape_request.investor_id,
+            errors: None,
+            warnings: if warnings.is_empty() { None } else { Some(warnings) },
+        })
     }
 }
 

@@ -1,7 +1,8 @@
 use crate::{
     config::Config,
     services::{
-        arda_api::ArdaApiClient, batch_processor::BatchProcessor, document_db::DocumentDbService,
+        arda_api::ArdaApiClient, batch_processor::BatchProcessor, company_service::CompanyService,
+        deal_transformer::DealTransformer, document_db::DocumentDbService,
         field_mapper::FieldMapperService, modal_embedding::ModalEmbeddingClient,
         modal_extract::ModalExtractClient, modal_ocr::ModalOcrClient, openrouter::OpenRouterClient,
         orchestrator::PipelineOrchestrator, s3::S3Service, semantic_search::SemanticSearchService,
@@ -35,6 +36,12 @@ pub struct AppState {
     /// ARDA Credit Server API client for PostgreSQL insertion
     pub arda_api: ArdaApiClient,
 
+    /// Company service for managing company lookups and creation
+    pub company_service: CompanyService,
+
+    /// Deal transformer for converting extracted deal data to loan tape format
+    pub deal_transformer: DealTransformer,
+
     /// Pipeline orchestrator for coordinating OCR, extraction, and embedding workflow
     pub orchestrator: PipelineOrchestrator,
 
@@ -61,6 +68,8 @@ impl AppState {
         modal_extract: ModalExtractClient,
         modal_embedding: ModalEmbeddingClient,
         arda_api: ArdaApiClient,
+        company_service: CompanyService,
+        deal_transformer: DealTransformer,
         orchestrator: PipelineOrchestrator,
         batch_processor: BatchProcessor,
         openrouter: OpenRouterClient,
@@ -75,6 +84,8 @@ impl AppState {
             modal_extract,
             modal_embedding,
             arda_api,
+            company_service,
+            deal_transformer,
             orchestrator,
             batch_processor,
             openrouter,

@@ -28,6 +28,7 @@ export type DocumentType =
 export interface DocumentResponse {
   id: string;
   status: DocumentStatus;
+  progress_percentage?: number;
   s3_key: string;
   s3_url?: string;
   filename: string;
@@ -41,6 +42,8 @@ export interface DocumentResponse {
   ocr_metadata?: OcrMetadata;
   deal_tape_data?: any; // Deal tape JSON data for Excel/CSV files
   field_mapping_suggestions?: CsvMappingSuggestions; // Field mapping suggestions for CSV files
+  deal_extraction?: DealExtraction; // Deal extraction data for credit agreements
+  deal_extraction_error?: string | null; // Error message if deal extraction failed
 }
 
 export interface OcrMetadata {
@@ -210,4 +213,51 @@ export interface ConfirmExtractionResponse {
   message: string;
   document_id: string;
   status: string;
+}
+
+// Deal Extraction Types
+export interface DealExtraction {
+  document_id: string;
+  deal: DealExtractionResult | null;
+  extracted_at: string;
+  confirmed: boolean;
+  loan_tape_id?: string | null;
+  extraction_error?: string;
+}
+
+export interface DealExtractionResult {
+  // Core fields (minimum required)
+  originator_name?: string | null; // Lender
+  principal_amount?: string | null; // Amount
+
+  // Optional party fields
+  investor_name?: string | null;
+  borrower_name?: string | null;
+
+  // Optional financial fields
+  outstanding_balance?: string | null;
+  interest_rate?: string | null;
+  deal_status?: string | null;
+  originated_at?: string | null;
+  maturity_date?: string | null;
+
+  // Optional metadata
+  custom_deal_id?: string | null;
+  title?: string | null;
+  description?: string | null;
+  industry?: string | null;
+  asset_class?: string | null;
+  region?: string | null;
+  risk_level?: string | null;
+  payment_frequency?: string | null;
+
+  // Optional collateral fields
+  collateral_type?: string | null;
+  collateral_value?: string | null;
+  ltv_ratio?: string | null;
+  dscr?: string | null;
+  credit_score?: string | null;
+
+  // Confidence score
+  confidence?: number | null;
 }

@@ -125,9 +125,13 @@ export const api = {
   },
 
   // Confirm extraction results and trigger ARDA insertion
-  confirmExtraction: async (documentId: string): Promise<ConfirmExtractionResponse> => {
+  confirmExtraction: async (
+    documentId: string,
+    dealData?: import('./types').DealExtractionResult | null
+  ): Promise<ConfirmExtractionResponse> => {
     const response = await apiClient.post<ConfirmExtractionResponse>(
-      `/api/v1/documents/${documentId}/confirm-extraction`
+      `/api/v1/documents/${documentId}/confirm-extraction`,
+      dealData ? { deal_data: dealData } : {}
     );
     return response.data;
   },

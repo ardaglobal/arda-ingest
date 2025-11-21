@@ -40,7 +40,9 @@ struct ExtractRequest {
 #[derive(Debug, Deserialize)]
 struct ExtractResponse {
     /// Extracted structured data (matches schema structure)
-    extracted_data: serde_json::Value,
+    /// Optional because Modal may return data in different formats
+    #[serde(default)]
+    extracted_data: Option<serde_json::Value>,
 
     /// Model name/version
     #[serde(default)]
@@ -202,10 +204,10 @@ impl ModalExtractClient {
                 info!("{}", response_text);
                 info!("{}", "=".repeat(80));
 
-                // Try to parse the response
+                // Try to parse the response - now with flexible structure
                 let extract_response: ExtractResponse = serde_json::from_str(&response_text)
                     .map_err(|e| {
-                        error!("Failed to parse extract response: {}", e);
+                        error!("Failed to parse extract response as ExtractResponse: {}", e);
                         error!("Response text was: {}", response_text);
                         AppError::ExternalApiError(format!(
                             "Failed to parse Modal NuExtract response: {}",
@@ -213,24 +215,46 @@ impl ModalExtractClient {
                         ))
                     })?;
 
-                // Handle the extracted_data field which may be direct JSON or contain raw_output string
-                let extracted_json = if let Some(raw_output) = extract_response.extracted_data.get("raw_output") {
-                    // If there's a raw_output field, parse it as JSON
-                    let raw_str = raw_output.as_str().ok_or_else(|| {
-                        AppError::ExternalApiError("raw_output is not a string".to_string())
-                    })?;
+                // Determine where the extracted data is
+                let extracted_json = if let Some(extracted_data) = extract_response.extracted_data {
+                    // Standard format: { "extracted_data": {...} }
+                    if let Some(raw_output) = extracted_data.get("raw_output") {
+                        // If there's a raw_output field, parse it as JSON
+                        let raw_str = raw_output.as_str().ok_or_else(|| {
+                            AppError::ExternalApiError("raw_output is not a string".to_string())
+                        })?;
 
-                    // The model may output multiple JSON objects separated by special tokens
-                    // Extract just the first complete JSON object
-                    let cleaned = Self::extract_first_json(raw_str)?;
+                        // The model may output multiple JSON objects separated by special tokens
+                        // Extract just the first complete JSON object
+                        let cleaned = Self::extract_first_json(raw_str)?;
 
-                    serde_json::from_str(&cleaned).map_err(|e| {
-                        error!("Failed to parse raw_output JSON: {}", e);
-                        AppError::ExternalApiError(format!("Failed to parse raw_output: {}", e))
-                    })?
+                        serde_json::from_str(&cleaned).map_err(|e| {
+                            error!("Failed to parse raw_output JSON: {}", e);
+                            AppError::ExternalApiError(format!("Failed to parse raw_output: {}", e))
+                        })?
+                    } else {
+                        // Use extracted_data directly
+                        extracted_data
+                    }
                 } else {
-                    // Otherwise use extracted_data directly
-                    extract_response.extracted_data.clone()
+                    // No extracted_data field - try parsing entire response as data
+                    info!("No 'extracted_data' field found, attempting to parse entire response as extracted data");
+
+                    // Try to parse the raw response text as JSON data directly
+                    match serde_json::from_str::<serde_json::Value>(&response_text) {
+                        Ok(json_value) => {
+                            // If it parsed, use it as the extracted data
+                            info!("Successfully parsed response as direct JSON data");
+                            json_value
+                        },
+                        Err(e) => {
+                            error!("Failed to parse response as direct JSON: {}", e);
+                            return Err(AppError::ExternalApiError(format!(
+                                "Modal response has no 'extracted_data' field and cannot be parsed as JSON: {}",
+                                e
+                            )));
+                        }
+                    }
                 };
 
                 // Log the raw extraction response for debugging
@@ -358,6 +382,19 @@ impl ModalExtractClient {
         sections: &[String],
         template_value: &Value,
     ) -> Result<Vec<ExtractionResult>, AppError> {
+        self.extract_batch_with_json_template_and_progress::<fn(usize, usize)>(sections, template_value, None).await
+    }
+
+    /// Extract batch with progress callback
+    pub async fn extract_batch_with_json_template_and_progress<F>(
+        &self,
+        sections: &[String],
+        template_value: &Value,
+        mut progress_callback: Option<F>,
+    ) -> Result<Vec<ExtractionResult>, AppError>
+    where
+        F: FnMut(usize, usize) + Send,
+    {
         info!("Batch extracting from {} sections", sections.len());
 
         let mut results = Vec::new();
@@ -373,6 +410,11 @@ impl ModalExtractClient {
                     warn!("Failed to extract section {}: {}", i + 1, e);
                     // Continue with other sections even if one fails
                 }
+            }
+
+            // Call progress callback after each section
+            if let Some(ref mut callback) = progress_callback {
+                callback(i + 1, sections.len());
             }
         }
 
@@ -588,22 +630,41 @@ impl ModalExtractClient {
                     })?;
 
                 // Handle the extracted_data field which may be direct JSON or contain raw_output string
-                let extracted_json = if let Some(raw_output) = extract_response.extracted_data.get("raw_output") {
-                    // If there's a raw_output field, parse it as JSON
-                    let raw_str = raw_output.as_str().ok_or_else(|| {
-                        AppError::ExternalApiError("raw_output is not a string".to_string())
-                    })?;
+                let extracted_json = if let Some(extracted_data) = extract_response.extracted_data {
+                    if let Some(raw_output) = extracted_data.get("raw_output") {
+                        // If there's a raw_output field, parse it as JSON
+                        let raw_str = raw_output.as_str().ok_or_else(|| {
+                            AppError::ExternalApiError("raw_output is not a string".to_string())
+                        })?;
 
-                    // Extract just the first complete JSON object
-                    let cleaned = Self::extract_first_json(raw_str)?;
+                        // Extract just the first complete JSON object
+                        let cleaned = Self::extract_first_json(raw_str)?;
 
-                    serde_json::from_str(&cleaned).map_err(|e| {
-                        error!("Failed to parse raw_output JSON: {}", e);
-                        AppError::ExternalApiError(format!("Failed to parse raw_output: {}", e))
-                    })?
+                        serde_json::from_str(&cleaned).map_err(|e| {
+                            error!("Failed to parse raw_output JSON: {}", e);
+                            AppError::ExternalApiError(format!("Failed to parse raw_output: {}", e))
+                        })?
+                    } else {
+                        // Use extracted_data directly
+                        extracted_data
+                    }
                 } else {
-                    // Otherwise use extracted_data directly
-                    extract_response.extracted_data.clone()
+                    // No extracted_data field - try parsing entire response as data
+                    info!("No 'extracted_data' field in second path, attempting to parse entire response as extracted data");
+
+                    match serde_json::from_str::<serde_json::Value>(&response_text) {
+                        Ok(json_value) => {
+                            info!("Successfully parsed response as direct JSON data");
+                            json_value
+                        },
+                        Err(e) => {
+                            error!("Failed to parse response as direct JSON: {}", e);
+                            return Err(AppError::ExternalApiError(format!(
+                                "Modal response has no 'extracted_data' field and cannot be parsed as JSON: {}",
+                                e
+                            )));
+                        }
+                    }
                 };
 
                 // Log the extraction result

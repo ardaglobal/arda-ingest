@@ -1,7 +1,9 @@
 pub mod arda_api;
 pub mod batch_processor;
+pub mod company_service;
 pub mod deal_tape_parser;
 pub mod deal_tape_validator;
+pub mod deal_transformer;
 pub mod document_db;
 pub mod extraction_transformer;
 pub mod extraction_validator;
