@@ -26,6 +26,7 @@ use crate::{
     routes::{
         admin::update_document_status,
         chat::{chat_with_document, generate_priority_tasks, get_embeddings, get_extraction},
+        deal::{confirm_deal, get_deal_preview},
         extraction::{confirm_extraction, skip_insertion},
         field_mapping::{
             apply_field_mappings, confirm_document_mappings, export_training_data,
@@ -36,6 +37,8 @@ use crate::{
     },
     services::{
         arda_api::ArdaApiClient,
+        company_service::CompanyService,
+        deal_transformer::DealTransformer,
         field_mapper::FieldMapperService,
         batch_processor::BatchProcessor,
         document_db::DocumentDbService,
@@ -61,19 +64,23 @@ use crate::{
         routes::status::list_documents_by_status,
         routes::extraction::confirm_extraction,
         routes::extraction::skip_insertion,
+        routes::deal::get_deal_preview,
+        routes::deal::confirm_deal,
+        routes::deal::get_extraction,
         health_check,
     ),
     components(
-        schemas(DocumentResponse, BatchUploadResponse, DocumentStatus, DocumentStatusResponse, PipelineStatus)
+        schemas(DocumentResponse, BatchUploadResponse, DocumentStatus, DocumentStatusResponse, PipelineStatus, crate::models::progress::ProcessingProgress, crate::models::progress::ProcessingStep)
     ),
     tags(
         (name = "documents", description = "Document upload and status tracking"),
+        (name = "deals", description = "Deal extraction and loan tape creation"),
         (name = "health", description = "Health check endpoints")
     ),
     info(
         title = "ARDA Ingestion API",
         version = "0.1.0",
-        description = "API for uploading documents to the ARDA ingestion pipeline",
+        description = "API for uploading documents to the ARDA ingestion pipeline and extracting deal information",
         contact(
             name = "ARDA Team",
             email = "support@arda.example.com"
@@ -140,6 +147,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let arda_api = ArdaApiClient::new(config.arda_api.clone());
     info!("ARDA Credit Server API client initialized");
 
+    // Initialize Company Service for deal extraction
+    let company_service = CompanyService::new(
+        config.arda_api.clone(),
+        document_db.get_db_client(),
+    );
+    info!("Company service initialized");
+
+    // Initialize Deal Transformer for converting extracted deals to loan tapes
+    let deal_transformer = DealTransformer::new(company_service.clone());
+    info!("Deal transformer initialized");
+
     // Initialize Modal heartbeat service to keep serverless functions warm
     let modal_heartbeat = ModalHeartbeatService::new(config.modal.clone());
     info!("Modal heartbeat service initialized");
@@ -163,6 +181,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         modal_extract.clone(),
         modal_embedding.clone(),
         arda_api.clone(),
+        company_service.clone(),
+        deal_transformer.clone(),
     );
     info!("Pipeline orchestrator initialized");
 
@@ -208,6 +228,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         modal_extract,
         modal_embedding,
         arda_api,
+        company_service,
+        deal_transformer,
         orchestrator,
         batch_processor,
         openrouter,
@@ -232,6 +254,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/v1/documents/:id/skip-insertion", post(skip_insertion))
         .route("/api/v1/documents/:id/embeddings", get(get_embeddings))
         .route("/api/v1/documents/:id/generate-tasks", post(generate_priority_tasks))
+        // Deal extraction routes
+        .route("/api/v1/documents/:id/deal-preview", get(get_deal_preview))
+        .route("/api/v1/documents/:id/confirm-deal", post(confirm_deal))
         // Admin routes
         .route("/api/v1/admin/documents/:id/status", post(update_document_status))
         .route("/api/v1/chat", post(chat_with_document))

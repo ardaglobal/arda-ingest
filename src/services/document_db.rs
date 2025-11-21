@@ -63,6 +63,15 @@ pub struct DocumentRecord {
     /// Deal tape data (if this is a deal tape document)
     pub deal_tape_data: Option<serde_json::Value>,
 
+    /// Deal extraction results (if deal extraction complete)
+    pub deal_extraction: Option<serde_json::Value>,
+
+    /// Loan tape ID (if deal was confirmed and created)
+    pub loan_tape_id: Option<String>,
+
+    /// Detailed processing progress information
+    pub progress: Option<serde_json::Value>,
+
     /// Error message if processing failed
     pub error_message: Option<String>,
 
@@ -551,5 +560,106 @@ impl DocumentDbService {
         info!("Deleted {} embedding chunks for document {}", count, document_id);
 
         Ok(count)
+    }
+
+    /// Store deal extraction results
+    pub async fn store_deal_extraction(
+        &self,
+        id: &Uuid,
+        deal_extraction: serde_json::Value,
+    ) -> Result<(), AppError> {
+        info!("Storing deal extraction for document {}", id);
+
+        self.db
+            .query("UPDATE type::thing('documents', $id) MERGE { deal_extraction: $extraction, updated_at: $updated_at }")
+            .bind(("id", id.to_string()))
+            .bind(("extraction", deal_extraction))
+            .bind(("updated_at", Utc::now().to_rfc3339()))
+            .await
+            .map_err(|e| {
+                error!("Failed to store deal extraction: {}", e);
+                AppError::InternalError(format!("Database update failed: {}", e))
+            })?;
+
+        info!("Successfully stored deal extraction for document {}", id);
+        Ok(())
+    }
+
+    /// Update loan tape ID for a document after deal confirmation
+    pub async fn update_loan_tape_id(
+        &self,
+        id: &Uuid,
+        loan_tape_id: &Uuid,
+    ) -> Result<(), AppError> {
+        info!("Updating loan_tape_id for document {}: {}", id, loan_tape_id);
+
+        self.db
+            .query("UPDATE type::thing('documents', $id) MERGE { loan_tape_id: $loan_tape_id, updated_at: $updated_at }")
+            .bind(("id", id.to_string()))
+            .bind(("loan_tape_id", loan_tape_id.to_string()))
+            .bind(("updated_at", Utc::now().to_rfc3339()))
+            .await
+            .map_err(|e| {
+                error!("Failed to update loan_tape_id: {}", e);
+                AppError::InternalError(format!("Database update failed: {}", e))
+            })?;
+
+        info!("Successfully updated loan_tape_id for document {}", id);
+        Ok(())
+    }
+
+    /// Get extraction results for a document
+    pub async fn get_extraction(&self, id: &Uuid) -> Result<Option<serde_json::Value>, AppError> {
+        debug!("Getting extraction results for document {}", id);
+
+        let query = "SELECT extraction_results FROM type::thing('documents', $id)";
+        let mut result = self
+            .db
+            .query(query)
+            .bind(("id", id.to_string()))
+            .await
+            .map_err(|e| {
+                error!("Failed to query extraction: {}", e);
+                AppError::InternalError(format!("Database query failed: {}", e))
+            })?;
+
+        #[derive(Deserialize)]
+        struct ExtractionQuery {
+            extraction_results: Option<serde_json::Value>,
+        }
+
+        let extraction: Option<ExtractionQuery> = result.take(0).map_err(|e| {
+            error!("Failed to parse extraction query result: {}", e);
+            AppError::InternalError(format!("Failed to parse result: {}", e))
+        })?;
+
+        Ok(extraction.and_then(|e| e.extraction_results))
+    }
+
+    /// Update processing progress for a document
+    pub async fn update_progress(
+        &self,
+        id: &Uuid,
+        progress: &crate::models::progress::ProcessingProgress,
+    ) -> Result<(), AppError> {
+        debug!("Updating progress for document {}: {}%", id, progress.progress_percentage);
+
+        let progress_json = serde_json::to_value(progress).map_err(|e| {
+            error!("Failed to serialize progress: {}", e);
+            AppError::InternalError(format!("Failed to serialize progress: {}", e))
+        })?;
+
+        self.db
+            .query("UPDATE type::thing('documents', $id) MERGE { progress: $progress, updated_at: $updated_at }")
+            .bind(("id", id.to_string()))
+            .bind(("progress", progress_json))
+            .bind(("updated_at", Utc::now().to_rfc3339()))
+            .await
+            .map_err(|e| {
+                error!("Failed to update progress: {}", e);
+                AppError::InternalError(format!("Database update failed: {}", e))
+            })?;
+
+        Ok(())
     }
 }

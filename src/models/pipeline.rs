@@ -93,6 +93,9 @@ pub struct DocumentStatusResponse {
     /// Current pipeline status (as string, e.g., "ocr_processing", "sectioning", "complete")
     pub status: String,
 
+    /// Processing progress percentage (0-100)
+    pub progress_percentage: u8,
+
     /// S3 key where document is stored
     pub s3_key: String,
 
@@ -122,4 +125,16 @@ pub struct DocumentStatusResponse {
 
     /// Deal tape data if this is a deal tape document
     pub deal_tape_data: Option<serde_json::Value>,
+
+    /// Detailed processing progress information
+    pub progress: Option<crate::models::progress::ProcessingProgress>,
+
+    /// Deal extraction data if available (for credit agreements, etc.)
+    pub deal_extraction: Option<serde_json::Value>,
+
+    /// Error message from deal extraction if it failed
+    pub deal_extraction_error: Option<String>,
+
+    /// Total processing time in seconds (from upload to current state)
+    pub total_processing_time_seconds: Option<f64>,
 }

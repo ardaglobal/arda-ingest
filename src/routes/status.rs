@@ -48,10 +48,34 @@ pub async fn get_document_status(
             record.s3_url.clone()
         });
 
+    // Parse progress from JSON if available
+    let progress = record.progress.and_then(|p| {
+        serde_json::from_value::<crate::models::progress::ProcessingProgress>(p)
+            .ok()
+    });
+
+    // Extract progress percentage (default to 0 if not available)
+    let progress_percentage = progress.as_ref()
+        .map(|p| p.progress_percentage)
+        .unwrap_or(0);
+
+    // Extract deal extraction error if present
+    let deal_extraction_error = record.deal_extraction.as_ref().and_then(|de| {
+        de.get("extraction_error")
+            .and_then(|e| e.as_str())
+            .map(|s| s.to_string())
+    });
+
+    // Calculate total processing time from upload to current state
+    let total_processing_time_seconds = (record.updated_at - record.created_at)
+        .num_milliseconds() as f64
+        / 1000.0;
+
     // Convert to response
     let response = DocumentStatusResponse {
         id: record.id,
         status: record.status,
+        progress_percentage,
         s3_key: record.s3_key,
         s3_url: fresh_s3_url, // Use freshly generated presigned URL
         filename: record.filename,
@@ -62,6 +86,10 @@ pub async fn get_document_status(
         ocr_text: record.ocr_text,
         ocr_metadata: record.ocr_metadata,
         deal_tape_data: record.deal_tape_data,
+        progress,
+        deal_extraction: record.deal_extraction,
+        deal_extraction_error,
+        total_processing_time_seconds: Some(total_processing_time_seconds),
     };
 
     Ok(Json(response))
@@ -112,9 +140,28 @@ pub async fn list_documents_by_status(
                 record.s3_url.clone()
             });
 
+        let progress = record.progress.and_then(|p| {
+            serde_json::from_value::<crate::models::progress::ProcessingProgress>(p).ok()
+        });
+
+        let progress_percentage = progress.as_ref()
+            .map(|p| p.progress_percentage)
+            .unwrap_or(0);
+
+        let deal_extraction_error = record.deal_extraction.as_ref().and_then(|de| {
+            de.get("extraction_error")
+                .and_then(|e| e.as_str())
+                .map(|s| s.to_string())
+        });
+
+        let total_processing_time_seconds = (record.updated_at - record.created_at)
+            .num_milliseconds() as f64
+            / 1000.0;
+
         responses.push(DocumentStatusResponse {
             id: record.id,
             status: record.status,
+            progress_percentage,
             s3_key: record.s3_key,
             s3_url: fresh_s3_url, // Use freshly generated presigned URL
             filename: record.filename,
@@ -125,6 +172,10 @@ pub async fn list_documents_by_status(
             ocr_text: record.ocr_text,
             ocr_metadata: record.ocr_metadata,
             deal_tape_data: record.deal_tape_data,
+            progress,
+            deal_extraction: record.deal_extraction,
+            deal_extraction_error,
+            total_processing_time_seconds: Some(total_processing_time_seconds),
         });
     }
 
@@ -192,9 +243,28 @@ pub async fn get_batch_document_status(
                     record.s3_url.clone()
                 });
 
+            let progress = record.progress.and_then(|p| {
+                serde_json::from_value::<crate::models::progress::ProcessingProgress>(p).ok()
+            });
+
+            let progress_percentage = progress.as_ref()
+                .map(|p| p.progress_percentage)
+                .unwrap_or(0);
+
+            let deal_extraction_error = record.deal_extraction.as_ref().and_then(|de| {
+                de.get("extraction_error")
+                    .and_then(|e| e.as_str())
+                    .map(|s| s.to_string())
+            });
+
+            let total_processing_time_seconds = (record.updated_at - record.created_at)
+                .num_milliseconds() as f64
+                / 1000.0;
+
             responses.push(DocumentStatusResponse {
                 id: record.id,
                 status: record.status,
+                progress_percentage,
                 s3_key: record.s3_key,
                 s3_url: fresh_s3_url, // Use freshly generated presigned URL
                 filename: record.filename,
@@ -205,6 +275,10 @@ pub async fn get_batch_document_status(
                 ocr_text: record.ocr_text,
                 ocr_metadata: record.ocr_metadata,
                 deal_tape_data: record.deal_tape_data,
+                progress,
+                deal_extraction: record.deal_extraction,
+                deal_extraction_error,
+                total_processing_time_seconds: Some(total_processing_time_seconds),
             });
         }
     }

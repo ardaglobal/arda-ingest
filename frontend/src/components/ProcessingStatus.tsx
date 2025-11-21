@@ -7,6 +7,7 @@ interface ProcessingStatusProps {
   pageCount?: number;
   processingTimeMs?: number;
   errorMessage?: string | null;
+  progressPercentage?: number;
 }
 
 interface Stage {
@@ -41,6 +42,7 @@ export default function ProcessingStatus({
   pageCount,
   processingTimeMs,
   errorMessage,
+  progressPercentage = 0,
 }: ProcessingStatusProps) {
   const isError = ERROR_STATUSES.includes(status);
   const isComplete = status === 'complete';
@@ -151,8 +153,8 @@ export default function ProcessingStatus({
           </div>
         </div>
 
-        {/* Status Badge */}
-        <div className="flex items-center justify-center mb-6">
+        {/* Status Badge with Percentage */}
+        <div className="flex items-center justify-center mb-6 gap-3">
           <div
             className={`
               inline-flex items-center gap-2 px-4 py-2 rounded-full font-semibold text-sm
@@ -172,6 +174,15 @@ export default function ProcessingStatus({
               {status.replace(/_/g, ' ')}
             </span>
           </div>
+
+          {/* Progress Percentage Badge */}
+          {!isError && (
+            <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-gradient-to-r from-purple-100 to-indigo-100 border border-purple-200">
+              <span className="text-2xl font-bold bg-gradient-to-r from-indigo-600 to-purple-600 bg-clip-text text-transparent">
+                {progressPercentage}%
+              </span>
+            </div>
+          )}
         </div>
 
         {/* Metadata Grid */}

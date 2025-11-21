@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, Sparkles, CheckCircle2 } from 'lucide-react';
@@ -7,11 +8,18 @@ import ChatInterface from '../components/ChatInterface';
 import StructuredDataViewer from '../components/StructuredDataViewer';
 import PriorityTasks from '../components/PriorityTasks';
 import DocumentViewer from '../components/DocumentViewer';
+import DealExtractionViewer from '../components/DealExtractionViewer';
+import DealForm from '../components/DealForm';
+import type { DealExtractionResult } from '../api/types';
 
 export default function DocumentPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+
+  // State for deal form
+  const [showDealForm, setShowDealForm] = useState(false);
+  const [dealData, setDealData] = useState<DealExtractionResult | null>(null);
 
   // Poll document status every 2 seconds until complete or pending review
   const { data: document, isLoading: isLoadingStatus } = useQuery({
@@ -53,7 +61,8 @@ export default function DocumentPage() {
   const confirmMutation = useMutation({
     mutationFn: async () => {
       if (!id) throw new Error('No document ID');
-      return await api.confirmExtraction(id);
+      // Pass deal data if available
+      return await api.confirmExtraction(id, dealData);
     },
     onSuccess: () => {
       // Invalidate queries to refetch updated status
@@ -81,6 +90,35 @@ export default function DocumentPage() {
 
   const handleSkipInsertion = () => {
     skipMutation.mutate();
+  };
+
+  // Deal form handlers
+  const handleOpenDealForm = () => {
+    // Initialize form with extracted data if available
+    if (document?.deal_extraction?.deal) {
+      setDealData(document.deal_extraction.deal);
+    }
+    setShowDealForm(true);
+  };
+
+  const handleSaveDeal = (data: DealExtractionResult) => {
+    setDealData(data);
+    setShowDealForm(false);
+  };
+
+  const handleCancelDealForm = () => {
+    setShowDealForm(false);
+  };
+
+  // Check if deal data is valid (has required fields)
+  const isDealDataValid = () => {
+    if (!dealData) return false;
+    return (
+      dealData.originator_name &&
+      dealData.originator_name.trim() !== '' &&
+      dealData.principal_amount &&
+      dealData.principal_amount.trim() !== ''
+    );
   };
 
   if (isLoadingStatus) {
@@ -154,7 +192,17 @@ export default function DocumentPage() {
             pageCount={document.ocr_metadata?.page_count}
             processingTimeMs={document.ocr_metadata?.processing_time_ms}
             errorMessage={document.error_message}
+            progressPercentage={document.progress_percentage}
           />
+
+          {/* Deal Extraction Viewer */}
+          {isPendingReview && (
+            <DealExtractionViewer
+              dealExtraction={document.deal_extraction}
+              dealExtractionError={document.deal_extraction_error}
+              onEditDeal={handleOpenDealForm}
+            />
+          )}
 
           {/* Main Content Grid */}
           {isPendingReview ? (
@@ -211,8 +259,9 @@ export default function DocumentPage() {
                 </button>
                 <button
                   onClick={handleConfirmExtraction}
-                  disabled={confirmMutation.isPending || skipMutation.isPending}
+                  disabled={confirmMutation.isPending || skipMutation.isPending || !isDealDataValid()}
                   className="px-8 py-4 bg-gradient-to-r from-indigo-600 to-purple-600 text-white rounded-xl font-semibold hover:shadow-xl hover:shadow-indigo-500/50 transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-3 text-lg"
+                  title={!isDealDataValid() ? 'Please enter required deal information (Lender and Amount)' : ''}
                 >
                   {confirmMutation.isPending ? (
                     <>
@@ -290,6 +339,15 @@ export default function DocumentPage() {
           )}
         </div>
       </div>
+
+      {/* Deal Form Modal */}
+      {showDealForm && (
+        <DealForm
+          initialData={dealData || document?.deal_extraction?.deal}
+          onSave={handleSaveDeal}
+          onCancel={handleCancelDealForm}
+        />
+      )}
     </div>
   );
 }
