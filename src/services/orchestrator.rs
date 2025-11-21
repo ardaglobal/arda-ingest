@@ -859,11 +859,11 @@ impl PipelineOrchestrator {
             AppError::InvalidFile(format!("Document not found: {}", document_id))
         })?;
 
-        // Check if document is in PendingUserReview status
-        if record.status != "pending_user_review" {
-            error!("Document {} is not in pending_user_review status (current: {})", document_id, record.status);
+        // Check if document is in PendingUserReview or Failed status (allow retry from failed)
+        if record.status != "pending_user_review" && record.status != "failed" {
+            error!("Document {} is not in pending_user_review or failed status (current: {})", document_id, record.status);
             return Err(AppError::ValidationError(format!(
-                "Document must be in pending_user_review status to skip. Current status: {}",
+                "Document must be in pending_user_review or failed status to skip. Current status: {}",
                 record.status
             )));
         }
@@ -903,13 +903,23 @@ impl PipelineOrchestrator {
             AppError::InvalidFile(format!("Document not found: {}", document_id))
         })?;
 
-        // Check if document is in PendingUserReview status
-        if record.status != "pending_user_review" {
-            error!("Document {} is not in pending_user_review status (current: {})", document_id, record.status);
+        // Check if document is in PendingUserReview or Failed status (allow retry from failed)
+        if record.status != "pending_user_review" && record.status != "failed" {
+            error!("Document {} is not in pending_user_review or failed status (current: {})", document_id, record.status);
             return Err(AppError::ValidationError(format!(
-                "Document must be in pending_user_review status to confirm extraction. Current status: {}",
+                "Document must be in pending_user_review or failed status to confirm extraction. Current status: {}",
                 record.status
             )));
+        }
+
+        // If retrying from failed status, reset to pending_user_review first
+        if record.status == "failed" {
+            info!("Retrying insertion for previously failed document {}", document_id);
+            if let Err(e) = self.document_db
+                .update_status(document_id, PipelineStatus::PendingUserReview)
+                .await {
+                warn!("Failed to reset status to PendingUserReview: {}", e);
+            }
         }
 
         // Get extraction results
