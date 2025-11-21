@@ -26,6 +26,7 @@ pub struct BatchProcessor {
 pub struct BatchDocument {
     pub document_id: Uuid,
     pub file_bytes: Vec<u8>,
+    #[allow(dead_code)]
     pub document_type: Option<DocumentType>,
     pub filename: String,
     pub originator_id: Option<Uuid>,
@@ -164,6 +165,7 @@ impl BatchProcessor {
     }
 
     /// Get the configured maximum concurrency
+    #[allow(dead_code)]
     pub fn max_concurrency(&self) -> usize {
         self.max_concurrency
     }

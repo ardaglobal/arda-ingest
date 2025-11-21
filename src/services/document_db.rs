@@ -7,6 +7,17 @@ use crate::{
         pipeline::{OcrMetadata, OcrResult, PipelineStatus},
     },
 };
+
+/// Parameters for creating a new document
+pub struct CreateDocumentParams {
+    pub id: String,
+    pub s3_key: String,
+    pub s3_url: String,
+    pub filename: String,
+    pub size_bytes: u64,
+    pub content_type: String,
+    pub document_type: Option<String>,
+}
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use surrealdb::{
@@ -141,28 +152,22 @@ impl DocumentDbService {
     /// Create a new document record
     pub async fn create_document(
         &self,
-        id: Uuid,
-        s3_key: String,
-        s3_url: String,
-        filename: String,
-        size_bytes: u64,
-        content_type: String,
-        document_type: Option<String>,
+        params: CreateDocumentParams,
     ) -> Result<(), AppError> {
         let now = Utc::now();
 
-        info!("Creating document record in database: {}", id);
-        info!("S3 URL: {}", s3_url);
+        info!("Creating document record in database: {}", params.id);
+        info!("S3 URL: {}", params.s3_url);
 
         // Create as JSON object - json! macro handles enum serialization correctly
         let record_json = serde_json::json!({
-            "s3_key": s3_key,
-            "s3_url": s3_url,
-            "filename": filename,
+            "s3_key": params.s3_key,
+            "s3_url": params.s3_url,
+            "filename": params.filename,
             "status": "uploaded",  // Store as string directly
-            "size_bytes": size_bytes,
-            "content_type": content_type,
-            "document_type": document_type,
+            "size_bytes": params.size_bytes,
+            "content_type": params.content_type,
+            "document_type": params.document_type,
             "ocr_text": null,
             "ocr_metadata": null,
             "extraction_results": null,
@@ -175,7 +180,7 @@ impl DocumentDbService {
         // Use direct query to avoid deserialization issues
         self.db
             .query("CREATE type::thing('documents', $id) CONTENT $data")
-            .bind(("id", id.to_string()))
+            .bind(("id", params.id))
             .bind(("data", record_json))
             .await
             .map_err(|e| {
@@ -508,6 +513,7 @@ impl DocumentDbService {
     /// Retrieve all embeddings for a document
     ///
     /// Returns all embedding chunks for a given document ID, ordered by chunk_index.
+    #[allow(dead_code)]
     pub async fn get_embeddings(
         &self,
         document_id: &str,
@@ -539,6 +545,7 @@ impl DocumentDbService {
     /// Delete all embeddings for a document
     ///
     /// Removes all embedding chunks associated with a document ID.
+    #[allow(dead_code)]
     pub async fn delete_embeddings(&self, document_id: &str) -> Result<usize, AppError> {
         info!("Deleting embeddings for document {}", document_id);
 

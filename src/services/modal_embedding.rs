@@ -379,6 +379,7 @@ impl ModalEmbeddingClient {
     }
 
     /// Health check for embedding endpoint
+    #[allow(dead_code)]
     pub async fn health_check(&self) -> Result<(), AppError> {
         debug!("Performing health check on Modal embedding endpoint");
 

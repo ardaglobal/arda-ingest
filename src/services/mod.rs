@@ -6,9 +6,8 @@ pub mod deal_tape_validator;
 pub mod deal_transformer;
 pub mod document_db;
 pub mod extraction_transformer;
-pub mod extraction_validator;
 pub mod field_mapper;
-pub mod loan_tape_transformer;
+
 pub mod modal_embedding;
 pub mod modal_extract;
 pub mod modal_heartbeat;
@@ -18,6 +17,4 @@ pub mod orchestrator;
 pub mod s3;
 pub mod section_detector;
 pub mod semantic_search;
-pub mod surrealdb_taxonomy;
-pub mod taxonomy_insertion;
 pub mod text_preprocessor;

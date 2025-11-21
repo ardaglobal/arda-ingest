@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::str::FromStr;
 
 use crate::models::covenant::Covenant;
 
@@ -27,7 +28,7 @@ pub enum DocumentType {
 
 impl DocumentType {
     /// Convert from string representation (supports both snake_case and human-readable formats)
-    pub fn from_str(s: &str) -> Option<Self> {
+    pub fn parse_flexible(s: &str) -> Option<Self> {
         let normalized = s.to_lowercase().replace(" ", "_");
         match normalized.as_str() {
             "credit_agreement" | "creditagreement" | "loan_agreement" => Some(Self::CreditAgreement),
@@ -45,6 +46,7 @@ impl DocumentType {
     }
 
     /// Get string representation
+    #[allow(dead_code)]
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::CreditAgreement => "credit_agreement",
@@ -59,8 +61,27 @@ impl DocumentType {
     }
 }
 
+impl FromStr for DocumentType {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s.to_lowercase().as_str() {
+            "credit_agreement" => Ok(Self::CreditAgreement),
+            "fee_letter" => Ok(Self::FeeLetter),
+            "security_agreement" => Ok(Self::SecurityAgreement),
+            "guaranty" => Ok(Self::Guaranty),
+            "assignment" => Ok(Self::Assignment),
+            "participation" => Ok(Self::Participation),
+            "legal_opinion" => Ok(Self::LegalOpinion),
+            "generic" => Ok(Self::Generic),
+            _ => Err(format!("Unknown document type: {}", s)),
+        }
+    }
+}
+
 /// Common escalation structure for all document types
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[allow(dead_code)]
 pub struct Escalation {
     /// Type of issue (e.g., "missing_field", "invalid_enum", "validation_error")
     #[serde(rename = "type")]
@@ -75,6 +96,7 @@ pub struct Escalation {
 
 /// Common fields present in all document schemas
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[allow(dead_code)]
 pub struct CommonFields {
     /// Document type identifier
     pub doc_type: String,
@@ -93,6 +115,7 @@ pub struct CommonFields {
 // ============================================================================
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[allow(dead_code)]
 pub struct CreditAgreementSchema {
     /// Common fields
     #[serde(flatten)]
@@ -136,6 +159,7 @@ pub struct CreditAgreementSchema {
 // ============================================================================
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[allow(dead_code)]
 pub struct FeeLetterSchema {
     /// Common fields
     #[serde(flatten)]
@@ -186,6 +210,7 @@ pub struct FeeLetterSchema {
 // ============================================================================
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[allow(dead_code)]
 pub struct SecurityAgreementSchema {
     /// Common fields
     #[serde(flatten)]
@@ -242,6 +267,7 @@ pub struct SecurityAgreementSchema {
 // ============================================================================
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[allow(dead_code)]
 pub struct GuarantySchema {
     /// Common fields
     #[serde(flatten)]
@@ -289,6 +315,7 @@ pub struct GuarantySchema {
 // ============================================================================
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[allow(dead_code)]
 pub struct AssignmentSchema {
     /// Common fields
     #[serde(flatten)]
@@ -348,6 +375,7 @@ pub struct AssignmentSchema {
 // ============================================================================
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[allow(dead_code)]
 pub struct ParticipationSchema {
     /// Common fields
     #[serde(flatten)]
@@ -401,6 +429,7 @@ pub struct ParticipationSchema {
 // ============================================================================
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[allow(dead_code)]
 pub struct LegalOpinionSchema {
     /// Common fields
     #[serde(flatten)]
@@ -447,6 +476,7 @@ pub struct LegalOpinionSchema {
 /// Wrapper for document-specific extraction results
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "document_type", rename_all = "snake_case")]
+#[allow(dead_code)]
 pub enum DocumentSpecificSchema {
     CreditAgreement(CreditAgreementSchema),
     FeeLetter(FeeLetterSchema),
@@ -459,6 +489,7 @@ pub enum DocumentSpecificSchema {
 
 impl DocumentSpecificSchema {
     /// Get common fields from any document type
+    #[allow(dead_code)]
     pub fn common_fields(&self) -> &CommonFields {
         match self {
             Self::CreditAgreement(s) => &s.common,
@@ -472,6 +503,7 @@ impl DocumentSpecificSchema {
     }
 
     /// Get mutable common fields from any document type
+    #[allow(dead_code)]
     pub fn common_fields_mut(&mut self) -> &mut CommonFields {
         match self {
             Self::CreditAgreement(s) => &mut s.common,
@@ -485,11 +517,13 @@ impl DocumentSpecificSchema {
     }
 
     /// Get escalations from any document type
+    #[allow(dead_code)]
     pub fn escalations(&self) -> &[Escalation] {
         &self.common_fields().escalations
     }
 
     /// Add an escalation to any document type
+    #[allow(dead_code)]
     pub fn add_escalation(&mut self, escalation: Escalation) {
         self.common_fields_mut().escalations.push(escalation);
     }

@@ -20,6 +20,7 @@ pub struct EmbeddingResult {
 
     /// Dimensions of the embedding
     #[serde(default)]
+    #[allow(dead_code)]
     pub dimensions: Option<usize>,
 }
 
@@ -32,6 +33,7 @@ pub struct EmbeddingResponse {
 
     /// Model name/version used
     #[serde(default)]
+    #[allow(dead_code)]
     pub model: Option<String>,
 
     /// Processing time in milliseconds
@@ -40,10 +42,12 @@ pub struct EmbeddingResponse {
 
     /// Batch size
     #[serde(default)]
+    #[allow(dead_code)]
     pub batch_size: Option<usize>,
 
     /// Success flag (derived from presence of results)
     #[serde(default = "default_true")]
+    #[allow(dead_code)]
     pub success: bool,
 
     /// Error message if request failed
@@ -71,6 +75,7 @@ pub struct BatchEmbeddingResponse {
 
     /// Model name/version used
     #[serde(default)]
+    #[allow(dead_code)]
     pub model: Option<String>,
 
     /// Total processing time in milliseconds
@@ -79,10 +84,12 @@ pub struct BatchEmbeddingResponse {
 
     /// Batch size
     #[serde(default)]
+    #[allow(dead_code)]
     pub batch_size: Option<usize>,
 
     /// Success flag
     #[serde(default = "default_true")]
+    #[allow(dead_code)]
     pub success: bool,
 
     /// Error message if success=false
@@ -176,14 +183,17 @@ pub struct BatchEmbeddingResult {
     pub successful: usize,
 
     /// Number of failed embeddings
+    #[allow(dead_code)]
     pub failed: usize,
 
     /// Total processing time in milliseconds
+    #[allow(dead_code)]
     pub processing_time_ms: f64,
 }
 
 impl BatchEmbeddingResult {
     /// Check if all chunks were successfully embedded
+    #[allow(dead_code)]
     pub fn is_complete(&self) -> bool {
         self.failed == 0 && self.successful == self.total_chunks
     }

@@ -51,7 +51,7 @@ use crate::{
         s3::S3Service,
         semantic_search::SemanticSearchService,
     },
-    state::AppState,
+    state::AppStateBuilder,
 };
 
 #[derive(OpenApi)]
@@ -220,22 +220,24 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     info!("Field mapper service initialized");
 
     // Create application state
-    let app_state = Arc::new(AppState::new(
-        config.clone(),
-        s3_service,
-        document_db,
-        modal_ocr,
-        modal_extract,
-        modal_embedding,
-        arda_api,
-        company_service,
-        deal_transformer,
-        orchestrator,
-        batch_processor,
-        openrouter,
-        semantic_search,
-        field_mapper,
-    ));
+    let app_state = Arc::new(
+        AppStateBuilder::new()
+            .config(config.clone())
+            .s3_service(s3_service)
+            .document_db(document_db)
+            .modal_ocr(modal_ocr)
+            .modal_extract(modal_extract)
+            .modal_embedding(modal_embedding)
+            .arda_api(arda_api)
+            .company_service(company_service)
+            .deal_transformer(deal_transformer)
+            .orchestrator(orchestrator)
+            .batch_processor(batch_processor)
+            .openrouter(openrouter)
+            .semantic_search(semantic_search)
+            .field_mapper(field_mapper)
+            .build(),
+    );
     info!("Application state initialized");
 
     // Build router

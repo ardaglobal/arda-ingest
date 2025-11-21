@@ -9,6 +9,140 @@ use crate::{
     },
 };
 
+/// Builder for AppState to avoid too many constructor arguments
+pub struct AppStateBuilder {
+    pub config: Option<Config>,
+    pub s3_service: Option<S3Service>,
+    pub document_db: Option<DocumentDbService>,
+    pub modal_ocr: Option<ModalOcrClient>,
+    pub modal_extract: Option<ModalExtractClient>,
+    pub modal_embedding: Option<ModalEmbeddingClient>,
+    pub arda_api: Option<ArdaApiClient>,
+    pub company_service: Option<CompanyService>,
+    pub deal_transformer: Option<DealTransformer>,
+    pub orchestrator: Option<PipelineOrchestrator>,
+    pub batch_processor: Option<BatchProcessor>,
+    pub openrouter: Option<OpenRouterClient>,
+    pub semantic_search: Option<SemanticSearchService>,
+    pub field_mapper: Option<FieldMapperService>,
+}
+
+impl Default for AppStateBuilder {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl AppStateBuilder {
+    pub fn new() -> Self {
+        Self {
+            config: None,
+            s3_service: None,
+            document_db: None,
+            modal_ocr: None,
+            modal_extract: None,
+            modal_embedding: None,
+            arda_api: None,
+            company_service: None,
+            deal_transformer: None,
+            orchestrator: None,
+            batch_processor: None,
+            openrouter: None,
+            semantic_search: None,
+            field_mapper: None,
+        }
+    }
+
+    pub fn config(mut self, config: Config) -> Self {
+        self.config = Some(config);
+        self
+    }
+
+    pub fn s3_service(mut self, s3_service: S3Service) -> Self {
+        self.s3_service = Some(s3_service);
+        self
+    }
+
+    pub fn document_db(mut self, document_db: DocumentDbService) -> Self {
+        self.document_db = Some(document_db);
+        self
+    }
+
+    pub fn modal_ocr(mut self, modal_ocr: ModalOcrClient) -> Self {
+        self.modal_ocr = Some(modal_ocr);
+        self
+    }
+
+    pub fn modal_extract(mut self, modal_extract: ModalExtractClient) -> Self {
+        self.modal_extract = Some(modal_extract);
+        self
+    }
+
+    pub fn modal_embedding(mut self, modal_embedding: ModalEmbeddingClient) -> Self {
+        self.modal_embedding = Some(modal_embedding);
+        self
+    }
+
+    pub fn arda_api(mut self, arda_api: ArdaApiClient) -> Self {
+        self.arda_api = Some(arda_api);
+        self
+    }
+
+    pub fn company_service(mut self, company_service: CompanyService) -> Self {
+        self.company_service = Some(company_service);
+        self
+    }
+
+    pub fn deal_transformer(mut self, deal_transformer: DealTransformer) -> Self {
+        self.deal_transformer = Some(deal_transformer);
+        self
+    }
+
+    pub fn orchestrator(mut self, orchestrator: PipelineOrchestrator) -> Self {
+        self.orchestrator = Some(orchestrator);
+        self
+    }
+
+    pub fn batch_processor(mut self, batch_processor: BatchProcessor) -> Self {
+        self.batch_processor = Some(batch_processor);
+        self
+    }
+
+    pub fn openrouter(mut self, openrouter: OpenRouterClient) -> Self {
+        self.openrouter = Some(openrouter);
+        self
+    }
+
+    pub fn semantic_search(mut self, semantic_search: SemanticSearchService) -> Self {
+        self.semantic_search = Some(semantic_search);
+        self
+    }
+
+    pub fn field_mapper(mut self, field_mapper: FieldMapperService) -> Self {
+        self.field_mapper = Some(field_mapper);
+        self
+    }
+
+    pub fn build(self) -> AppState {
+        AppState {
+            config: self.config.expect("config is required"),
+            s3_service: self.s3_service.expect("s3_service is required"),
+            document_db: self.document_db.expect("document_db is required"),
+            modal_ocr: self.modal_ocr.expect("modal_ocr is required"),
+            modal_extract: self.modal_extract.expect("modal_extract is required"),
+            modal_embedding: self.modal_embedding.expect("modal_embedding is required"),
+            arda_api: self.arda_api.expect("arda_api is required"),
+            company_service: self.company_service.expect("company_service is required"),
+            deal_transformer: self.deal_transformer.expect("deal_transformer is required"),
+            orchestrator: self.orchestrator.expect("orchestrator is required"),
+            batch_processor: self.batch_processor.expect("batch_processor is required"),
+            openrouter: self.openrouter.expect("openrouter is required"),
+            semantic_search: self.semantic_search.expect("semantic_search is required"),
+            field_mapper: self.field_mapper.expect("field_mapper is required"),
+        }
+    }
+}
+
 /// Centralized application state shared across all routes
 ///
 /// Contains all services needed for document ingestion and processing.
@@ -25,15 +159,19 @@ pub struct AppState {
     pub document_db: DocumentDbService,
 
     /// Modal OCR client for text extraction
+    #[allow(dead_code)]
     pub modal_ocr: ModalOcrClient,
 
     /// Modal NuExtract client for structured extraction
+    #[allow(dead_code)]
     pub modal_extract: ModalExtractClient,
 
     /// Modal embedding client for generating text embeddings
+    #[allow(dead_code)]
     pub modal_embedding: ModalEmbeddingClient,
 
     /// ARDA Credit Server API client for PostgreSQL insertion
+    #[allow(dead_code)]
     pub arda_api: ArdaApiClient,
 
     /// Company service for managing company lookups and creation
@@ -59,38 +197,5 @@ pub struct AppState {
 }
 
 impl AppState {
-    /// Create new application state with all services
-    pub fn new(
-        config: Config,
-        s3_service: S3Service,
-        document_db: DocumentDbService,
-        modal_ocr: ModalOcrClient,
-        modal_extract: ModalExtractClient,
-        modal_embedding: ModalEmbeddingClient,
-        arda_api: ArdaApiClient,
-        company_service: CompanyService,
-        deal_transformer: DealTransformer,
-        orchestrator: PipelineOrchestrator,
-        batch_processor: BatchProcessor,
-        openrouter: OpenRouterClient,
-        semantic_search: SemanticSearchService,
-        field_mapper: FieldMapperService,
-    ) -> Self {
-        Self {
-            config,
-            s3_service,
-            document_db,
-            modal_ocr,
-            modal_extract,
-            modal_embedding,
-            arda_api,
-            company_service,
-            deal_transformer,
-            orchestrator,
-            batch_processor,
-            openrouter,
-            semantic_search,
-            field_mapper,
-        }
-    }
+    // Constructor removed - use AppStateBuilder instead
 }

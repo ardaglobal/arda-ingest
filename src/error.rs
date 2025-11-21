@@ -18,6 +18,7 @@ pub enum AppError {
     FileTooLarge(String),
 
     #[error("Configuration error: {0}")]
+    #[allow(dead_code)]
     ConfigError(String),
 
     #[error("External API error: {0}")]

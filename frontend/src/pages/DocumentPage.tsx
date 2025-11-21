@@ -61,8 +61,9 @@ export default function DocumentPage() {
   const confirmMutation = useMutation({
     mutationFn: async () => {
       if (!id) throw new Error('No document ID');
-      // Pass deal data if available
-      return await api.confirmExtraction(id, dealData);
+      // Pass deal data if edited, otherwise use extracted data
+      const dataToConfirm = dealData || document?.deal_extraction?.deal || null;
+      return await api.confirmExtraction(id, dataToConfirm);
     },
     onSuccess: () => {
       // Invalidate queries to refetch updated status
@@ -111,13 +112,15 @@ export default function DocumentPage() {
   };
 
   // Check if deal data is valid (has required fields)
+  // Check dealData if user edited, otherwise check extracted data
   const isDealDataValid = () => {
-    if (!dealData) return false;
+    const dataToCheck = dealData || document?.deal_extraction?.deal;
+    if (!dataToCheck) return false;
     return (
-      dealData.originator_name &&
-      dealData.originator_name.trim() !== '' &&
-      dealData.principal_amount &&
-      dealData.principal_amount.trim() !== ''
+      dataToCheck.originator_name &&
+      dataToCheck.originator_name.trim() !== '' &&
+      dataToCheck.principal_amount &&
+      dataToCheck.principal_amount.trim() !== ''
     );
   };
 
@@ -190,7 +193,7 @@ export default function DocumentPage() {
             status={document.status}
             filename={document.filename}
             pageCount={document.ocr_metadata?.page_count}
-            processingTimeMs={document.ocr_metadata?.processing_time_ms}
+            createdAt={document.created_at}
             errorMessage={document.error_message}
             progressPercentage={document.progress_percentage}
           />

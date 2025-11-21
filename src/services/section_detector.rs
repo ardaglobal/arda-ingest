@@ -5,6 +5,7 @@ use crate::models::document_types::DocumentType;
 
 /// A detected section in a document
 #[derive(Debug, Clone)]
+#[allow(dead_code)]
 pub struct DetectedSection {
     /// Section title/name
     pub title: String,
@@ -28,12 +29,16 @@ pub struct DetectedSection {
 #[derive(Clone)]
 pub struct SectionDetector {
     /// Matches: "1. Section Title" or "1.01 Section Title"
+    #[allow(dead_code)]
     numbered_section: Regex,
     /// Matches: "ARTICLE I - TITLE" or "ARTICLE 1: TITLE"
+    #[allow(dead_code)]
     article_header: Regex,
     /// Matches: "SECTION 1.01 - Title" or "Section 1.01: Title"
+    #[allow(dead_code)]
     section_header: Regex,
     /// Matches all caps headers: "DEFINITIONS" or "REPRESENTATIONS AND WARRANTIES"
+    #[allow(dead_code)]
     all_caps_header: Regex,
 }
 
@@ -364,6 +369,7 @@ impl SectionDetector {
     }
 
     /// Get human-readable section summary for logging
+    #[allow(dead_code)]
     pub fn summarize_sections(sections: &[DetectedSection]) -> String {
         sections
             .iter()

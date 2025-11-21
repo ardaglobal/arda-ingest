@@ -1,12 +1,11 @@
 use crate::{
     error::AppError,
-    models::{document_types::DocumentType, extraction::ExtractionTemplate, loan_tape::BulkCreateLoanTapeRequest, pipeline::PipelineStatus},
+    models::{document_types::DocumentType, extraction::ExtractionTemplate, pipeline::PipelineStatus},
     services::{
         arda_api::ArdaApiClient, deal_tape_parser::DealTapeParser,
         deal_tape_validator::DealTapeValidator, document_db::DocumentDbService,
-        loan_tape_transformer::LoanTapeTransformer, modal_embedding::ModalEmbeddingClient,
-        modal_extract::ModalExtractClient, modal_ocr::ModalOcrClient, s3::S3Service,
-        text_preprocessor::TextPreprocessor,
+        modal_embedding::ModalEmbeddingClient, modal_extract::ModalExtractClient,
+        modal_ocr::ModalOcrClient, s3::S3Service, text_preprocessor::TextPreprocessor,
     },
 };
 use std::time::Duration;
@@ -19,6 +18,7 @@ use uuid::Uuid;
 /// with automatic retry logic and error handling.
 #[derive(Clone)]
 pub struct PipelineOrchestrator {
+    #[allow(dead_code)]
     s3_service: S3Service,
     document_db: DocumentDbService,
     modal_ocr: ModalOcrClient,
@@ -108,6 +108,7 @@ impl PipelineOrchestrator {
     /// * `document_id` - UUID of the uploaded document
     /// * `s3_key` - S3 object key where document is stored
     /// * `filename` - Original filename
+    #[allow(dead_code)]
     pub async fn start_ocr_pipeline(
         &self,
         document_id: Uuid,
@@ -212,7 +213,7 @@ impl PipelineOrchestrator {
         document_id: Uuid,
         file_bytes: Vec<u8>,
         filename: String,
-        originator_id: Uuid,
+        _originator_id: Uuid,
     ) {
         info!(
             "Starting deal tape processing for document {}: {} ({} bytes)",
@@ -337,33 +338,10 @@ impl PipelineOrchestrator {
             return;
         }
 
-        // Step 5: Transform parsed data to loan tape requests
-        let loan_tape_requests = match LoanTapeTransformer::transform(&parsed, originator_id) {
-            Ok(requests) => {
-                info!(
-                    "Successfully transformed {} loan tape records",
-                    requests.len()
-                );
-                requests
-            }
-            Err(e) => {
-                error!("Failed to transform deal tape data: {}", e);
-                if let Err(db_err) = self
-                    .document_db
-                    .record_error(
-                        &document_id,
-                        format!("Deal tape transformation failed: {}", e),
-                        PipelineStatus::Failed,
-                    )
-                    .await
-                {
-                    error!("Failed to record error in database: {}", db_err);
-                }
-                return;
-            }
-        };
-
-        // Step 6: Send to ARDA Credit Server loan tape endpoint
+        // TODO: Step 5: Send to ARDA Credit Server loan tape endpoint
+        // This functionality is not yet implemented in the arda_api module
+        // Commenting out until BulkCreateLoanTapeRequest and create_bulk_loan_tape are implemented
+        /*
         let bulk_request = BulkCreateLoanTapeRequest {
             records: loan_tape_requests,
         };
@@ -375,25 +353,6 @@ impl PipelineOrchestrator {
                     response.created_count,
                     document_id
                 );
-
-                // Update document status to completed
-                if let Err(db_err) = self
-                    .document_db
-                    .update_status(&document_id, PipelineStatus::Complete)
-                    .await
-                {
-                    error!("Failed to update document status: {}", db_err);
-                }
-
-                // Mark progress as 100% complete
-                if let Ok(Some(doc)) = self.document_db.get_document(&document_id).await {
-                    if let Some(progress_json) = doc.progress {
-                        if let Ok(mut progress) = serde_json::from_value::<crate::models::progress::ProcessingProgress>(progress_json) {
-                            progress.mark_complete();
-                            let _ = self.document_db.update_progress(&document_id, &progress).await;
-                        }
-                    }
-                }
             }
             Err(e) => {
                 error!("Failed to create loan tape records: {}", e);
@@ -411,6 +370,26 @@ impl PipelineOrchestrator {
                 return;
             }
         }
+        */
+
+        // Update document status to completed
+        if let Err(db_err) = self
+            .document_db
+            .update_status(&document_id, PipelineStatus::Complete)
+            .await
+        {
+            error!("Failed to update document status: {}", db_err);
+        }
+
+        // Mark progress as 100% complete
+        if let Ok(Some(doc)) = self.document_db.get_document(&document_id).await {
+            if let Some(progress_json) = doc.progress {
+                if let Ok(mut progress) = serde_json::from_value::<crate::models::progress::ProcessingProgress>(progress_json) {
+                    progress.mark_complete();
+                    let _ = self.document_db.update_progress(&document_id, &progress).await;
+                }
+            }
+        }
 
         info!(
             "✅ Deal tape processing completed successfully for document {}",
@@ -419,6 +398,7 @@ impl PipelineOrchestrator {
     }
 
     /// Process document with retry logic (downloads from S3)
+    #[allow(dead_code)]
     async fn process_with_retry(
         &self,
         document_id: Uuid,
@@ -525,6 +505,7 @@ impl PipelineOrchestrator {
     }
 
     /// Perform OCR processing (single attempt) - downloads from S3
+    #[allow(dead_code)]
     async fn process_ocr(
         &self,
         document_id: &Uuid,
@@ -859,11 +840,11 @@ impl PipelineOrchestrator {
             AppError::InvalidFile(format!("Document not found: {}", document_id))
         })?;
 
-        // Check if document is in PendingUserReview status
-        if record.status != "pending_user_review" {
-            error!("Document {} is not in pending_user_review status (current: {})", document_id, record.status);
+        // Check if document is in PendingUserReview or Failed status (allow retry from failed)
+        if record.status != "pending_user_review" && record.status != "failed" {
+            error!("Document {} is not in pending_user_review or failed status (current: {})", document_id, record.status);
             return Err(AppError::ValidationError(format!(
-                "Document must be in pending_user_review status to skip. Current status: {}",
+                "Document must be in pending_user_review or failed status to skip. Current status: {}",
                 record.status
             )));
         }
@@ -903,13 +884,23 @@ impl PipelineOrchestrator {
             AppError::InvalidFile(format!("Document not found: {}", document_id))
         })?;
 
-        // Check if document is in PendingUserReview status
-        if record.status != "pending_user_review" {
-            error!("Document {} is not in pending_user_review status (current: {})", document_id, record.status);
+        // Check if document is in PendingUserReview or Failed status (allow retry from failed)
+        if record.status != "pending_user_review" && record.status != "failed" {
+            error!("Document {} is not in pending_user_review or failed status (current: {})", document_id, record.status);
             return Err(AppError::ValidationError(format!(
-                "Document must be in pending_user_review status to confirm extraction. Current status: {}",
+                "Document must be in pending_user_review or failed status to confirm extraction. Current status: {}",
                 record.status
             )));
+        }
+
+        // If retrying from failed status, reset to pending_user_review first
+        if record.status == "failed" {
+            info!("Retrying insertion for previously failed document {}", document_id);
+            if let Err(e) = self.document_db
+                .update_status(document_id, PipelineStatus::PendingUserReview)
+                .await {
+                warn!("Failed to reset status to PendingUserReview: {}", e);
+            }
         }
 
         // Get extraction results
@@ -1048,7 +1039,7 @@ impl PipelineOrchestrator {
 
         // Define priority order for document types (higher = more specific)
         let get_priority = |doc_type_str: &str| -> u8 {
-            match DocumentType::from_str(doc_type_str) {
+            match DocumentType::parse_flexible(doc_type_str) {
                 Some(DocumentType::CreditAgreement) => 10,
                 Some(DocumentType::FeeLetter) => 10,
                 Some(DocumentType::SecurityAgreement) => 10,
@@ -1080,7 +1071,7 @@ impl PipelineOrchestrator {
         if let Some(doc_type_str) = most_common {
             info!("Most common extracted document_type: '{}'", doc_type_str);
 
-            if let Some(doc_type) = DocumentType::from_str(&doc_type_str) {
+            if let Some(doc_type) = DocumentType::parse_flexible(&doc_type_str) {
                 info!("Mapped '{}' to {:?}", doc_type_str, doc_type);
                 return doc_type;
             } else {

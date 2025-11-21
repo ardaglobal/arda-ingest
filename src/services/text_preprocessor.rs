@@ -10,9 +10,13 @@ use crate::services::section_detector::{DetectedSection, SectionDetector};
 /// structures text for optimal extraction results.
 #[derive(Clone)]
 pub struct TextPreprocessor {
+    #[allow(dead_code)]
     bbox_pattern: Regex,
+    #[allow(dead_code)]
     page_break_pattern: Regex,
+    #[allow(dead_code)]
     excessive_whitespace: Regex,
+    #[allow(dead_code)]
     section_detector: SectionDetector,
 }
 
@@ -77,6 +81,7 @@ impl TextPreprocessor {
     ///
     /// # Returns
     /// Vector of text sections
+    #[allow(dead_code)]
     pub fn split_into_sections(&self, text: &str) -> Vec<String> {
         // Split by page breaks first
         let pages: Vec<&str> = text.split("[PAGE BREAK]").collect();
@@ -147,6 +152,7 @@ impl TextPreprocessor {
     ///
     /// # Returns
     /// Vector of text sections based on detected document structure
+    #[allow(dead_code)]
     pub fn split_by_detected_sections(
         &self,
         text: &str,
@@ -185,6 +191,7 @@ impl TextPreprocessor {
     /// This method returns the full `DetectedSection` objects with metadata
     /// like line numbers, section numbers, etc. Useful for debugging or
     /// advanced processing workflows.
+    #[allow(dead_code)]
     pub fn detect_sections_with_metadata(
         &self,
         text: &str,

@@ -189,16 +189,4 @@ pub struct TaxonomyResponse {
     pub data: Value,
 }
 
-/// Batch operation response
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct BatchOperationResponse {
-    pub successful: usize,
-    pub failed: usize,
-    pub errors: Vec<BatchError>,
-}
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct BatchError {
-    pub index: usize,
-    pub error: String,
-}

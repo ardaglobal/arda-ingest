@@ -54,6 +54,7 @@ pub struct Covenant {
 
 impl Covenant {
     /// Creates a new covenant with required fields
+    #[allow(dead_code)]
     pub fn new(
         covenant_type: CovenantType,
         subtype: String,
@@ -71,6 +72,7 @@ impl Covenant {
     }
 
     /// Validates that the covenant has all required fields populated
+    #[allow(dead_code)]
     pub fn is_valid(&self) -> bool {
         !self.subtype.is_empty()
             && !self.definition.is_empty()
@@ -78,6 +80,7 @@ impl Covenant {
     }
 
     /// Returns a human-readable string representation of the covenant type
+    #[allow(dead_code)]
     pub fn covenant_type_display(&self) -> &str {
         match self.covenant_type {
             CovenantType::Financial => "Financial",
@@ -93,6 +96,7 @@ impl Covenant {
 
 /// Collection of covenants for structured storage
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[allow(dead_code)]
 pub struct CovenantCollection {
     /// All covenants extracted from the credit agreement
     pub covenants: Vec<Covenant>,
@@ -104,6 +108,7 @@ pub struct CovenantCollection {
 
 impl CovenantCollection {
     /// Creates a new empty covenant collection
+    #[allow(dead_code)]
     pub fn new() -> Self {
         Self {
             covenants: Vec::new(),
@@ -112,11 +117,13 @@ impl CovenantCollection {
     }
 
     /// Adds a covenant to the collection
+    #[allow(dead_code)]
     pub fn add_covenant(&mut self, covenant: Covenant) {
         self.covenants.push(covenant);
     }
 
     /// Returns covenants of a specific type
+    #[allow(dead_code)]
     pub fn covenants_by_type(&self, covenant_type: &CovenantType) -> Vec<&Covenant> {
         self.covenants
             .iter()
@@ -125,11 +132,13 @@ impl CovenantCollection {
     }
 
     /// Returns the total number of covenants
+    #[allow(dead_code)]
     pub fn count(&self) -> usize {
         self.covenants.len()
     }
 
     /// Returns counts by covenant type
+    #[allow(dead_code)]
     pub fn counts_by_type(&self) -> std::collections::HashMap<String, usize> {
         let mut counts = std::collections::HashMap::new();
         for covenant in &self.covenants {
@@ -149,6 +158,7 @@ impl Default for CovenantCollection {
 
 /// Metadata about the covenant extraction process
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[allow(dead_code)]
 pub struct CovenantExtractionMetadata {
     /// Number of covenants extracted
     pub covenant_count: usize,

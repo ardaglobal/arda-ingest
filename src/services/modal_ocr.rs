@@ -7,7 +7,7 @@ use reqwest::{Client, StatusCode};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use tokio::sync::Semaphore;
-use tracing::{debug, error, info};
+use tracing::{debug, error, info, warn};
 
 /// Modal OCR client for DeepSeek multimodal OCR model
 ///
@@ -186,6 +186,14 @@ impl ModalOcrClient {
                         ))
                     })?;
 
+                // Debug: Log OCR response metadata
+                debug!("OCR response metadata: page_count={:?}, language={:?}, confidence={:?}, processing_time_ms={:?}",
+                    ocr_response.page_count,
+                    ocr_response.language,
+                    ocr_response.confidence,
+                    ocr_response.processing_time_ms
+                );
+
                 // Clean up the OCR text to remove special tokens
                 let cleaned_text = Self::clean_ocr_text(&ocr_response.text);
 
@@ -195,6 +203,11 @@ impl ModalOcrClient {
                     ocr_response.text.len(),
                     cleaned_text.len()
                 );
+
+                // Warn if page_count is missing
+                if ocr_response.page_count.is_none() {
+                    warn!("⚠️  Modal OCR response did not include page_count - check Modal service configuration");
+                }
 
                 Ok(OcrResult {
                     text: cleaned_text,
@@ -256,6 +269,7 @@ impl ModalOcrClient {
     }
 
     /// Health check for OCR endpoint
+    #[allow(dead_code)]
     pub async fn health_check(&self) -> Result<(), AppError> {
         debug!("Performing health check on Modal OCR endpoint");
 

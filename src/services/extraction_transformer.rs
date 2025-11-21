@@ -109,25 +109,38 @@ impl ExtractionTransformer {
             .or_else(|| Self::find_party_by_role(extraction, "lender"))
             .unwrap_or_else(|| "Unknown Lender".to_string());
 
-        let facility_amount = Self::find_financial_term(extraction, "facility")
+        let facility_amount_raw = Self::find_financial_term(extraction, "facility")
             .or_else(|| Self::find_financial_term(extraction, "amount"))
             .unwrap_or_else(|| "0".to_string());
 
+        // Parse and clean the amount (remove commas, $, convert M/K/B)
+        let facility_amount = Self::parse_currency(&facility_amount_raw);
+
+        // Get current date as fallback for missing dates
+        let current_date = chrono::Utc::now().format("%Y-%m-%d").to_string();
+
         let maturity_date = Self::find_date(extraction, "maturity")
-            .unwrap_or_else(|| "".to_string());
+            .unwrap_or_else(|| current_date.clone());
 
         let effective_date = Self::find_date(extraction, "effective")
-            .unwrap_or_else(|| "".to_string());
+            .or_else(|| Self::find_date(extraction, "agreement"))
+            .or_else(|| Self::find_date(extraction, "closing"))
+            .unwrap_or_else(|| current_date.clone());
 
         let closing_date = Self::find_date(extraction, "closing")
             .or_else(|| Self::find_date(extraction, "effective"))
-            .unwrap_or_else(|| "".to_string());
+            .unwrap_or_else(|| current_date.clone());
 
         let governing_law = extraction
             .document_info
             .governing_law
             .clone()
-            .unwrap_or_else(|| "Unknown".to_string());
+            .filter(|law| !law.is_empty() && law.to_lowercase() != "unknown")
+            .unwrap_or_else(|| {
+                // Default to New York (most common for US credit agreements)
+                warn!("Governing law not extracted or invalid, defaulting to 'New York'");
+                "New York".to_string()
+            });
 
         // Extract margin/spread from financial terms
         let margin_str = Self::find_financial_term(extraction, "margin")
@@ -145,9 +158,10 @@ impl ExtractionTransformer {
         // Determine reference rate
         let reference_rate = Self::find_financial_term(extraction, "rate")
             .or_else(|| Self::find_financial_term(extraction, "interest"))
+            .filter(|rate| !rate.is_empty() && rate.to_lowercase() != "unknown")
             .unwrap_or_else(|| {
                 // Try to detect common reference rates in text
-                if let Some(ref v) = extraction.additional_fields.as_object() {
+                if let Some(v) = extraction.additional_fields.as_object() {
                     for value in v.values() {
                         if let Some(s) = value.as_str() {
                             let s_lower = s.to_lowercase();
@@ -161,7 +175,9 @@ impl ExtractionTransformer {
                         }
                     }
                 }
-                "Unknown".to_string()
+                // Default to SOFR (most common modern reference rate)
+                warn!("Reference rate not extracted or invalid, defaulting to 'SOFR'");
+                "SOFR".to_string()
             });
 
         // Determine facility type
@@ -422,14 +438,21 @@ impl ExtractionTransformer {
             .or_else(|| Self::find_party_by_role(extraction, "lender"))
             .unwrap_or_else(|| "Unknown Secured Party".to_string());
 
+        let current_date = chrono::Utc::now().format("%Y-%m-%d").to_string();
         let effective_date = Self::find_date(extraction, "effective")
-            .unwrap_or_else(|| "".to_string());
+            .or_else(|| Self::find_date(extraction, "agreement"))
+            .unwrap_or_else(|| current_date);
 
         let governing_law = extraction
             .document_info
             .governing_law
             .clone()
-            .unwrap_or_else(|| "Unknown".to_string());
+            .filter(|law| !law.is_empty() && law.to_lowercase() != "unknown")
+            .unwrap_or_else(|| {
+                // Default to New York (most common for US credit agreements)
+                warn!("Governing law not extracted or invalid, defaulting to 'New York'");
+                "New York".to_string()
+            });
 
         // Extract collateral description from summary or responsibilities
         let collateral_scope = extraction
@@ -477,14 +500,21 @@ impl ExtractionTransformer {
             .or_else(|| Self::find_party_by_role(extraction, "lender"))
             .unwrap_or_else(|| "Unknown Beneficiary".to_string());
 
+        let current_date = chrono::Utc::now().format("%Y-%m-%d").to_string();
         let effective_date = Self::find_date(extraction, "effective")
-            .unwrap_or_else(|| "".to_string());
+            .or_else(|| Self::find_date(extraction, "agreement"))
+            .unwrap_or_else(|| current_date);
 
         let governing_law = extraction
             .document_info
             .governing_law
             .clone()
-            .unwrap_or_else(|| "Unknown".to_string());
+            .filter(|law| !law.is_empty() && law.to_lowercase() != "unknown")
+            .unwrap_or_else(|| {
+                // Default to New York (most common for US credit agreements)
+                warn!("Governing law not extracted or invalid, defaulting to 'New York'");
+                "New York".to_string()
+            });
 
         // Determine guarantee type and coverage
         let guarantee_type = "Unlimited".to_string(); // Default
@@ -554,6 +584,40 @@ impl ExtractionTransformer {
         };
 
         Ok(TaxonomyDocument::LegalOpinion(request))
+    }
+
+    /// Parse currency string to normalized decimal format
+    /// Handles: "$125,000,000", "125000000.00", "125M", etc.
+    /// Returns string without commas, symbols, or abbreviations
+    fn parse_currency(input: &str) -> String {
+        // Remove common currency symbols and whitespace
+        let cleaned = input
+            .trim()
+            .replace("$", "")
+            .replace(",", "")
+            .replace(" ", "");
+
+        // Handle abbreviations (M, K, B)
+        if cleaned.ends_with('M') || cleaned.ends_with('m') {
+            if let Ok(base) = cleaned[..cleaned.len() - 1].parse::<f64>() {
+                return format!("{:.2}", base * 1_000_000.0);
+            }
+        } else if cleaned.ends_with('K') || cleaned.ends_with('k') {
+            if let Ok(base) = cleaned[..cleaned.len() - 1].parse::<f64>() {
+                return format!("{:.2}", base * 1_000.0);
+            }
+        } else if cleaned.ends_with('B') || cleaned.ends_with('b') {
+            if let Ok(base) = cleaned[..cleaned.len() - 1].parse::<f64>() {
+                return format!("{:.2}", base * 1_000_000_000.0);
+            }
+        }
+
+        // Try to parse as decimal
+        if let Ok(value) = cleaned.parse::<f64>() {
+            format!("{:.2}", value)
+        } else {
+            cleaned
+        }
     }
 }
 

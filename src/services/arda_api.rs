@@ -1,7 +1,7 @@
 use crate::{
     config::ArdaApiConfig,
     error::AppError,
-    models::{loan_tape::*, taxonomy::*},
+    models::taxonomy::*,
 };
 use reqwest::{Client, StatusCode};
 use tracing::{debug, error, info};
@@ -29,10 +29,7 @@ impl ArdaApiClient {
         format!("{}/api/v1/taxonomy/{}", self.config.base_url, path)
     }
 
-    /// Build the full URL for a loan tape API endpoint
-    fn build_loan_tape_url(&self, path: &str) -> String {
-        format!("{}/api/v1/loan-tape{}", self.config.base_url, path)
-    }
+
 
     /// Create a request builder with authentication headers
     fn request_builder(
@@ -284,9 +281,9 @@ impl ArdaApiClient {
             }
             StatusCode::UNAUTHORIZED => {
                 error!("Unauthorized request for {}", doc_type);
-                Err(AppError::ExternalApiError(format!(
-                    "Unauthorized: Check API key configuration"
-                )))
+                Err(AppError::ExternalApiError(
+                    "Unauthorized: Check API key configuration".to_string()
+                ))
             }
             StatusCode::INTERNAL_SERVER_ERROR => {
                 let error_text = response.text().await.unwrap_or_default();
@@ -299,258 +296,6 @@ impl ArdaApiClient {
             _ => {
                 let error_text = response.text().await.unwrap_or_default();
                 error!("Unexpected status {} for {}: {}", status, doc_type, error_text);
-                Err(AppError::ExternalApiError(format!(
-                    "Unexpected response status {}: {}",
-                    status, error_text
-                )))
-            }
-        }
-    }
-
-    /// Create a single loan tape record
-    ///
-    /// Creates a new deal with comprehensive loan tape fields including
-    /// collateral information, credit metrics, and blockchain tracking.
-    pub async fn create_loan_tape(
-        &self,
-        request: CreateLoanTapeRequest,
-    ) -> Result<LoanTapeResponse, AppError> {
-        info!("Creating loan tape record");
-
-        let url = self.build_loan_tape_url("");
-        let response = self
-            .request_builder(reqwest::Method::POST, &url)
-            .json(&request)
-            .send()
-            .await
-            .map_err(|e| AppError::ExternalApiError(format!("Failed to send request: {}", e)))?;
-
-        self.handle_loan_tape_response(response).await
-    }
-
-    /// Create multiple loan tape records in bulk
-    ///
-    /// Creates multiple deal records with comprehensive loan tape fields.
-    /// All records are created in a single transaction for atomicity.
-    pub async fn create_bulk_loan_tape(
-        &self,
-        request: BulkCreateLoanTapeRequest,
-    ) -> Result<BulkLoanTapeResponse, AppError> {
-        info!("Creating {} loan tape records in bulk", request.records.len());
-
-        let url = self.build_loan_tape_url("/bulk");
-        let response = self
-            .request_builder(reqwest::Method::POST, &url)
-            .json(&request)
-            .send()
-            .await
-            .map_err(|e| AppError::ExternalApiError(format!("Failed to send request: {}", e)))?;
-
-        let status = response.status();
-
-        match status {
-            StatusCode::OK | StatusCode::CREATED => {
-                debug!("Successfully created bulk loan tape records");
-                let bulk_response = response
-                    .json::<BulkLoanTapeResponse>()
-                    .await
-                    .map_err(|e| {
-                        AppError::ExternalApiError(format!(
-                            "Failed to parse bulk response: {}",
-                            e
-                        ))
-                    })?;
-                Ok(bulk_response)
-            }
-            StatusCode::BAD_REQUEST => {
-                let error_text = response.text().await.unwrap_or_default();
-                error!("Bad request for bulk loan tape: {}", error_text);
-                Err(AppError::ValidationError(format!(
-                    "Invalid bulk request: {}",
-                    error_text
-                )))
-            }
-            StatusCode::UNAUTHORIZED => {
-                error!("Unauthorized request for bulk loan tape");
-                Err(AppError::ExternalApiError(
-                    "Unauthorized: Check API key configuration".to_string(),
-                ))
-            }
-            StatusCode::INTERNAL_SERVER_ERROR => {
-                let error_text = response.text().await.unwrap_or_default();
-                error!("Server error for bulk loan tape: {}", error_text);
-                Err(AppError::ExternalApiError(format!(
-                    "Server error: {}",
-                    error_text
-                )))
-            }
-            _ => {
-                let error_text = response.text().await.unwrap_or_default();
-                error!(
-                    "Unexpected status {} for bulk loan tape: {}",
-                    status, error_text
-                );
-                Err(AppError::ExternalApiError(format!(
-                    "Unexpected response status {}: {}",
-                    status, error_text
-                )))
-            }
-        }
-    }
-
-    /// Get a single loan tape record by ID
-    ///
-    /// Retrieves a complete loan tape record with all joined and computed fields.
-    pub async fn get_loan_tape(
-        &self,
-        loan_id: &uuid::Uuid,
-    ) -> Result<LoanTapeResponse, AppError> {
-        info!("Fetching loan tape record: {}", loan_id);
-
-        let url = self.build_loan_tape_url(&format!("/{}", loan_id));
-        let response = self
-            .request_builder(reqwest::Method::GET, &url)
-            .send()
-            .await
-            .map_err(|e| AppError::ExternalApiError(format!("Failed to send request: {}", e)))?;
-
-        self.handle_loan_tape_response(response).await
-    }
-
-    /// List loan tape records with pagination and filtering
-    ///
-    /// Retrieves loan tape records with full detail including:
-    /// - Company information (originator/investor names and KYB status)
-    /// - Computed metrics (APR, days to maturity)
-    /// - Payment statistics (aggregated from deal_payments table)
-    pub async fn list_loan_tapes(
-        &self,
-        query: ListLoanTapeQuery,
-    ) -> Result<LoanTapeListResponse, AppError> {
-        info!("Listing loan tape records");
-
-        let url = self.build_loan_tape_url("");
-
-        let mut request = self.request_builder(reqwest::Method::GET, &url);
-
-        // Add query parameters if present
-        if let Some(status) = &query.status {
-            request = request.query(&[("status", status)]);
-        }
-        if let Some(limit) = query.limit {
-            request = request.query(&[("limit", limit.to_string())]);
-        }
-        if let Some(offset) = query.offset {
-            request = request.query(&[("offset", offset.to_string())]);
-        }
-
-        let response = request
-            .send()
-            .await
-            .map_err(|e| AppError::ExternalApiError(format!("Failed to send request: {}", e)))?;
-
-        let status = response.status();
-
-        match status {
-            StatusCode::OK => {
-                debug!("Successfully listed loan tape records");
-                let list_response = response
-                    .json::<LoanTapeListResponse>()
-                    .await
-                    .map_err(|e| {
-                        AppError::ExternalApiError(format!(
-                            "Failed to parse list response: {}",
-                            e
-                        ))
-                    })?;
-                Ok(list_response)
-            }
-            StatusCode::BAD_REQUEST => {
-                let error_text = response.text().await.unwrap_or_default();
-                error!("Bad request for list loan tapes: {}", error_text);
-                Err(AppError::ValidationError(format!(
-                    "Invalid list request: {}",
-                    error_text
-                )))
-            }
-            StatusCode::UNAUTHORIZED => {
-                error!("Unauthorized request for list loan tapes");
-                Err(AppError::ExternalApiError(
-                    "Unauthorized: Check API key configuration".to_string(),
-                ))
-            }
-            StatusCode::INTERNAL_SERVER_ERROR => {
-                let error_text = response.text().await.unwrap_or_default();
-                error!("Server error for list loan tapes: {}", error_text);
-                Err(AppError::ExternalApiError(format!(
-                    "Server error: {}",
-                    error_text
-                )))
-            }
-            _ => {
-                let error_text = response.text().await.unwrap_or_default();
-                error!(
-                    "Unexpected status {} for list loan tapes: {}",
-                    status, error_text
-                );
-                Err(AppError::ExternalApiError(format!(
-                    "Unexpected response status {}: {}",
-                    status, error_text
-                )))
-            }
-        }
-    }
-
-    /// Handle loan tape API response
-    async fn handle_loan_tape_response(
-        &self,
-        response: reqwest::Response,
-    ) -> Result<LoanTapeResponse, AppError> {
-        let status = response.status();
-
-        match status {
-            StatusCode::OK | StatusCode::CREATED => {
-                debug!("Successfully processed loan tape request");
-                let loan_tape_response = response
-                    .json::<LoanTapeResponse>()
-                    .await
-                    .map_err(|e| {
-                        AppError::ExternalApiError(format!(
-                            "Failed to parse loan tape response: {}",
-                            e
-                        ))
-                    })?;
-                Ok(loan_tape_response)
-            }
-            StatusCode::BAD_REQUEST => {
-                let error_text = response.text().await.unwrap_or_default();
-                error!("Bad request for loan tape: {}", error_text);
-                Err(AppError::ValidationError(format!(
-                    "Invalid loan tape request: {}",
-                    error_text
-                )))
-            }
-            StatusCode::UNAUTHORIZED => {
-                error!("Unauthorized request for loan tape");
-                Err(AppError::ExternalApiError(
-                    "Unauthorized: Check API key configuration".to_string(),
-                ))
-            }
-            StatusCode::NOT_FOUND => {
-                error!("Loan tape record not found");
-                Err(AppError::NotFound("Loan tape record not found".to_string()))
-            }
-            StatusCode::INTERNAL_SERVER_ERROR => {
-                let error_text = response.text().await.unwrap_or_default();
-                error!("Server error for loan tape: {}", error_text);
-                Err(AppError::ExternalApiError(format!(
-                    "Server error: {}",
-                    error_text
-                )))
-            }
-            _ => {
-                let error_text = response.text().await.unwrap_or_default();
-                error!("Unexpected status {} for loan tape: {}", status, error_text);
                 Err(AppError::ExternalApiError(format!(
                     "Unexpected response status {}: {}",
                     status, error_text

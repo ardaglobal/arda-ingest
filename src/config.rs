@@ -5,6 +5,7 @@ pub struct Config {
     pub server: ServerConfig,
     pub s3: S3Config,
     pub arda_api: ArdaApiConfig,
+    #[allow(dead_code)]
     pub surrealdb: SurrealDbConfig,
     pub surrealdb_docs: SurrealDbConfig,
     pub modal: ModalConfig,

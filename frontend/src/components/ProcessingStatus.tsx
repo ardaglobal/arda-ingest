@@ -1,3 +1,4 @@
+import { useState, useEffect } from 'react';
 import { CheckCircle, Loader2, XCircle, Circle, Zap } from 'lucide-react';
 import type { DocumentStatus } from '../api/types';
 
@@ -5,7 +6,7 @@ interface ProcessingStatusProps {
   status: DocumentStatus;
   filename: string;
   pageCount?: number;
-  processingTimeMs?: number;
+  createdAt?: string; // ISO timestamp for live timer calculation
   errorMessage?: string | null;
   progressPercentage?: number;
 }
@@ -40,12 +41,36 @@ export default function ProcessingStatus({
   status,
   filename,
   pageCount,
-  processingTimeMs,
+  createdAt,
   errorMessage,
   progressPercentage = 0,
 }: ProcessingStatusProps) {
   const isError = ERROR_STATUSES.includes(status);
   const isComplete = status === 'complete';
+
+  // Live timer: calculate elapsed time since document creation
+  const [elapsedSeconds, setElapsedSeconds] = useState<number>(0);
+
+  useEffect(() => {
+    if (!createdAt) return;
+
+    // Calculate initial elapsed time
+    const startTime = new Date(createdAt).getTime();
+    const updateElapsed = () => {
+      const now = Date.now();
+      const elapsed = (now - startTime) / 1000;
+      setElapsedSeconds(elapsed);
+    };
+
+    // Update immediately
+    updateElapsed();
+
+    // Update every second if not complete
+    if (!isComplete && !isError) {
+      const interval = setInterval(updateElapsed, 1000);
+      return () => clearInterval(interval);
+    }
+  }, [createdAt, isComplete, isError]);
 
   // Use different stages based on file type
   const STAGES = isDealTape(filename) ? DEAL_TAPE_STAGES : DOCUMENT_STAGES;
@@ -186,24 +211,30 @@ export default function ProcessingStatus({
         </div>
 
         {/* Metadata Grid */}
-        {(pageCount !== undefined || processingTimeMs !== undefined) && (
-          <div className="grid grid-cols-2 gap-4 mb-6">
-            {pageCount !== undefined && (
-              <div className="bg-gradient-to-br from-indigo-50 to-purple-50 rounded-xl p-4 text-center border border-indigo-100">
+        <div className="grid grid-cols-2 gap-4 mb-6">
+          {/* Page Count - Show if available (after OCR completes) */}
+          <div className="bg-gradient-to-br from-indigo-50 to-purple-50 rounded-xl p-4 text-center border border-indigo-100">
+            {pageCount !== undefined ? (
+              <>
                 <div className="text-2xl font-bold text-indigo-600">{pageCount}</div>
                 <div className="text-xs text-gray-600 font-medium mt-1">Pages</div>
-              </div>
-            )}
-            {processingTimeMs !== undefined && (
-              <div className="bg-gradient-to-br from-amber-50 to-orange-50 rounded-xl p-4 text-center border border-amber-100">
-                <div className="text-2xl font-bold text-amber-600">
-                  {(processingTimeMs / 1000).toFixed(1)}s
-                </div>
-                <div className="text-xs text-gray-600 font-medium mt-1">Time</div>
-              </div>
+              </>
+            ) : (
+              <>
+                <div className="text-lg text-gray-400">—</div>
+                <div className="text-xs text-gray-500 font-medium mt-1">Pages</div>
+              </>
             )}
           </div>
-        )}
+
+          {/* Live Timer - Always show elapsed time */}
+          <div className="bg-gradient-to-br from-amber-50 to-orange-50 rounded-xl p-4 text-center border border-amber-100">
+            <div className="text-2xl font-bold text-amber-600">
+              {elapsedSeconds > 0 ? `${elapsedSeconds.toFixed(1)}s` : '—'}
+            </div>
+            <div className="text-xs text-gray-600 font-medium mt-1">Time</div>
+          </div>
+        </div>
 
         {/* Error Message */}
         {errorMessage && (
