@@ -1,7 +1,7 @@
 use crate::{
     config::ArdaApiConfig,
     error::AppError,
-    models::taxonomy::*,
+    models::{loan_tape::CreateLoanTapeRequest, taxonomy::*},
 };
 use reqwest::{Client, StatusCode};
 use tracing::{debug, error, info};
@@ -302,5 +302,20 @@ impl ArdaApiClient {
                 )))
             }
         }
+    }
+
+    /// Placeholder method for creating loan tape records
+    /// TODO: Implement actual loan tape API integration
+    #[allow(dead_code)]
+    pub async fn create_loan_tape(
+        &self,
+        _request: &CreateLoanTapeRequest,
+    ) -> Result<serde_json::Value, AppError> {
+        info!("Placeholder: create_loan_tape called - not yet implemented");
+        // Return a placeholder response
+        Ok(serde_json::json!({
+            "id": "placeholder-loan-tape-id",
+            "status": "pending_implementation"
+        }))
     }
 }

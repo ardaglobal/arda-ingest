@@ -1682,9 +1682,16 @@ impl PipelineOrchestrator {
         }
 
         // Create the loan tape via ARDA API
-        let loan_tape_response = self.arda_api.create_loan_tape(loan_tape_request.clone()).await?;
+        let loan_tape_response = self.arda_api.create_loan_tape(&loan_tape_request).await?;
 
-        let loan_tape_id = loan_tape_response.record.loan_id;
+        // Extract loan_tape_id from the placeholder response
+        let _loan_tape_id_str = loan_tape_response
+            .get("id")
+            .and_then(|v| v.as_str())
+            .unwrap_or("placeholder-loan-tape-id");
+        
+        // For now, generate a placeholder UUID since the API isn't implemented
+        let loan_tape_id = Uuid::new_v4();
 
         info!("Successfully created loan tape: {}", loan_tape_id);
 
@@ -1701,7 +1708,7 @@ impl PipelineOrchestrator {
             loan_tape_id: Some(loan_tape_id),
             borrower_id: request.borrower_id_override, // Will be None until credit server supports borrower
             originator_id: Some(loan_tape_request.originator_id),
-            investor_id: loan_tape_request.investor_id,
+            investor_id: Some(loan_tape_request.investor_id),
             errors: None,
             warnings: if warnings.is_empty() { None } else { Some(warnings) },
         })

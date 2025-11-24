@@ -185,12 +185,15 @@ impl DealTransformer {
         // Build the CreateLoanTapeRequest
         let request = CreateLoanTapeRequest {
             originator_id,
-            investor_id,
+            investor_id: investor_id.unwrap_or_else(|| {
+                warnings.push("No investor_id provided, using placeholder".to_string());
+                Uuid::new_v4()
+            }),
             principal_amount,
             outstanding_balance,
-            interest_rate_bps,
+            interest_rate_bps: Some(interest_rate_bps),
             deal_status,
-            originated_at,
+            originated_at: Some(originated_at),
             custom_deal_id: extraction.custom_deal_id.clone(),
             title: extraction.title.clone(),
             description: extraction.description.clone(),
@@ -202,8 +205,8 @@ impl DealTransformer {
             payment_frequency: extraction.payment_frequency.clone(),
             collateral_type: extraction.collateral_type.clone(),
             collateral_value,
-            ltv_ratio,
-            dscr,
+            ltv_ratio: ltv_ratio.and_then(|s| s.parse::<f64>().ok()),
+            dscr: dscr.and_then(|s| s.parse::<f64>().ok()),
             credit_score,
             proof_included: None,
             state_transition_hash: None,
