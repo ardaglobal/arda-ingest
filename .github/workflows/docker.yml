@@ -23,7 +23,8 @@ env:
 
 jobs:
   build-and-push:
-    runs-on: ubuntu-latest
+    runs-on:
+      - codebuild-arda-credit-${{ github.run_id }}-${{ github.run_attempt }} image:ubuntu-7.0 instance-size:2xlarge
     permissions:
       contents: read
       packages: write
@@ -92,3 +93,10 @@ jobs:
           platforms: ${{ steps.platforms.outputs.platforms }}
           cache-from: type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_BASE }}/${{ env.REPO_NAME }}:latest
           cache-to: type=inline
+  deploy-easypanel:
+    needs: build-and-push
+    if: github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/easypanel.yml
+    secrets:
+      EASYPANEL_DEPLOY_TOKEN: ${{ secrets.EASYPANEL_DEPLOY_TOKEN }}
+      

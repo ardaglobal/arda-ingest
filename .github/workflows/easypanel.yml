@@ -1,9 +1,10 @@
 name: Deploy to Easypanel
 
 on:
-  push:
-    branches:
-      - main  # deploy when pushing to main
+  workflow_call:
+    secrets:
+      EASYPANEL_DEPLOY_TOKEN:
+        required: true
 
 jobs:
   deploy:
@@ -11,7 +12,7 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Trigger Easypanel Deployment
         run: |
