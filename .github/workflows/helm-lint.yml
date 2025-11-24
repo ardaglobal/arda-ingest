@@ -1,0 +1,127 @@
+name: Helm Lint
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - 'helm/**'
+      - '.github/workflows/helm-lint.yml'
+  pull_request:
+    paths:
+      - 'helm/**'
+      - '.github/workflows/helm-lint.yml'
+
+concurrency:
+  # One lane per PR or branch. New runs cancel older ones in that lane.
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  helm-lint:
+    name: Helm Lint
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+
+      - name: Set up Helm
+        uses: azure/setup-helm@v4
+        with:
+          version: 'latest'
+
+      - name: Update Helm dependencies
+        run: |
+          echo "Updating Helm chart dependencies..."
+          helm dependency update helm/ || echo "No dependencies to update"
+
+      - name: Lint Helm chart (strict mode)
+        run: |
+          echo "Running Helm lint with strict validation..."
+          helm lint helm/ --strict
+
+      - name: Validate chart with default values
+        run: |
+          echo "Rendering Helm templates with default values..."
+          helm template test-release helm/ --dry-run > /dev/null
+          echo "✅ Default values validation successful"
+
+      - name: Validate chart with custom values
+        run: |
+          echo "Rendering Helm templates with custom test values..."
+          helm template test-release helm/ \
+            --set 'image.repository=test-registry/arda-ingest' \
+            --set 'image.tag=v1.0.0' \
+            --set 'ingress.enabled=true' \
+            --set 'ingress.hosts[0].host=ingest.test.example.com' \
+            --set 'secrets.AWS_ACCESS_KEY_ID=test-key' \
+            --set 'secrets.ARDA_API_KEY=test-api-key' \
+            --dry-run > /dev/null
+          echo "✅ Custom values validation successful"
+
+      - name: Validate chart with IRSA (AWS IAM Roles for Service Accounts)
+        run: |
+          echo "Rendering Helm templates with IRSA configuration..."
+          helm template test-release helm/ \
+            --set 'serviceAccount.annotations.eks\.amazonaws\.com/role-arn=arn:aws:iam::123456789012:role/arda-ingest-role' \
+            --set 'replicaCount=2' \
+            --dry-run > /dev/null
+          echo "✅ IRSA validation successful"
+
+      - name: Validate chart with ALB ingress
+        run: |
+          echo "Rendering Helm templates with ALB ingress configuration..."
+          helm template test-release helm/ \
+            --set 'ingress.enabled=true' \
+            --set 'ingress.className=alb' \
+            --set 'ingress.hosts[0].host=ingest.arda.credit' \
+            --set 'ingress.annotations.alb\.ingress\.kubernetes\.io/certificate-arn=arn:aws:acm:us-east-1:123456789012:certificate/test' \
+            --set 'ingress.annotations.alb\.ingress\.kubernetes\.io/scheme=internet-facing' \
+            --dry-run > /dev/null
+          echo "✅ ALB ingress validation successful"
+
+      - name: Validate chart with External Secrets
+        run: |
+          echo "Rendering Helm templates with External Secrets enabled..."
+          helm template test-release helm/ \
+            --set 'externalSecrets.enabled=true' \
+            --set 'externalSecrets.secretStoreRef.name=aws-secrets-manager' \
+            --set 'externalSecrets.secretStoreRef.kind=SecretStore' \
+            --dry-run > /dev/null
+          echo "✅ External Secrets validation successful"
+
+      - name: Test chart packaging
+        run: |
+          echo "Testing Helm chart packaging..."
+          helm package helm/
+          ls -lh arda-ingest-*.tgz
+          echo "✅ Chart packaging successful"
+
+      - name: Generate validation summary
+        if: success()
+        run: |
+          echo "## ✅ Helm Chart Validation Passed" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "All validation checks completed successfully:" >> $GITHUB_STEP_SUMMARY
+          echo "- ✅ Helm lint (strict mode)" >> $GITHUB_STEP_SUMMARY
+          echo "- ✅ Default values rendering" >> $GITHUB_STEP_SUMMARY
+          echo "- ✅ Custom values rendering" >> $GITHUB_STEP_SUMMARY
+          echo "- ✅ IRSA configuration rendering" >> $GITHUB_STEP_SUMMARY
+          echo "- ✅ ALB ingress rendering" >> $GITHUB_STEP_SUMMARY
+          echo "- ✅ External Secrets rendering" >> $GITHUB_STEP_SUMMARY
+          echo "- ✅ Chart packaging" >> $GITHUB_STEP_SUMMARY
+
+      - name: Generate Helm lint report on failure
+        if: failure()
+        run: |
+          echo "## ❌ Helm Chart Validation Failed" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "Generating detailed lint report..." >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "### Lint Output:" >> $GITHUB_STEP_SUMMARY
+          echo "\`\`\`" >> $GITHUB_STEP_SUMMARY
+          helm lint helm/ --strict 2>&1 || true >> $GITHUB_STEP_SUMMARY
+          echo "\`\`\`" >> $GITHUB_STEP_SUMMARY
+          echo "::error::Helm chart validation failed. See the job summary for details."

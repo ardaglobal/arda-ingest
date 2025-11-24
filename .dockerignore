@@ -1,0 +1,46 @@
+# Rust build artifacts
+target/
+
+# Frontend (not needed for backend container)
+frontend/
+node_modules/
+
+# Documentation
+docs/
+README.md
+CLAUDE.md
+*.md
+
+# Git
+.git/
+.gitignore
+.gitattributes
+
+# Logs (generated at runtime)
+logs/
+*.log
+
+# Environment files
+.env
+.env.local
+.env.*.local
+
+# IDE and editor files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+
+# Scripts
+scripts/
+
+# Docker files (no need to copy into the image)
+Dockerfile
+.dockerignore
+docker-compose.yml
+
+# Test files
+tests/
+

@@ -1,0 +1,124 @@
+replicaCount: 1
+
+image:
+  repository: arda-ingest
+  pullPolicy: IfNotPresent
+  tag: ""  # defaults to .Chart.AppVersion
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+serviceAccount:
+  create: true
+  annotations: {}
+  name: ""
+
+podAnnotations: {}
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 1000
+  fsGroup: 1000
+
+securityContext:
+  allowPrivilegeEscalation: false
+  capabilities:
+    drop:
+    - ALL
+  readOnlyRootFilesystem: false
+
+service:
+  type: ClusterIP
+  port: 80
+  targetPort: 5678
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  hosts:
+    - host: arda-ingest.local
+      paths:
+        - path: /
+          pathType: Prefix
+  tls: []
+
+resources:
+  limits:
+    cpu: 1000m
+    memory: 1Gi
+  requests:
+    cpu: 500m
+    memory: 512Mi
+
+livenessProbe:
+  httpGet:
+    path: /health
+    port: http
+  initialDelaySeconds: 10
+  periodSeconds: 30
+  timeoutSeconds: 3
+  failureThreshold: 3
+
+readinessProbe:
+  httpGet:
+    path: /health
+    port: http
+  initialDelaySeconds: 5
+  periodSeconds: 10
+  timeoutSeconds: 3
+  failureThreshold: 3
+
+nodeSelector: {}
+
+tolerations: []
+
+affinity: {}
+
+# Environment configuration
+env:
+  SERVER_HOST: "0.0.0.0"
+  SERVER_PORT: "5678"
+  AWS_REGION: "us-east-1"
+  S3_BUCKET_NAME: "arda-documents"
+  ARDA_API_BASE_URL: "https://api.arda.credit"
+  SURREALDB_URL: "wss://proud-galaxy-06d1403t6pqbn8lsiermaos8os.aws-use1.surreal.cloud"
+  SURREALDB_NAMESPACE: "production"
+  SURREALDB_DATABASE: "taxonomy"
+  SURREALDB_DOCS_URL: "wss://proud-galaxy-06d1403t6pqbn8lsiermaos8os.aws-use1.surreal.cloud"
+  SURREALDB_DOCS_NAMESPACE: "production"
+  SURREALDB_DOCS_DATABASE: "documents"
+  MODAL_OCR_ENDPOINT: "https://ardaglobal--process-image.modal.run"
+  MODAL_EXTRACT_ENDPOINT: "https://ardaglobal--extract.modal.run"
+  MODAL_EMBEDDING_ENDPOINT: "https://ardaglobal--embed.modal.run"
+  MODAL_OCR_HEALTH_ENDPOINT: "https://ardaglobal--ocr-health.modal.run"
+  MODAL_EXTRACT_HEALTH_ENDPOINT: "https://ardaglobal--nuextract-health.modal.run"
+  MODAL_EMBEDDING_HEALTH_ENDPOINT: "https://ardaglobal--health.modal.run"
+  DOCUMENT_CONCURRENCY: "5"
+  MAX_CONCURRENT_OCR_REQUESTS: "3"
+  MAX_CONCURRENT_EXTRACT_REQUESTS: "10"
+  EXTRACTION_CONCURRENCY: "10"
+  RUST_LOG: "arda_ingest=info,tower_http=info"
+
+# Secrets - these should be provided via values override or external secrets
+secrets:
+  AWS_ACCESS_KEY_ID: ""
+  AWS_SECRET_ACCESS_KEY: ""
+  ARDA_API_KEY: ""
+  SURREALDB_USERNAME: ""
+  SURREALDB_PASSWORD: ""
+  OPENROUTER_API_KEY: ""
+
+# External Secrets Operator integration (optional)
+externalSecrets:
+  enabled: false
+  secretStoreRef:
+    name: ""
+    kind: SecretStore
+  refreshInterval: 1h
+  data: []
+    # - secretKey: AWS_ACCESS_KEY_ID
+    #   remoteRef:
+    #     key: arda-ingest/aws
+    #     property: access_key_id

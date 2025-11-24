@@ -1,0 +1,12 @@
+apiVersion: v2
+name: arda-ingest
+description: A Helm chart for ARDA Ingestion Pipeline
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+keywords:
+  - arda
+  - ingestion
+  - document-processing
+maintainers:
+  - name: ARDA Global
