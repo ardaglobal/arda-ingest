@@ -30,7 +30,10 @@ pub async fn update_document_status(
     Path(id): Path<Uuid>,
     Json(request): Json<UpdateStatusRequest>,
 ) -> Result<Json<UpdateStatusResponse>, AppError> {
-    info!("Admin: Manually updating document {} to status: {}", id, request.status);
+    info!(
+        "Admin: Manually updating document {} to status: {}",
+        id, request.status
+    );
 
     // Get current document to check old status
     let doc = state
@@ -54,13 +57,21 @@ pub async fn update_document_status(
         "inserting" => PipelineStatus::Inserting,
         "complete" => PipelineStatus::Complete,
         "failed" => PipelineStatus::Failed,
-        _ => return Err(AppError::ValidationError(format!("Invalid status: {}", request.status))),
+        _ => {
+            return Err(AppError::ValidationError(format!(
+                "Invalid status: {}",
+                request.status
+            )))
+        }
     };
 
     // Update the status
     state.document_db.update_status(&id, new_status).await?;
 
-    info!("✅ Document {} status updated: {} -> {}", id, old_status, request.status);
+    info!(
+        "✅ Document {} status updated: {} -> {}",
+        id, old_status, request.status
+    );
 
     Ok(Json(UpdateStatusResponse {
         message: "Status updated successfully".to_string(),

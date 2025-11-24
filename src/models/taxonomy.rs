@@ -188,5 +188,3 @@ pub struct TaxonomyResponse {
     #[serde(flatten)]
     pub data: Value,
 }
-
-

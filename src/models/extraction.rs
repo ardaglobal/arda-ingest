@@ -1,7 +1,7 @@
+use crate::models::covenant::Covenant;
+use crate::models::document_types::DocumentType;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use crate::models::document_types::DocumentType;
-use crate::models::covenant::Covenant;
 
 /// NuExtract extraction schema for general document analysis
 ///
@@ -236,8 +236,6 @@ impl ExtractionTemplate {
             }],
         }
     }
-
-
 
     /// Create a document-specific template based on document type
     ///

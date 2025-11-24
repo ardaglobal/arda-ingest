@@ -20,11 +20,7 @@ pub struct CreateDocumentParams {
 }
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use surrealdb::{
-    engine::any::Any,
-    opt::auth::Root,
-    Surreal,
-};
+use surrealdb::{engine::any::Any, opt::auth::Root, Surreal};
 use tracing::{debug, error, info};
 use uuid::Uuid;
 
@@ -99,7 +95,10 @@ pub struct DocumentRecord {
 impl DocumentDbService {
     /// Create a new document database service
     pub async fn new(config: SurrealDbConfig) -> Result<Self, AppError> {
-        info!("Connecting to SurrealDB documents database at {}", config.url);
+        info!(
+            "Connecting to SurrealDB documents database at {}",
+            config.url
+        );
 
         // Connect to SurrealDB using engine::any for flexible connection strings
         let db = surrealdb::engine::any::connect(&config.url)
@@ -120,12 +119,7 @@ impl DocumentDbService {
 
         // Authenticate if credentials provided
         if let (Some(username), Some(password)) = (&config.username, &config.password) {
-            db.signin(Root {
-                username,
-                password,
-            })
-            .await
-            .map_err(|e| {
+            db.signin(Root { username, password }).await.map_err(|e| {
                 error!("Failed to authenticate with SurrealDB: {}", e);
                 AppError::InternalError(format!("SurrealDB authentication failed: {}", e))
             })?;
@@ -150,10 +144,7 @@ impl DocumentDbService {
     }
 
     /// Create a new document record
-    pub async fn create_document(
-        &self,
-        params: CreateDocumentParams,
-    ) -> Result<(), AppError> {
+    pub async fn create_document(&self, params: CreateDocumentParams) -> Result<(), AppError> {
         let now = Utc::now();
 
         info!("Creating document record in database: {}", params.id);
@@ -192,11 +183,7 @@ impl DocumentDbService {
     }
 
     /// Update document status
-    pub async fn update_status(
-        &self,
-        id: &Uuid,
-        status: PipelineStatus,
-    ) -> Result<(), AppError> {
+    pub async fn update_status(&self, id: &Uuid, status: PipelineStatus) -> Result<(), AppError> {
         debug!("Updating document {} status to {:?}", id, status);
 
         // Convert enum to string representation for storage
@@ -462,10 +449,7 @@ impl DocumentDbService {
     ///
     /// Stores embedding chunks in the `documents_embeddings` table.
     /// Each chunk includes the text, vector, and metadata.
-    pub async fn store_embeddings(
-        &self,
-        chunks: Vec<EmbeddingChunk>,
-    ) -> Result<(), AppError> {
+    pub async fn store_embeddings(&self, chunks: Vec<EmbeddingChunk>) -> Result<(), AppError> {
         if chunks.is_empty() {
             info!("No embeddings to store");
             return Ok(());
@@ -476,8 +460,7 @@ impl DocumentDbService {
 
         info!(
             "Storing {} embedding chunks for document {}",
-            chunks_count,
-            document_id
+            chunks_count, document_id
         );
 
         // Store each chunk in the documents_embeddings table
@@ -498,13 +481,15 @@ impl DocumentDbService {
                     AppError::InternalError(format!("Embedding storage failed: {}", e))
                 })?;
 
-            debug!("Stored embedding chunk {} (index {})", chunk.id, chunk.chunk_index);
+            debug!(
+                "Stored embedding chunk {} (index {})",
+                chunk.id, chunk.chunk_index
+            );
         }
 
         info!(
             "Successfully stored {} embedding chunks for document {}",
-            chunks_count,
-            document_id
+            chunks_count, document_id
         );
 
         Ok(())
@@ -514,10 +499,7 @@ impl DocumentDbService {
     ///
     /// Returns all embedding chunks for a given document ID, ordered by chunk_index.
     #[allow(dead_code)]
-    pub async fn get_embeddings(
-        &self,
-        document_id: &str,
-    ) -> Result<Vec<EmbeddingChunk>, AppError> {
+    pub async fn get_embeddings(&self, document_id: &str) -> Result<Vec<EmbeddingChunk>, AppError> {
         debug!("Retrieving embeddings for document {}", document_id);
 
         let doc_id_owned = document_id.to_string();
@@ -537,7 +519,11 @@ impl DocumentDbService {
             AppError::InternalError(format!("Embedding parsing failed: {}", e))
         })?;
 
-        info!("Retrieved {} embedding chunks for document {}", chunks.len(), document_id);
+        info!(
+            "Retrieved {} embedding chunks for document {}",
+            chunks.len(),
+            document_id
+        );
 
         Ok(chunks)
     }
@@ -564,7 +550,10 @@ impl DocumentDbService {
         let deleted: Vec<EmbeddingChunk> = result.take(0).unwrap_or_default();
         let count = deleted.len();
 
-        info!("Deleted {} embedding chunks for document {}", count, document_id);
+        info!(
+            "Deleted {} embedding chunks for document {}",
+            count, document_id
+        );
 
         Ok(count)
     }
@@ -598,7 +587,10 @@ impl DocumentDbService {
         id: &Uuid,
         loan_tape_id: &Uuid,
     ) -> Result<(), AppError> {
-        info!("Updating loan_tape_id for document {}: {}", id, loan_tape_id);
+        info!(
+            "Updating loan_tape_id for document {}: {}",
+            id, loan_tape_id
+        );
 
         self.db
             .query("UPDATE type::thing('documents', $id) MERGE { loan_tape_id: $loan_tape_id, updated_at: $updated_at }")
@@ -616,6 +608,7 @@ impl DocumentDbService {
     }
 
     /// Get extraction results for a document
+    #[allow(dead_code)]
     pub async fn get_extraction(&self, id: &Uuid) -> Result<Option<serde_json::Value>, AppError> {
         debug!("Getting extraction results for document {}", id);
 
@@ -649,7 +642,10 @@ impl DocumentDbService {
         id: &Uuid,
         progress: &crate::models::progress::ProcessingProgress,
     ) -> Result<(), AppError> {
-        debug!("Updating progress for document {}: {}%", id, progress.progress_percentage);
+        debug!(
+            "Updating progress for document {}: {}%",
+            id, progress.progress_percentage
+        );
 
         let progress_json = serde_json::to_value(progress).map_err(|e| {
             error!("Failed to serialize progress: {}", e);

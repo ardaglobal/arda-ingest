@@ -36,9 +36,7 @@ pub struct DealTapeValidator;
 impl DealTapeValidator {
     /// Required columns that must be present
     /// Only Loan ID is truly required - other columns are validated if present but not required
-    const REQUIRED_COLUMNS: &'static [&'static str] = &[
-        "Loan ID",
-    ];
+    const REQUIRED_COLUMNS: &'static [&'static str] = &["Loan ID"];
 
     /// Numeric columns
     const NUMERIC_COLUMNS: &'static [&'static str] = &[
@@ -112,7 +110,8 @@ impl DealTapeValidator {
 
                 // Helper to find column value with flexible matching
                 let find_column = |column_name: &str| -> Option<String> {
-                    let normalized_target = column_name.to_lowercase().replace(" ", "").replace("_", "");
+                    let normalized_target =
+                        column_name.to_lowercase().replace(" ", "").replace("_", "");
                     for (key, value) in row.iter() {
                         let normalized_key = key.to_lowercase().replace(" ", "").replace("_", "");
                         if normalized_key == normalized_target {
@@ -264,7 +263,10 @@ impl DealTapeValidator {
             return Ok(datetime.date());
         }
 
-        Err(format!("Invalid date format: '{}' (expected MM/DD/YYYY, YYYY-MM-DD, or ISO 8601)", value))
+        Err(format!(
+            "Invalid date format: '{}' (expected MM/DD/YYYY, YYYY-MM-DD, or ISO 8601)",
+            value
+        ))
     }
 }
 
@@ -299,12 +301,9 @@ mod tests {
         ];
         let missing_complete = DealTapeValidator::check_required_columns(&headers_complete);
         assert!(missing_complete.is_empty()); // Should have no missing required columns
-        
+
         // Test with missing required columns
-        let headers_incomplete = vec![
-            "Asofdate".to_string(),
-            "Interest Rate".to_string(),
-        ];
+        let headers_incomplete = vec!["Asofdate".to_string(), "Interest Rate".to_string()];
         let missing_incomplete = DealTapeValidator::check_required_columns(&headers_incomplete);
         assert!(!missing_incomplete.is_empty()); // Should be missing "Loan ID"
         assert!(missing_incomplete.contains(&"Loan ID".to_string()));

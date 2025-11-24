@@ -29,14 +29,8 @@ impl ArdaApiClient {
         format!("{}/api/v1/taxonomy/{}", self.config.base_url, path)
     }
 
-
-
     /// Create a request builder with authentication headers
-    fn request_builder(
-        &self,
-        method: reqwest::Method,
-        url: &str,
-    ) -> reqwest::RequestBuilder {
+    fn request_builder(&self, method: reqwest::Method, url: &str) -> reqwest::RequestBuilder {
         let mut builder = self.client.request(method, url);
 
         // Add API key if configured
@@ -124,7 +118,10 @@ impl ArdaApiClient {
         &self,
         request: CreateAccountControlAgreementApiRequest,
     ) -> Result<TaxonomyResponse, AppError> {
-        info!("Creating account control agreement: {}", request.document_id);
+        info!(
+            "Creating account control agreement: {}",
+            request.document_id
+        );
 
         let url = self.build_url("account-control-agreements");
         let response = self
@@ -134,7 +131,8 @@ impl ArdaApiClient {
             .await
             .map_err(|e| AppError::ExternalApiError(format!("Failed to send request: {}", e)))?;
 
-        self.handle_response(response, "account control agreement").await
+        self.handle_response(response, "account control agreement")
+            .await
     }
 
     /// Create a legal opinion
@@ -170,7 +168,8 @@ impl ArdaApiClient {
             .await
             .map_err(|e| AppError::ExternalApiError(format!("Failed to send request: {}", e)))?;
 
-        self.handle_response(response, "UCC financing statement").await
+        self.handle_response(response, "UCC financing statement")
+            .await
     }
 
     /// Create an assignment & assumption agreement
@@ -210,7 +209,8 @@ impl ArdaApiClient {
             .await
             .map_err(|e| AppError::ExternalApiError(format!("Failed to send request: {}", e)))?;
 
-        self.handle_response(response, "participation agreement").await
+        self.handle_response(response, "participation agreement")
+            .await
     }
 
     /// Create an SSI record
@@ -260,15 +260,12 @@ impl ArdaApiClient {
         match status {
             StatusCode::OK | StatusCode::CREATED => {
                 debug!("Successfully created {}", doc_type);
-                let taxonomy_response = response
-                    .json::<TaxonomyResponse>()
-                    .await
-                    .map_err(|e| {
-                        AppError::ExternalApiError(format!(
-                            "Failed to parse response for {}: {}",
-                            doc_type, e
-                        ))
-                    })?;
+                let taxonomy_response = response.json::<TaxonomyResponse>().await.map_err(|e| {
+                    AppError::ExternalApiError(format!(
+                        "Failed to parse response for {}: {}",
+                        doc_type, e
+                    ))
+                })?;
                 Ok(taxonomy_response)
             }
             StatusCode::BAD_REQUEST => {
@@ -282,7 +279,7 @@ impl ArdaApiClient {
             StatusCode::UNAUTHORIZED => {
                 error!("Unauthorized request for {}", doc_type);
                 Err(AppError::ExternalApiError(
-                    "Unauthorized: Check API key configuration".to_string()
+                    "Unauthorized: Check API key configuration".to_string(),
                 ))
             }
             StatusCode::INTERNAL_SERVER_ERROR => {
@@ -295,7 +292,10 @@ impl ArdaApiClient {
             }
             _ => {
                 let error_text = response.text().await.unwrap_or_default();
-                error!("Unexpected status {} for {}: {}", status, doc_type, error_text);
+                error!(
+                    "Unexpected status {} for {}: {}",
+                    status, doc_type, error_text
+                );
                 Err(AppError::ExternalApiError(format!(
                     "Unexpected response status {}: {}",
                     status, error_text

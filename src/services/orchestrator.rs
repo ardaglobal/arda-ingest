@@ -1,6 +1,8 @@
 use crate::{
     error::AppError,
-    models::{document_types::DocumentType, extraction::ExtractionTemplate, pipeline::PipelineStatus},
+    models::{
+        document_types::DocumentType, extraction::ExtractionTemplate, pipeline::PipelineStatus,
+    },
     services::{
         arda_api::ArdaApiClient, deal_tape_parser::DealTapeParser,
         deal_tape_validator::DealTapeValidator, document_db::DocumentDbService,
@@ -26,6 +28,7 @@ pub struct PipelineOrchestrator {
     modal_embedding: ModalEmbeddingClient,
     arda_api: ArdaApiClient,
     text_preprocessor: TextPreprocessor,
+    #[allow(dead_code)]
     company_service: crate::services::company_service::CompanyService,
     deal_transformer: crate::services::deal_transformer::DealTransformer,
 }
@@ -36,6 +39,7 @@ const INITIAL_RETRY_DELAY_MS: u64 = 1000; // 1 second
 
 impl PipelineOrchestrator {
     /// Create a new pipeline orchestrator
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         s3_service: S3Service,
         document_db: DocumentDbService,
@@ -61,16 +65,14 @@ impl PipelineOrchestrator {
     }
 
     /// Update progress for a document (helper method)
-    async fn update_progress_step(
-        &self,
-        document_id: &Uuid,
-        step: String,
-        description: String,
-    ) {
+    async fn update_progress_step(&self, document_id: &Uuid, step: String, description: String) {
         // Get current progress or create new
         let mut progress = match self.document_db.get_document(document_id).await {
-            Ok(Some(doc)) => doc.progress
-                .and_then(|p| serde_json::from_value::<crate::models::progress::ProcessingProgress>(p).ok())
+            Ok(Some(doc)) => doc
+                .progress
+                .and_then(|p| {
+                    serde_json::from_value::<crate::models::progress::ProcessingProgress>(p).ok()
+                })
                 .unwrap_or_else(crate::models::progress::ProcessingProgress::new),
             _ => crate::models::progress::ProcessingProgress::new(),
         };
@@ -78,21 +80,40 @@ impl PipelineOrchestrator {
         progress.start_step(step, description);
 
         // Save updated progress
-        if let Err(e) = self.document_db.update_progress(document_id, &progress).await {
+        if let Err(e) = self
+            .document_db
+            .update_progress(document_id, &progress)
+            .await
+        {
             warn!("Failed to update progress for {}: {}", document_id, e);
         }
     }
 
     /// Complete the current progress step
-    async fn complete_progress_step(&self, document_id: &Uuid, success: bool, error: Option<String>) {
+    async fn complete_progress_step(
+        &self,
+        document_id: &Uuid,
+        success: bool,
+        error: Option<String>,
+    ) {
         if let Ok(Some(doc)) = self.document_db.get_document(document_id).await {
             if let Some(progress_json) = doc.progress {
-                if let Ok(mut progress) = serde_json::from_value::<crate::models::progress::ProcessingProgress>(progress_json) {
+                if let Ok(mut progress) = serde_json::from_value::<
+                    crate::models::progress::ProcessingProgress,
+                >(progress_json)
+                {
                     progress.complete_step(success, error);
                     progress.estimate_remaining_time();
 
-                    if let Err(e) = self.document_db.update_progress(document_id, &progress).await {
-                        warn!("Failed to complete progress step for {}: {}", document_id, e);
+                    if let Err(e) = self
+                        .document_db
+                        .update_progress(document_id, &progress)
+                        .await
+                    {
+                        warn!(
+                            "Failed to complete progress step for {}: {}",
+                            document_id, e
+                        );
                     }
                 }
             }
@@ -109,12 +130,7 @@ impl PipelineOrchestrator {
     /// * `s3_key` - S3 object key where document is stored
     /// * `filename` - Original filename
     #[allow(dead_code)]
-    pub async fn start_ocr_pipeline(
-        &self,
-        document_id: Uuid,
-        s3_key: String,
-        filename: String,
-    ) {
+    pub async fn start_ocr_pipeline(&self, document_id: Uuid, s3_key: String, filename: String) {
         info!(
             "Starting OCR pipeline for document {}: {}",
             document_id, filename
@@ -126,7 +142,10 @@ impl PipelineOrchestrator {
             .await
         {
             Ok(_) => {
-                info!("OCR pipeline completed successfully for document {}", document_id);
+                info!(
+                    "OCR pipeline completed successfully for document {}",
+                    document_id
+                );
             }
             Err(e) => {
                 error!(
@@ -167,7 +186,9 @@ impl PipelineOrchestrator {
     ) {
         info!(
             "Starting OCR pipeline with in-memory bytes for document {}: {} ({} bytes)",
-            document_id, filename, pdf_bytes.len()
+            document_id,
+            filename,
+            pdf_bytes.len()
         );
 
         // Attempt OCR processing with retries
@@ -176,7 +197,10 @@ impl PipelineOrchestrator {
             .await
         {
             Ok(_) => {
-                info!("OCR pipeline completed successfully for document {}", document_id);
+                info!(
+                    "OCR pipeline completed successfully for document {}",
+                    document_id
+                );
             }
             Err(e) => {
                 error!(
@@ -279,7 +303,10 @@ impl PipelineOrchestrator {
                 .document_db
                 .record_error(
                     &document_id,
-                    format!("Deal tape validation failed: {} errors", validation.errors.len()),
+                    format!(
+                        "Deal tape validation failed: {} errors",
+                        validation.errors.len()
+                    ),
                     PipelineStatus::Failed,
                 )
                 .await
@@ -384,9 +411,15 @@ impl PipelineOrchestrator {
         // Mark progress as 100% complete
         if let Ok(Some(doc)) = self.document_db.get_document(&document_id).await {
             if let Some(progress_json) = doc.progress {
-                if let Ok(mut progress) = serde_json::from_value::<crate::models::progress::ProcessingProgress>(progress_json) {
+                if let Ok(mut progress) = serde_json::from_value::<
+                    crate::models::progress::ProcessingProgress,
+                >(progress_json)
+                {
                     progress.mark_complete();
-                    let _ = self.document_db.update_progress(&document_id, &progress).await;
+                    let _ = self
+                        .document_db
+                        .update_progress(&document_id, &progress)
+                        .await;
                 }
             }
         }
@@ -461,14 +494,22 @@ impl PipelineOrchestrator {
 
         loop {
             // Update status to OCRProcessing (but don't fail if DB update fails)
-            if let Err(e) = self.document_db
+            if let Err(e) = self
+                .document_db
                 .update_status(&document_id, PipelineStatus::OcrProcessing)
-                .await {
-                warn!("Failed to update document status in DB (continuing anyway): {}", e);
+                .await
+            {
+                warn!(
+                    "Failed to update document status in DB (continuing anyway): {}",
+                    e
+                );
             }
 
             // Attempt OCR processing
-            match self.process_ocr_from_bytes(&document_id, &pdf_bytes, &filename).await {
+            match self
+                .process_ocr_from_bytes(&document_id, &pdf_bytes, &filename)
+                .await
+            {
                 Ok(_) => {
                     info!("OCR processing successful for document {}", document_id);
                     return Ok(());
@@ -516,14 +557,10 @@ impl PipelineOrchestrator {
 
         // Step 1: Download PDF from S3
         info!("Downloading document from S3: {}", s3_key);
-        let pdf_bytes = self
-            .s3_service
-            .download_file(s3_key)
-            .await
-            .map_err(|e| {
-                error!("Failed to download from S3: {}", e);
-                AppError::S3Error(format!("Failed to download document: {}", e))
-            })?;
+        let pdf_bytes = self.s3_service.download_file(s3_key).await.map_err(|e| {
+            error!("Failed to download from S3: {}", e);
+            AppError::S3Error(format!("Failed to download document: {}", e))
+        })?;
 
         info!(
             "Downloaded {} bytes from S3 for document {}",
@@ -532,7 +569,8 @@ impl PipelineOrchestrator {
         );
 
         // Process with downloaded bytes
-        self.process_ocr_from_bytes(document_id, &pdf_bytes, filename).await
+        self.process_ocr_from_bytes(document_id, &pdf_bytes, filename)
+            .await
     }
 
     /// Perform OCR processing (single attempt) - uses in-memory bytes
@@ -542,18 +580,26 @@ impl PipelineOrchestrator {
         pdf_bytes: &[u8],
         filename: &str,
     ) -> Result<(), AppError> {
-        info!("Processing OCR for document {} ({} bytes)", document_id, pdf_bytes.len());
+        info!(
+            "Processing OCR for document {} ({} bytes)",
+            document_id,
+            pdf_bytes.len()
+        );
 
         // Update progress: OCR starting
         self.update_progress_step(
             document_id,
             "OCR Processing".to_string(),
             "Extracting text from document using AI-powered OCR".to_string(),
-        ).await;
+        )
+        .await;
 
         // Step 1: Process document via Modal OCR
         info!("Sending document to Modal OCR: {}", filename);
-        let ocr_result = self.modal_ocr.process_document(pdf_bytes.to_vec(), filename).await?;
+        let ocr_result = self
+            .modal_ocr
+            .process_document(pdf_bytes.to_vec(), filename)
+            .await?;
 
         // Mark OCR step complete
         self.complete_progress_step(document_id, true, None).await;
@@ -561,7 +607,11 @@ impl PipelineOrchestrator {
         // Step 2: Log OCR output (first 500 characters as preview)
         let preview_len = std::cmp::min(500, ocr_result.text.len());
         let preview = &ocr_result.text[..preview_len];
-        let preview_suffix = if ocr_result.text.len() > 500 { "..." } else { "" };
+        let preview_suffix = if ocr_result.text.len() > 500 {
+            "..."
+        } else {
+            ""
+        };
 
         info!(
             "✓ OCR completed for document {}: {} characters extracted",
@@ -574,12 +624,20 @@ impl PipelineOrchestrator {
         info!("{}", "=".repeat(80));
 
         // Step 3: Store OCR results in database (but don't fail if DB update fails)
-        info!("Storing OCR results in database for document {}", document_id);
+        info!(
+            "Storing OCR results in database for document {}",
+            document_id
+        );
         let ocr_text = ocr_result.text.clone();
-        if let Err(e) = self.document_db
+        if let Err(e) = self
+            .document_db
             .store_ocr_results(document_id, ocr_result)
-            .await {
-            warn!("Failed to store OCR results in DB (but OCR was successful): {}", e);
+            .await
+        {
+            warn!(
+                "Failed to store OCR results in DB (but OCR was successful): {}",
+                e
+            );
         }
 
         info!("OCR pipeline step completed for document {}", document_id);
@@ -589,7 +647,8 @@ impl PipelineOrchestrator {
             document_id,
             "Text Extraction".to_string(),
             "Analyzing document structure and extracting structured data".to_string(),
-        ).await;
+        )
+        .await;
 
         // Step 4: Start extraction, deal extraction, and embedding pipelines in parallel
         info!("Starting parallel extraction, deal extraction, and embedding pipelines for document {}", document_id);
@@ -613,8 +672,9 @@ impl PipelineOrchestrator {
         self.complete_progress_step(
             document_id,
             extraction_result.is_ok(),
-            extraction_result.as_ref().err().map(|e| e.to_string())
-        ).await;
+            extraction_result.as_ref().err().map(|e| e.to_string()),
+        )
+        .await;
 
         // Handle deal extraction result - always store what we got
         match &deal_extraction_result {
@@ -624,7 +684,8 @@ impl PipelineOrchestrator {
             Err(e) => {
                 error!("❌ Deal extraction failed: {}", e);
                 // Store error status so frontend can show manual entry form
-                if let Err(db_err) = self.document_db
+                if let Err(db_err) = self
+                    .document_db
                     .store_deal_extraction(
                         document_id,
                         serde_json::json!({
@@ -634,9 +695,10 @@ impl PipelineOrchestrator {
                             "confirmed": false,
                             "loan_tape_id": null,
                             "extraction_error": e.to_string()
-                        })
+                        }),
                     )
-                    .await {
+                    .await
+                {
                     error!("Failed to store deal extraction error: {}", db_err);
                 }
             }
@@ -644,14 +706,19 @@ impl PipelineOrchestrator {
 
         // Handle extraction result
         if let Err(e) = extraction_result {
-            error!("Extraction pipeline failed for document {}: {}", document_id, e);
-            if let Err(db_err) = self.document_db
+            error!(
+                "Extraction pipeline failed for document {}: {}",
+                document_id, e
+            );
+            if let Err(db_err) = self
+                .document_db
                 .record_error(
                     document_id,
                     format!("Extraction failed: {}", e),
                     PipelineStatus::Failed,
                 )
-                .await {
+                .await
+            {
                 error!("Failed to record extraction error in database: {}", db_err);
             }
             return Err(e);
@@ -659,37 +726,46 @@ impl PipelineOrchestrator {
 
         // Handle embedding result (embedding failures block the pipeline)
         if let Err(e) = embedding_result {
-            error!("Embedding pipeline failed for document {}: {}", document_id, e);
-            if let Err(db_err) = self.document_db
+            error!(
+                "Embedding pipeline failed for document {}: {}",
+                document_id, e
+            );
+            if let Err(db_err) = self
+                .document_db
                 .record_error(
                     document_id,
                     format!("Embedding failed: {}", e),
                     PipelineStatus::Failed,
                 )
-                .await {
+                .await
+            {
                 error!("Failed to record embedding error in database: {}", db_err);
             }
             return Err(e);
         }
 
-        info!("✅ Parallel extraction and embedding completed successfully for document {}", document_id);
+        info!(
+            "✅ Parallel extraction and embedding completed successfully for document {}",
+            document_id
+        );
 
         Ok(())
     }
 
     /// Process extraction from OCR text
-    async fn process_extraction(
-        &self,
-        document_id: &Uuid,
-        ocr_text: &str,
-    ) -> Result<(), AppError> {
+    async fn process_extraction(&self, document_id: &Uuid, ocr_text: &str) -> Result<(), AppError> {
         info!("Processing extraction for document {}", document_id);
 
         // Update status to Sectioning (but don't fail if DB update fails)
-        if let Err(e) = self.document_db
+        if let Err(e) = self
+            .document_db
             .update_status(document_id, PipelineStatus::Sectioning)
-            .await {
-            warn!("Failed to update document status to Sectioning (continuing anyway): {}", e);
+            .await
+        {
+            warn!(
+                "Failed to update document status to Sectioning (continuing anyway): {}",
+                e
+            );
         }
 
         // Step 1: Preprocess OCR text
@@ -699,13 +775,22 @@ impl PipelineOrchestrator {
         // Step 2: Split into sections
         info!("Splitting text into sections for document {}", document_id);
         let sections = self.text_preprocessor.split_into_sections(&cleaned_text);
-        info!("Split into {} sections for document {}", sections.len(), document_id);
+        info!(
+            "Split into {} sections for document {}",
+            sections.len(),
+            document_id
+        );
 
         // Update status to Extracting (but don't fail if DB update fails)
-        if let Err(e) = self.document_db
+        if let Err(e) = self
+            .document_db
             .update_status(document_id, PipelineStatus::Extracting)
-            .await {
-            warn!("Failed to update document status to Extracting (continuing anyway): {}", e);
+            .await
+        {
+            warn!(
+                "Failed to update document status to Extracting (continuing anyway): {}",
+                e
+            );
         }
 
         // Step 3: Extract structured information using NuExtract
@@ -738,7 +823,10 @@ impl PipelineOrchestrator {
             tokio::spawn(async move {
                 if let Ok(Some(doc)) = db.get_document(&doc_id).await {
                     if let Some(progress_json) = doc.progress {
-                        if let Ok(mut progress) = serde_json::from_value::<crate::models::progress::ProcessingProgress>(progress_json) {
+                        if let Ok(mut progress) = serde_json::from_value::<
+                            crate::models::progress::ProcessingProgress,
+                        >(progress_json)
+                        {
                             // Calculate extraction progress (extraction is ~40% of total pipeline)
                             // Base progress is ~30% (after OCR), extraction adds up to 40% more
                             let extraction_progress = (completed as f64 / total as f64) * 40.0;
@@ -759,8 +847,13 @@ impl PipelineOrchestrator {
             });
         };
 
-        let extraction_results = self.modal_extract
-            .extract_batch_with_json_template_and_progress(&sections, &template_json, Some(progress_callback))
+        let extraction_results = self
+            .modal_extract
+            .extract_batch_with_json_template_and_progress(
+                &sections,
+                &template_json,
+                Some(progress_callback),
+            )
             .await?;
 
         info!(
@@ -771,10 +864,16 @@ impl PipelineOrchestrator {
 
         // Step 4: Infer document type from extraction results
         let inferred_doc_type = Self::infer_document_type(&extraction_results);
-        info!("Inferred document type from extraction: {:?}", inferred_doc_type);
+        info!(
+            "Inferred document type from extraction: {:?}",
+            inferred_doc_type
+        );
 
         // Print extracted JSON for testing/debugging
-        info!("📊 EXTRACTED JSON (Inferred Document Type: {:?}):", inferred_doc_type);
+        info!(
+            "📊 EXTRACTED JSON (Inferred Document Type: {:?}):",
+            inferred_doc_type
+        );
         info!("{}", "=".repeat(80));
         for (i, result) in extraction_results.iter().enumerate() {
             info!("Section {} extraction:", i + 1);
@@ -788,35 +887,59 @@ impl PipelineOrchestrator {
         info!("{}", "=".repeat(80));
 
         // Step 5: Store extraction results in SurrealDB (but don't fail if DB update fails)
-        info!("Storing extraction results in SurrealDB for document {}", document_id);
-        if let Err(e) = self.document_db
+        info!(
+            "Storing extraction results in SurrealDB for document {}",
+            document_id
+        );
+        if let Err(e) = self
+            .document_db
             .store_extraction_results(document_id, extraction_results.clone())
-            .await {
-            warn!("Failed to store extraction results in DB (but extraction was successful): {}", e);
+            .await
+        {
+            warn!(
+                "Failed to store extraction results in DB (but extraction was successful): {}",
+                e
+            );
         }
 
         // Step 6: Set status to PendingUserReview - user must confirm before ARDA insertion
         info!("⏸️  Extraction complete - awaiting user review and confirmation");
-        if let Err(e) = self.document_db
+        if let Err(e) = self
+            .document_db
             .update_status(document_id, PipelineStatus::PendingUserReview)
-            .await {
-            warn!("Failed to update document status to PendingUserReview (continuing anyway): {}", e);
+            .await
+        {
+            warn!(
+                "Failed to update document status to PendingUserReview (continuing anyway): {}",
+                e
+            );
         }
 
         // Update progress to show extraction is complete (95% - awaiting user confirmation)
         if let Ok(Some(doc)) = self.document_db.get_document(document_id).await {
             if let Some(progress_json) = doc.progress {
-                if let Ok(mut progress) = serde_json::from_value::<crate::models::progress::ProcessingProgress>(progress_json) {
+                if let Ok(mut progress) = serde_json::from_value::<
+                    crate::models::progress::ProcessingProgress,
+                >(progress_json)
+                {
                     progress.progress_percentage = 95;
                     progress.current_step = "Pending User Review".to_string();
-                    progress.current_operation = Some("Extraction complete - awaiting user review and confirmation".to_string());
+                    progress.current_operation = Some(
+                        "Extraction complete - awaiting user review and confirmation".to_string(),
+                    );
                     progress.is_processing = false;
-                    let _ = self.document_db.update_progress(document_id, &progress).await;
+                    let _ = self
+                        .document_db
+                        .update_progress(document_id, &progress)
+                        .await;
                 }
             }
         }
 
-        info!("✅ Extraction pipeline completed - awaiting user confirmation for document {}", document_id);
+        info!(
+            "✅ Extraction pipeline completed - awaiting user confirmation for document {}",
+            document_id
+        );
 
         Ok(())
     }
@@ -828,21 +951,28 @@ impl PipelineOrchestrator {
     /// This method skips the PostgreSQL insertion step and directly marks
     /// the document as complete. Useful for testing the UI without actually
     /// inserting data.
-    pub async fn skip_insertion(
-        &self,
-        document_id: &Uuid,
-    ) -> Result<(), AppError> {
-        info!("Skipping insertion for document {} (testing mode)", document_id);
+    pub async fn skip_insertion(&self, document_id: &Uuid) -> Result<(), AppError> {
+        info!(
+            "Skipping insertion for document {} (testing mode)",
+            document_id
+        );
 
         // Get document record to verify it exists
-        let record = self.document_db.get_document(document_id).await?.ok_or_else(|| {
-            error!("Document not found: {}", document_id);
-            AppError::InvalidFile(format!("Document not found: {}", document_id))
-        })?;
+        let record = self
+            .document_db
+            .get_document(document_id)
+            .await?
+            .ok_or_else(|| {
+                error!("Document not found: {}", document_id);
+                AppError::InvalidFile(format!("Document not found: {}", document_id))
+            })?;
 
         // Check if document is in PendingUserReview or Failed status (allow retry from failed)
         if record.status != "pending_user_review" && record.status != "failed" {
-            error!("Document {} is not in pending_user_review or failed status (current: {})", document_id, record.status);
+            error!(
+                "Document {} is not in pending_user_review or failed status (current: {})",
+                document_id, record.status
+            );
             return Err(AppError::ValidationError(format!(
                 "Document must be in pending_user_review or failed status to skip. Current status: {}",
                 record.status
@@ -850,43 +980,60 @@ impl PipelineOrchestrator {
         }
 
         // Update status to Complete without inserting data
-        if let Err(e) = self.document_db
+        if let Err(e) = self
+            .document_db
             .update_status(document_id, PipelineStatus::Complete)
-            .await {
+            .await
+        {
             error!("Failed to update document status to Complete: {}", e);
             return Err(e);
         }
 
         // Mark progress as 100% complete
         if let Some(progress_json) = record.progress {
-            if let Ok(mut progress) = serde_json::from_value::<crate::models::progress::ProcessingProgress>(progress_json) {
+            if let Ok(mut progress) =
+                serde_json::from_value::<crate::models::progress::ProcessingProgress>(progress_json)
+            {
                 progress.mark_complete();
-                let _ = self.document_db.update_progress(document_id, &progress).await;
+                let _ = self
+                    .document_db
+                    .update_progress(document_id, &progress)
+                    .await;
             }
         }
 
-        info!("✅ Document {} marked as complete (insertion skipped)", document_id);
+        info!(
+            "✅ Document {} marked as complete (insertion skipped)",
+            document_id
+        );
 
         Ok(())
     }
 
     /// Called after user reviews and confirms the extraction results.
     /// This method retrieves the stored extraction results and inserts them into PostgreSQL.
-    pub async fn confirm_and_insert_extraction(
-        &self,
-        document_id: &Uuid,
-    ) -> Result<(), AppError> {
-        info!("User confirmed extraction for document {} - proceeding with PostgreSQL insertion", document_id);
+    pub async fn confirm_and_insert_extraction(&self, document_id: &Uuid) -> Result<(), AppError> {
+        info!(
+            "User confirmed extraction for document {} - proceeding with PostgreSQL insertion",
+            document_id
+        );
 
         // Get document record to retrieve extraction results and document type
-        let record = self.document_db.get_document(document_id).await?.ok_or_else(|| {
-            error!("Document not found: {}", document_id);
-            AppError::InvalidFile(format!("Document not found: {}", document_id))
-        })?;
+        let record = self
+            .document_db
+            .get_document(document_id)
+            .await?
+            .ok_or_else(|| {
+                error!("Document not found: {}", document_id);
+                AppError::InvalidFile(format!("Document not found: {}", document_id))
+            })?;
 
         // Check if document is in PendingUserReview or Failed status (allow retry from failed)
         if record.status != "pending_user_review" && record.status != "failed" {
-            error!("Document {} is not in pending_user_review or failed status (current: {})", document_id, record.status);
+            error!(
+                "Document {} is not in pending_user_review or failed status (current: {})",
+                document_id, record.status
+            );
             return Err(AppError::ValidationError(format!(
                 "Document must be in pending_user_review or failed status to confirm extraction. Current status: {}",
                 record.status
@@ -895,10 +1042,15 @@ impl PipelineOrchestrator {
 
         // If retrying from failed status, reset to pending_user_review first
         if record.status == "failed" {
-            info!("Retrying insertion for previously failed document {}", document_id);
-            if let Err(e) = self.document_db
+            info!(
+                "Retrying insertion for previously failed document {}",
+                document_id
+            );
+            if let Err(e) = self
+                .document_db
                 .update_status(document_id, PipelineStatus::PendingUserReview)
-                .await {
+                .await
+            {
                 warn!("Failed to reset status to PendingUserReview: {}", e);
             }
         }
@@ -906,7 +1058,9 @@ impl PipelineOrchestrator {
         // Get extraction results
         let extraction_results = record.extraction_results.ok_or_else(|| {
             error!("No extraction results found for document {}", document_id);
-            AppError::ValidationError("No extraction results available for this document".to_string())
+            AppError::ValidationError(
+                "No extraction results available for this document".to_string(),
+            )
         })?;
 
         // Infer document type from extraction results
@@ -914,47 +1068,71 @@ impl PipelineOrchestrator {
         info!("Inferred document type: {:?}", inferred_doc_type);
 
         // Update status to Inserting
-        if let Err(e) = self.document_db
+        if let Err(e) = self
+            .document_db
             .update_status(document_id, PipelineStatus::Inserting)
-            .await {
+            .await
+        {
             warn!("Failed to update status to Inserting: {}", e);
         }
 
         // Insert into PostgreSQL via ARDA Credit Server
-        info!("💾 Inserting confirmed data into PostgreSQL for document {}", document_id);
-        if let Err(e) = self.insert_into_postgres(document_id, &extraction_results, inferred_doc_type).await {
+        info!(
+            "💾 Inserting confirmed data into PostgreSQL for document {}",
+            document_id
+        );
+        if let Err(e) = self
+            .insert_into_postgres(document_id, &extraction_results, inferred_doc_type)
+            .await
+        {
             error!("Failed to insert into PostgreSQL: {}", e);
             // Update status to reflect PostgreSQL insertion failure
-            if let Err(db_err) = self.document_db
+            if let Err(db_err) = self
+                .document_db
                 .record_error(
                     document_id,
                     format!("PostgreSQL insertion failed: {}", e),
                     PipelineStatus::Failed,
                 )
-                .await {
+                .await
+            {
                 error!("Failed to record PostgreSQL error in database: {}", db_err);
             }
             return Err(e);
         }
 
         // Update status to Complete after successful PostgreSQL insertion
-        if let Err(e) = self.document_db
+        if let Err(e) = self
+            .document_db
             .update_status(document_id, PipelineStatus::Complete)
-            .await {
-            warn!("Failed to update document status to Complete (continuing anyway): {}", e);
+            .await
+        {
+            warn!(
+                "Failed to update document status to Complete (continuing anyway): {}",
+                e
+            );
         }
 
         // Mark progress as 100% complete
         if let Ok(Some(doc)) = self.document_db.get_document(document_id).await {
             if let Some(progress_json) = doc.progress {
-                if let Ok(mut progress) = serde_json::from_value::<crate::models::progress::ProcessingProgress>(progress_json) {
+                if let Ok(mut progress) = serde_json::from_value::<
+                    crate::models::progress::ProcessingProgress,
+                >(progress_json)
+                {
                     progress.mark_complete();
-                    let _ = self.document_db.update_progress(document_id, &progress).await;
+                    let _ = self
+                        .document_db
+                        .update_progress(document_id, &progress)
+                        .await;
                 }
             }
         }
 
-        info!("✅ Extraction confirmed and inserted successfully for document {}", document_id);
+        info!(
+            "✅ Extraction confirmed and inserted successfully for document {}",
+            document_id
+        );
 
         Ok(())
     }
@@ -962,11 +1140,7 @@ impl PipelineOrchestrator {
     /// Process embeddings from OCR text
     ///
     /// Splits text into chunks, generates embeddings, and stores them in SurrealDB.
-    async fn process_embeddings(
-        &self,
-        document_id: &Uuid,
-        ocr_text: &str,
-    ) -> Result<(), AppError> {
+    async fn process_embeddings(&self, document_id: &Uuid, ocr_text: &str) -> Result<(), AppError> {
         info!("Processing embeddings for document {}", document_id);
 
         // Step 1: Preprocess OCR text
@@ -1047,8 +1221,8 @@ impl PipelineOrchestrator {
                 Some(DocumentType::Assignment) => 10,
                 Some(DocumentType::Participation) => 10,
                 Some(DocumentType::LegalOpinion) => 10,
-                Some(DocumentType::Generic) => 1,  // Low priority for generic
-                None => 0,  // Unmapped types get lowest priority
+                Some(DocumentType::Generic) => 1, // Low priority for generic
+                None => 0,                        // Unmapped types get lowest priority
             }
         };
 
@@ -1115,7 +1289,10 @@ impl PipelineOrchestrator {
         let extraction_data = &extraction_results[0].extraction;
 
         // Log what we're about to insert
-        info!("Inserting data for document {} (type: {:?})", document_id, document_type);
+        info!(
+            "Inserting data for document {} (type: {:?})",
+            document_id, document_type
+        );
 
         // Skip insertion for generic documents
         if document_type == DocumentType::Generic {
@@ -1124,8 +1301,8 @@ impl PipelineOrchestrator {
         }
 
         // Transform extraction data to document-specific API request
-        use crate::services::extraction_transformer::ExtractionTransformer;
         use crate::models::taxonomy::TaxonomyDocument;
+        use crate::services::extraction_transformer::ExtractionTransformer;
 
         let taxonomy_doc = ExtractionTransformer::transform(
             document_id,
@@ -1154,11 +1331,15 @@ impl PipelineOrchestrator {
             }
             TaxonomyDocument::AssignmentAssumptionAgreement(request) => {
                 info!("Creating assignment & assumption agreement in ARDA Credit Server");
-                self.arda_api.create_assignment_assumption_agreement(request).await?
+                self.arda_api
+                    .create_assignment_assumption_agreement(request)
+                    .await?
             }
             TaxonomyDocument::ParticipationAgreement(request) => {
                 info!("Creating participation agreement in ARDA Credit Server");
-                self.arda_api.create_participation_agreement(request).await?
+                self.arda_api
+                    .create_participation_agreement(request)
+                    .await?
             }
             TaxonomyDocument::LegalOpinion(request) => {
                 info!("Creating legal opinion in ARDA Credit Server");
@@ -1166,11 +1347,15 @@ impl PipelineOrchestrator {
             }
             TaxonomyDocument::AccountControlAgreement(request) => {
                 info!("Creating account control agreement in ARDA Credit Server");
-                self.arda_api.create_account_control_agreement(request).await?
+                self.arda_api
+                    .create_account_control_agreement(request)
+                    .await?
             }
             TaxonomyDocument::UccFinancingStatement(request) => {
                 info!("Creating UCC financing statement in ARDA Credit Server");
-                self.arda_api.create_ucc_financing_statement(request).await?
+                self.arda_api
+                    .create_ucc_financing_statement(request)
+                    .await?
             }
             TaxonomyDocument::SsiRecord(request) => {
                 info!("Creating SSI record in ARDA Credit Server");
@@ -1203,7 +1388,10 @@ impl PipelineOrchestrator {
         document_id: &Uuid,
         ocr_text: &str,
     ) -> Result<(), AppError> {
-        info!("Extracting deal-level information for document {}", document_id);
+        info!(
+            "Extracting deal-level information for document {}",
+            document_id
+        );
 
         // Use the deal-level extraction template
         let template = crate::models::extraction::ExtractionTemplate::deal_level_template();
@@ -1216,10 +1404,7 @@ impl PipelineOrchestrator {
 
         // Process first 3 sections only (cover page, parties, key terms)
         // This avoids sending 100+ pages to NuExtract which exceeds context limits
-        let relevant_sections: Vec<String> = all_sections
-            .into_iter()
-            .take(3)
-            .collect();
+        let relevant_sections: Vec<String> = all_sections.into_iter().take(3).collect();
 
         info!(
             "Processing first {} sections for deal extraction (instead of full document)",
@@ -1238,17 +1423,26 @@ impl PipelineOrchestrator {
         // If extraction is still empty, try to populate from taxonomy extraction
         if deal_extraction.is_empty() {
             info!("Deal extraction empty - attempting to map from taxonomy extraction");
-            self.map_taxonomy_to_deal(document_id, &mut deal_extraction).await?;
+            self.map_taxonomy_to_deal(document_id, &mut deal_extraction)
+                .await?;
         }
 
         // Apply business rules to deal extraction
 
         // Rule: If no investor is specified, assume originator is also the investor
         if deal_extraction.investor_name.is_none()
-            || deal_extraction.investor_name.as_ref().map(|s| s.trim().is_empty()).unwrap_or(false) {
+            || deal_extraction
+                .investor_name
+                .as_ref()
+                .map(|s| s.trim().is_empty())
+                .unwrap_or(false)
+        {
             if let Some(ref originator) = deal_extraction.originator_name {
                 if !originator.trim().is_empty() {
-                    info!("No investor found, using originator as investor: {}", originator);
+                    info!(
+                        "No investor found, using originator as investor: {}",
+                        originator
+                    );
                     deal_extraction.investor_name = Some(originator.clone());
                 }
             }
@@ -1258,25 +1452,49 @@ impl PipelineOrchestrator {
         let mut validation_warnings = Vec::new();
 
         if deal_extraction.borrower_name.is_none()
-            || deal_extraction.borrower_name.as_ref().map(|s| s.trim().is_empty()).unwrap_or(true) {
+            || deal_extraction
+                .borrower_name
+                .as_ref()
+                .map(|s| s.trim().is_empty())
+                .unwrap_or(true)
+        {
             warn!("⚠️ No borrower name extracted for document {}", document_id);
             validation_warnings.push("Missing borrower name");
         }
 
         if deal_extraction.originator_name.is_none()
-            || deal_extraction.originator_name.as_ref().map(|s| s.trim().is_empty()).unwrap_or(true) {
-            warn!("⚠️ No originator name extracted for document {}", document_id);
+            || deal_extraction
+                .originator_name
+                .as_ref()
+                .map(|s| s.trim().is_empty())
+                .unwrap_or(true)
+        {
+            warn!(
+                "⚠️ No originator name extracted for document {}",
+                document_id
+            );
             validation_warnings.push("Missing originator name");
         }
 
         if deal_extraction.principal_amount.is_none()
-            || deal_extraction.principal_amount.as_ref().map(|s| s.trim().is_empty()).unwrap_or(true) {
-            warn!("⚠️ No principal amount extracted for document {}", document_id);
+            || deal_extraction
+                .principal_amount
+                .as_ref()
+                .map(|s| s.trim().is_empty())
+                .unwrap_or(true)
+        {
+            warn!(
+                "⚠️ No principal amount extracted for document {}",
+                document_id
+            );
             validation_warnings.push("Missing principal amount");
         }
 
         if !validation_warnings.is_empty() {
-            warn!("Deal extraction incomplete: {} issues found", validation_warnings.len());
+            warn!(
+                "Deal extraction incomplete: {} issues found",
+                validation_warnings.len()
+            );
         } else {
             info!("✅ Deal extraction validation passed - all critical fields present");
         }
@@ -1314,39 +1532,45 @@ impl PipelineOrchestrator {
     ) -> Result<crate::models::deal_extraction::DealExtractionResult, AppError> {
         let mut merged = crate::models::deal_extraction::DealExtractionResult::default();
 
-        info!("Merging deal extraction from {} sections", extraction_results.len());
+        info!(
+            "Merging deal extraction from {} sections",
+            extraction_results.len()
+        );
 
         for (idx, result) in extraction_results.iter().enumerate() {
             // Try to parse deal data from this section's extraction
-            let section_deal: crate::models::deal_extraction::DealExtractionResult =
-                if !result.extraction.additional_fields.is_null() {
-                    // Try parsing from additional_fields
-                    match serde_json::from_value(result.extraction.additional_fields.clone()) {
-                        Ok(deal) => {
-                            debug!("Parsed deal data from section {} additional_fields", idx);
-                            deal
-                        },
-                        Err(_) => {
-                            // Try serializing entire extraction
-                            match serde_json::to_value(&result.extraction) {
-                                Ok(json) => match serde_json::from_value(json) {
-                                    Ok(deal) => {
-                                        debug!("Parsed deal data from section {} full extraction", idx);
-                                        deal
-                                    },
-                                    Err(_) => {
-                                        debug!("No deal data in section {}", idx);
-                                        continue;
-                                    }
-                                },
-                                Err(_) => continue,
-                            }
+            let section_deal: crate::models::deal_extraction::DealExtractionResult = if !result
+                .extraction
+                .additional_fields
+                .is_null()
+            {
+                // Try parsing from additional_fields
+                match serde_json::from_value(result.extraction.additional_fields.clone()) {
+                    Ok(deal) => {
+                        debug!("Parsed deal data from section {} additional_fields", idx);
+                        deal
+                    }
+                    Err(_) => {
+                        // Try serializing entire extraction
+                        match serde_json::to_value(&result.extraction) {
+                            Ok(json) => match serde_json::from_value(json) {
+                                Ok(deal) => {
+                                    debug!("Parsed deal data from section {} full extraction", idx);
+                                    deal
+                                }
+                                Err(_) => {
+                                    debug!("No deal data in section {}", idx);
+                                    continue;
+                                }
+                            },
+                            Err(_) => continue,
                         }
                     }
-                } else {
-                    debug!("Section {} has no additional_fields", idx);
-                    continue;
-                };
+                }
+            } else {
+                debug!("Section {} has no additional_fields", idx);
+                continue;
+            };
 
             // Merge this section's data into the combined result
             merged.merge_with(&section_deal);
@@ -1371,13 +1595,20 @@ impl PipelineOrchestrator {
         document_id: &Uuid,
         deal_extraction: &mut crate::models::deal_extraction::DealExtractionResult,
     ) -> Result<(), AppError> {
-        info!("Mapping taxonomy extraction results to deal fields for document {}", document_id);
+        info!(
+            "Mapping taxonomy extraction results to deal fields for document {}",
+            document_id
+        );
 
         // Get the document record with taxonomy extraction
-        let record = self.document_db.get_document(document_id).await?.ok_or_else(|| {
-            error!("Document not found: {}", document_id);
-            AppError::NotFound(format!("Document not found: {}", document_id))
-        })?;
+        let record = self
+            .document_db
+            .get_document(document_id)
+            .await?
+            .ok_or_else(|| {
+                error!("Document not found: {}", document_id);
+                AppError::NotFound(format!("Document not found: {}", document_id))
+            })?;
 
         let taxonomy_results = record.extraction_results.unwrap_or_default();
 
@@ -1386,7 +1617,10 @@ impl PipelineOrchestrator {
             return Ok(());
         }
 
-        info!("Found {} taxonomy extraction sections to map from", taxonomy_results.len());
+        info!(
+            "Found {} taxonomy extraction sections to map from",
+            taxonomy_results.len()
+        );
 
         // Map borrower with confidence scoring
         if deal_extraction.borrower_name.is_none() {
@@ -1422,20 +1656,29 @@ impl PipelineOrchestrator {
 
                 // Set confidence based on specificity
                 if matched_role.contains("borrower") {
-                    deal_extraction.borrower_confidence = crate::models::deal_extraction::ConfidenceLevel::High;
+                    deal_extraction.borrower_confidence =
+                        crate::models::deal_extraction::ConfidenceLevel::High;
                 } else {
-                    deal_extraction.borrower_confidence = crate::models::deal_extraction::ConfidenceLevel::Medium;
+                    deal_extraction.borrower_confidence =
+                        crate::models::deal_extraction::ConfidenceLevel::Medium;
                 }
 
-                info!("Mapped borrower from taxonomy role '{}': {}", matched_role, borrower_name);
+                info!(
+                    "Mapped borrower from taxonomy role '{}': {}",
+                    matched_role, borrower_name
+                );
 
                 // Warn if multiple candidates found
                 if candidates.len() > 1 {
-                    let warning = format!("Multiple borrower candidates found in document ({}). Using: {}",
-                        candidates.len(), borrower_name);
+                    let warning = format!(
+                        "Multiple borrower candidates found in document ({}). Using: {}",
+                        candidates.len(),
+                        borrower_name
+                    );
                     deal_extraction.add_warning(warning.clone());
                     warn!("{}", warning);
-                    deal_extraction.borrower_confidence = crate::models::deal_extraction::ConfidenceLevel::Ambiguous;
+                    deal_extraction.borrower_confidence =
+                        crate::models::deal_extraction::ConfidenceLevel::Ambiguous;
                 }
             }
         }
@@ -1444,26 +1687,81 @@ impl PipelineOrchestrator {
         if deal_extraction.originator_name.is_none() {
             // Priority order for originator roles (expanded comprehensive list)
             let originator_roles = [
-                ("administrative agent", crate::models::deal_extraction::ConfidenceLevel::High),
-                ("facility agent", crate::models::deal_extraction::ConfidenceLevel::High),
-                ("collateral agent", crate::models::deal_extraction::ConfidenceLevel::High),
-                ("security agent", crate::models::deal_extraction::ConfidenceLevel::High),
-                ("lead lender", crate::models::deal_extraction::ConfidenceLevel::High),
-                ("issuing lender", crate::models::deal_extraction::ConfidenceLevel::High),
-                ("issuing bank", crate::models::deal_extraction::ConfidenceLevel::High),
-                ("l/c issuer", crate::models::deal_extraction::ConfidenceLevel::High),
-                ("letter of credit issuer", crate::models::deal_extraction::ConfidenceLevel::High),
-                ("swingline lender", crate::models::deal_extraction::ConfidenceLevel::High),
-                ("fronting lender", crate::models::deal_extraction::ConfidenceLevel::High),
-                ("facility administrator", crate::models::deal_extraction::ConfidenceLevel::Medium),
-                ("loan administrator", crate::models::deal_extraction::ConfidenceLevel::Medium),
-                ("syndication agent", crate::models::deal_extraction::ConfidenceLevel::Medium),
-                ("documentation agent", crate::models::deal_extraction::ConfidenceLevel::Medium),
-                ("lender", crate::models::deal_extraction::ConfidenceLevel::Medium),
-                ("agent", crate::models::deal_extraction::ConfidenceLevel::Low),
+                (
+                    "administrative agent",
+                    crate::models::deal_extraction::ConfidenceLevel::High,
+                ),
+                (
+                    "facility agent",
+                    crate::models::deal_extraction::ConfidenceLevel::High,
+                ),
+                (
+                    "collateral agent",
+                    crate::models::deal_extraction::ConfidenceLevel::High,
+                ),
+                (
+                    "security agent",
+                    crate::models::deal_extraction::ConfidenceLevel::High,
+                ),
+                (
+                    "lead lender",
+                    crate::models::deal_extraction::ConfidenceLevel::High,
+                ),
+                (
+                    "issuing lender",
+                    crate::models::deal_extraction::ConfidenceLevel::High,
+                ),
+                (
+                    "issuing bank",
+                    crate::models::deal_extraction::ConfidenceLevel::High,
+                ),
+                (
+                    "l/c issuer",
+                    crate::models::deal_extraction::ConfidenceLevel::High,
+                ),
+                (
+                    "letter of credit issuer",
+                    crate::models::deal_extraction::ConfidenceLevel::High,
+                ),
+                (
+                    "swingline lender",
+                    crate::models::deal_extraction::ConfidenceLevel::High,
+                ),
+                (
+                    "fronting lender",
+                    crate::models::deal_extraction::ConfidenceLevel::High,
+                ),
+                (
+                    "facility administrator",
+                    crate::models::deal_extraction::ConfidenceLevel::Medium,
+                ),
+                (
+                    "loan administrator",
+                    crate::models::deal_extraction::ConfidenceLevel::Medium,
+                ),
+                (
+                    "syndication agent",
+                    crate::models::deal_extraction::ConfidenceLevel::Medium,
+                ),
+                (
+                    "documentation agent",
+                    crate::models::deal_extraction::ConfidenceLevel::Medium,
+                ),
+                (
+                    "lender",
+                    crate::models::deal_extraction::ConfidenceLevel::Medium,
+                ),
+                (
+                    "agent",
+                    crate::models::deal_extraction::ConfidenceLevel::Low,
+                ),
             ];
 
-            let mut candidates: Vec<(String, &str, crate::models::deal_extraction::ConfidenceLevel)> = Vec::new();
+            let mut candidates: Vec<(
+                String,
+                &str,
+                crate::models::deal_extraction::ConfidenceLevel,
+            )> = Vec::new();
 
             for (role_pattern, confidence) in &originator_roles {
                 for result in &taxonomy_results {
@@ -1487,16 +1785,23 @@ impl PipelineOrchestrator {
                 let (originator_name, matched_role, confidence) = &candidates[0];
                 deal_extraction.originator_name = Some(originator_name.clone());
                 deal_extraction.originator_confidence = *confidence;
-                info!("Mapped originator from taxonomy role '{}': {} (confidence: {:?})",
-                    matched_role, originator_name, confidence);
+                info!(
+                    "Mapped originator from taxonomy role '{}': {} (confidence: {:?})",
+                    matched_role, originator_name, confidence
+                );
 
                 // Warn if multiple candidates found at same priority level
                 if candidates.len() > 1 {
-                    let warning = format!("Multiple originator candidates found with role '{}' ({}). Using: {}",
-                        matched_role, candidates.len(), originator_name);
+                    let warning = format!(
+                        "Multiple originator candidates found with role '{}' ({}). Using: {}",
+                        matched_role,
+                        candidates.len(),
+                        originator_name
+                    );
                     deal_extraction.add_warning(warning.clone());
                     warn!("{}", warning);
-                    deal_extraction.originator_confidence = crate::models::deal_extraction::ConfidenceLevel::Ambiguous;
+                    deal_extraction.originator_confidence =
+                        crate::models::deal_extraction::ConfidenceLevel::Ambiguous;
                 }
             }
         }
@@ -1505,28 +1810,86 @@ impl PipelineOrchestrator {
         if deal_extraction.investor_name.is_none() {
             // Priority order for investor roles (expanded comprehensive list)
             let investor_roles = [
-                ("sole lead arranger", crate::models::deal_extraction::ConfidenceLevel::High),
-                ("lead arranger", crate::models::deal_extraction::ConfidenceLevel::High),
-                ("joint lead arranger", crate::models::deal_extraction::ConfidenceLevel::High),
-                ("co-lead arranger", crate::models::deal_extraction::ConfidenceLevel::High),
-                ("mandated lead arranger", crate::models::deal_extraction::ConfidenceLevel::High),
+                (
+                    "sole lead arranger",
+                    crate::models::deal_extraction::ConfidenceLevel::High,
+                ),
+                (
+                    "lead arranger",
+                    crate::models::deal_extraction::ConfidenceLevel::High,
+                ),
+                (
+                    "joint lead arranger",
+                    crate::models::deal_extraction::ConfidenceLevel::High,
+                ),
+                (
+                    "co-lead arranger",
+                    crate::models::deal_extraction::ConfidenceLevel::High,
+                ),
+                (
+                    "mandated lead arranger",
+                    crate::models::deal_extraction::ConfidenceLevel::High,
+                ),
                 ("mla", crate::models::deal_extraction::ConfidenceLevel::High),
-                ("sole bookrunner", crate::models::deal_extraction::ConfidenceLevel::High),
-                ("book runner", crate::models::deal_extraction::ConfidenceLevel::High),
-                ("bookrunner", crate::models::deal_extraction::ConfidenceLevel::High),
-                ("joint bookrunner", crate::models::deal_extraction::ConfidenceLevel::High),
-                ("co-bookrunner", crate::models::deal_extraction::ConfidenceLevel::High),
-                ("lead manager", crate::models::deal_extraction::ConfidenceLevel::High),
-                ("co-arranger", crate::models::deal_extraction::ConfidenceLevel::Medium),
-                ("arranger", crate::models::deal_extraction::ConfidenceLevel::Medium),
-                ("placement agent", crate::models::deal_extraction::ConfidenceLevel::Medium),
-                ("managing agent", crate::models::deal_extraction::ConfidenceLevel::Medium),
-                ("underwriter", crate::models::deal_extraction::ConfidenceLevel::Medium),
-                ("initial purchaser", crate::models::deal_extraction::ConfidenceLevel::Medium),
-                ("manager", crate::models::deal_extraction::ConfidenceLevel::Low),
+                (
+                    "sole bookrunner",
+                    crate::models::deal_extraction::ConfidenceLevel::High,
+                ),
+                (
+                    "book runner",
+                    crate::models::deal_extraction::ConfidenceLevel::High,
+                ),
+                (
+                    "bookrunner",
+                    crate::models::deal_extraction::ConfidenceLevel::High,
+                ),
+                (
+                    "joint bookrunner",
+                    crate::models::deal_extraction::ConfidenceLevel::High,
+                ),
+                (
+                    "co-bookrunner",
+                    crate::models::deal_extraction::ConfidenceLevel::High,
+                ),
+                (
+                    "lead manager",
+                    crate::models::deal_extraction::ConfidenceLevel::High,
+                ),
+                (
+                    "co-arranger",
+                    crate::models::deal_extraction::ConfidenceLevel::Medium,
+                ),
+                (
+                    "arranger",
+                    crate::models::deal_extraction::ConfidenceLevel::Medium,
+                ),
+                (
+                    "placement agent",
+                    crate::models::deal_extraction::ConfidenceLevel::Medium,
+                ),
+                (
+                    "managing agent",
+                    crate::models::deal_extraction::ConfidenceLevel::Medium,
+                ),
+                (
+                    "underwriter",
+                    crate::models::deal_extraction::ConfidenceLevel::Medium,
+                ),
+                (
+                    "initial purchaser",
+                    crate::models::deal_extraction::ConfidenceLevel::Medium,
+                ),
+                (
+                    "manager",
+                    crate::models::deal_extraction::ConfidenceLevel::Low,
+                ),
             ];
 
-            let mut candidates: Vec<(String, &str, crate::models::deal_extraction::ConfidenceLevel)> = Vec::new();
+            let mut candidates: Vec<(
+                String,
+                &str,
+                crate::models::deal_extraction::ConfidenceLevel,
+            )> = Vec::new();
 
             for (role_pattern, confidence) in &investor_roles {
                 for result in &taxonomy_results {
@@ -1550,16 +1913,23 @@ impl PipelineOrchestrator {
                 let (investor_name, matched_role, confidence) = &candidates[0];
                 deal_extraction.investor_name = Some(investor_name.clone());
                 deal_extraction.investor_confidence = *confidence;
-                info!("Mapped investor from taxonomy role '{}': {} (confidence: {:?})",
-                    matched_role, investor_name, confidence);
+                info!(
+                    "Mapped investor from taxonomy role '{}': {} (confidence: {:?})",
+                    matched_role, investor_name, confidence
+                );
 
                 // Warn if multiple candidates found at same priority level
                 if candidates.len() > 1 {
-                    let warning = format!("Multiple investor candidates found with role '{}' ({}). Using: {}",
-                        matched_role, candidates.len(), investor_name);
+                    let warning = format!(
+                        "Multiple investor candidates found with role '{}' ({}). Using: {}",
+                        matched_role,
+                        candidates.len(),
+                        investor_name
+                    );
                     deal_extraction.add_warning(warning.clone());
                     warn!("{}", warning);
-                    deal_extraction.investor_confidence = crate::models::deal_extraction::ConfidenceLevel::Ambiguous;
+                    deal_extraction.investor_confidence =
+                        crate::models::deal_extraction::ConfidenceLevel::Ambiguous;
                 }
             }
         }
@@ -1619,9 +1989,15 @@ impl PipelineOrchestrator {
             deal_extraction.investor_name.is_some(),
             deal_extraction.principal_amount.is_some(),
             deal_extraction.interest_rate.is_some(),
-        ].iter().filter(|&&x| x).count();
+        ]
+        .iter()
+        .filter(|&&x| x)
+        .count();
 
-        info!("Taxonomy mapping completed: {} fields populated", mapped_fields);
+        info!(
+            "Taxonomy mapping completed: {} fields populated",
+            mapped_fields
+        );
 
         Ok(())
     }
@@ -1633,10 +2009,14 @@ impl PipelineOrchestrator {
     ) -> Result<Option<crate::models::deal_extraction::StoredDealExtraction>, AppError> {
         debug!("Getting deal extraction for document {}", document_id);
 
-        let record = self.document_db.get_document(document_id).await?.ok_or_else(|| {
-            error!("Document not found: {}", document_id);
-            AppError::NotFound(format!("Document not found: {}", document_id))
-        })?;
+        let record = self
+            .document_db
+            .get_document(document_id)
+            .await?
+            .ok_or_else(|| {
+                error!("Document not found: {}", document_id);
+                AppError::NotFound(format!("Document not found: {}", document_id))
+            })?;
 
         if let Some(deal_extraction_json) = record.deal_extraction {
             let stored: crate::models::deal_extraction::StoredDealExtraction =
@@ -1663,7 +2043,10 @@ impl PipelineOrchestrator {
         document_id: &Uuid,
         request: crate::models::deal_extraction::ConfirmDealRequest,
     ) -> Result<crate::models::deal_extraction::ConfirmDealResponse, AppError> {
-        info!("Confirming deal and creating loan tape for document {}", document_id);
+        info!(
+            "Confirming deal and creating loan tape for document {}",
+            document_id
+        );
 
         // Transform the deal extraction to CreateLoanTapeRequest
         let (loan_tape_request, warnings) = self
@@ -1689,7 +2072,7 @@ impl PipelineOrchestrator {
             .get("id")
             .and_then(|v| v.as_str())
             .unwrap_or("placeholder-loan-tape-id");
-        
+
         // For now, generate a placeholder UUID since the API isn't implemented
         let loan_tape_id = Uuid::new_v4();
 
@@ -1700,7 +2083,10 @@ impl PipelineOrchestrator {
             .update_loan_tape_id(document_id, &loan_tape_id)
             .await?;
 
-        info!("Updated document {} with loan_tape_id {}", document_id, loan_tape_id);
+        info!(
+            "Updated document {} with loan_tape_id {}",
+            document_id, loan_tape_id
+        );
 
         // Return success response
         Ok(crate::models::deal_extraction::ConfirmDealResponse {
@@ -1710,7 +2096,11 @@ impl PipelineOrchestrator {
             originator_id: Some(loan_tape_request.originator_id),
             investor_id: Some(loan_tape_request.investor_id),
             errors: None,
-            warnings: if warnings.is_empty() { None } else { Some(warnings) },
+            warnings: if warnings.is_empty() {
+                None
+            } else {
+                Some(warnings)
+            },
         })
     }
 }

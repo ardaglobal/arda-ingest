@@ -20,11 +20,7 @@ const MAX_FILE_SIZE: u64 = 1024 * 1024 * 1024; // 1GB
 
 /// Detect if a file is a deal tape (Excel/CSV) based on extension
 fn is_deal_tape(filename: &str) -> bool {
-    let extension = filename
-        .rsplit('.')
-        .next()
-        .unwrap_or("")
-        .to_lowercase();
+    let extension = filename.rsplit('.').next().unwrap_or("").to_lowercase();
 
     matches!(extension.as_str(), "xlsx" | "xls" | "csv")
 }
@@ -188,16 +184,16 @@ pub async fn upload_document(
 
         // Step 2: Route based on file type
         if is_deal_tape(&filename_clone) {
-            info!("Detected deal tape file, starting deal tape processing: {}", filename_clone);
+            info!(
+                "Detected deal tape file, starting deal tape processing: {}",
+                filename_clone
+            );
 
             // Get originator_id from config or use a default placeholder
-            let originator_id = state_clone
-                .config
-                .default_originator_id
-                .unwrap_or_else(|| {
-                    warn!("No DEFAULT_ORIGINATOR_ID configured, using placeholder UUID");
-                    uuid::Uuid::nil()
-                });
+            let originator_id = state_clone.config.default_originator_id.unwrap_or_else(|| {
+                warn!("No DEFAULT_ORIGINATOR_ID configured, using placeholder UUID");
+                uuid::Uuid::nil()
+            });
 
             state_clone
                 .orchestrator
@@ -206,7 +202,11 @@ pub async fn upload_document(
         } else {
             // Start OCR pipeline for PDF/image documents
             // Document type will be automatically inferred during extraction
-            info!("Starting OCR pipeline for document: {} (S3: {})", doc_id, if s3_uploaded { "uploaded" } else { "skipped" });
+            info!(
+                "Starting OCR pipeline for document: {} (S3: {})",
+                doc_id,
+                if s3_uploaded { "uploaded" } else { "skipped" }
+            );
             state_clone
                 .orchestrator
                 .start_ocr_pipeline_with_bytes(doc_id, data_bytes.to_vec(), filename_clone)
@@ -294,10 +294,7 @@ pub async fn upload_documents_batch(
         ));
     }
 
-    info!(
-        "Batch upload accepted: {} documents",
-        documents.len()
-    );
+    info!("Batch upload accepted: {} documents", documents.len());
 
     // Analyze CSVs for field mapping and prepare responses
     let mut responses: Vec<DocumentResponse> = Vec::new();
@@ -308,7 +305,8 @@ pub async fn upload_documents_batch(
             info!("Analyzing CSV for field mapping: {}", doc.filename);
 
             // Parse CSV to analyze field mappings
-            match crate::services::deal_tape_parser::DealTapeParser::parse(&doc.data, &doc.filename) {
+            match crate::services::deal_tape_parser::DealTapeParser::parse(&doc.data, &doc.filename)
+            {
                 Ok(parsed_csv) => {
                     if !parsed_csv.sheets.is_empty() {
                         let sheet = &parsed_csv.sheets[0];
@@ -316,11 +314,8 @@ pub async fn upload_documents_batch(
                         let rows = &sheet.rows;
 
                         // Take first 5 rows as samples
-                        let sample_rows: Vec<std::collections::HashMap<String, String>> = rows
-                            .iter()
-                            .take(5)
-                            .cloned()
-                            .collect();
+                        let sample_rows: Vec<std::collections::HashMap<String, String>> =
+                            rows.iter().take(5).cloned().collect();
 
                         // Check cache and generate AI suggestions
                         let mut cached_mappings = Vec::new();
@@ -330,20 +325,28 @@ pub async fn upload_documents_batch(
                             // Try to get cached mapping, but gracefully handle errors
                             match state.field_mapper.get_cached_mapping(header).await {
                                 Ok(Some(cached)) => {
-                                    info!("Found cached mapping for '{}': {}", header, cached.target_field);
-                                    cached_mappings.push(crate::models::field_mapping::FieldMappingSuggestion {
-                                        source_field: header.to_string(),
-                                        target_field: cached.target_field,
-                                        confidence: cached.confidence_score,
-                                        explanation: format!("Previously approved (used {} times)", cached.usage_count),
-                                        sample_values: sample_rows
-                                            .iter()
-                                            .filter_map(|r| r.get(header).cloned())
-                                            .filter(|v| !v.is_empty())
-                                            .take(3)
-                                            .collect(),
-                                        from_cache: true,
-                                    });
+                                    info!(
+                                        "Found cached mapping for '{}': {}",
+                                        header, cached.target_field
+                                    );
+                                    cached_mappings.push(
+                                        crate::models::field_mapping::FieldMappingSuggestion {
+                                            source_field: header.to_string(),
+                                            target_field: cached.target_field,
+                                            confidence: cached.confidence_score,
+                                            explanation: format!(
+                                                "Previously approved (used {} times)",
+                                                cached.usage_count
+                                            ),
+                                            sample_values: sample_rows
+                                                .iter()
+                                                .filter_map(|r| r.get(header).cloned())
+                                                .filter(|v| !v.is_empty())
+                                                .take(3)
+                                                .collect(),
+                                            from_cache: true,
+                                        },
+                                    );
                                 }
                                 Ok(None) => {
                                     // No cache entry, will use AI
@@ -352,7 +355,10 @@ pub async fn upload_documents_batch(
                                 Err(e) => {
                                     // Cache error (permissions, table doesn't exist, etc.)
                                     // Log warning but continue - AI will handle it
-                                    warn!("Failed to check cache for '{}': {} (will use AI instead)", header, e);
+                                    warn!(
+                                        "Failed to check cache for '{}': {} (will use AI instead)",
+                                        header, e
+                                    );
                                     unknown_fields.push(header.to_string());
                                 }
                             }
@@ -363,9 +369,17 @@ pub async fn upload_documents_batch(
                         let mut uncertain_mappings = Vec::new();
 
                         if !unknown_fields.is_empty() {
-                            info!("Generating AI suggestions for {} unknown fields in {}", unknown_fields.len(), doc.filename);
+                            info!(
+                                "Generating AI suggestions for {} unknown fields in {}",
+                                unknown_fields.len(),
+                                doc.filename
+                            );
 
-                            match state.field_mapper.generate_suggestions(&unknown_fields, &sample_rows).await {
+                            match state
+                                .field_mapper
+                                .generate_suggestions(&unknown_fields, &sample_rows)
+                                .await
+                            {
                                 Ok(ai_suggestions) => {
                                     for suggestion in ai_suggestions {
                                         if suggestion.confidence >= 0.7 {
@@ -376,13 +390,17 @@ pub async fn upload_documents_batch(
                                     }
                                 }
                                 Err(e) => {
-                                    warn!("Failed to generate AI suggestions for {}: {}", doc.filename, e);
+                                    warn!(
+                                        "Failed to generate AI suggestions for {}: {}",
+                                        doc.filename, e
+                                    );
                                 }
                             }
                         }
 
                         // If there are any uncertain or suggested mappings, require confirmation
-                        let needs_confirmation = !suggested_mappings.is_empty() || !uncertain_mappings.is_empty();
+                        let needs_confirmation =
+                            !suggested_mappings.is_empty() || !uncertain_mappings.is_empty();
 
                         if needs_confirmation {
                             info!("CSV {} requires field mapping confirmation", doc.filename);
@@ -404,12 +422,18 @@ pub async fn upload_documents_batch(
                             responses.push(doc.to_response(DocumentStatus::Uploading));
                         }
                     } else {
-                        warn!("CSV {} has no sheets, treating as normal upload", doc.filename);
+                        warn!(
+                            "CSV {} has no sheets, treating as normal upload",
+                            doc.filename
+                        );
                         responses.push(doc.to_response(DocumentStatus::Uploading));
                     }
                 }
                 Err(e) => {
-                    warn!("Failed to parse CSV {}: {}, treating as normal upload", doc.filename, e);
+                    warn!(
+                        "Failed to parse CSV {}: {}, treating as normal upload",
+                        doc.filename, e
+                    );
                     responses.push(doc.to_response(DocumentStatus::Uploading));
                 }
             }
@@ -437,7 +461,10 @@ pub async fn upload_documents_batch(
 
         if documents_needing_confirmation.contains(&doc_id) {
             // CSV needs confirmation: Upload to S3 and create DB record, but don't process yet
-            info!("Uploading CSV {} to S3 (pending mapping confirmation)", filename);
+            info!(
+                "Uploading CSV {} to S3 (pending mapping confirmation)",
+                filename
+            );
 
             let state_clone = state.clone();
             csv_upload_tasks.push(tokio::spawn(async move {
@@ -480,12 +507,18 @@ pub async fn upload_documents_batch(
                     .await
                 {
                     Ok(_) => {
-                        info!("Created pending CSV document record in database: {}", doc_id);
+                        info!(
+                            "Created pending CSV document record in database: {}",
+                            doc_id
+                        );
 
                         // Update status to pending_mapping_confirmation
                         if let Err(e) = state_clone
                             .document_db
-                            .update_status(&doc_id, crate::models::pipeline::PipelineStatus::Uploaded)
+                            .update_status(
+                                &doc_id,
+                                crate::models::pipeline::PipelineStatus::Uploaded,
+                            )
                             .await
                         {
                             error!("Failed to update CSV document status: {}", e);
@@ -511,7 +544,10 @@ pub async fn upload_documents_batch(
 
     // Wait for CSV uploads to complete
     if !csv_upload_tasks.is_empty() {
-        info!("Waiting for {} CSV uploads to S3...", csv_upload_tasks.len());
+        info!(
+            "Waiting for {} CSV uploads to S3...",
+            csv_upload_tasks.len()
+        );
         futures::future::join_all(csv_upload_tasks).await;
         info!("All CSV uploads completed");
     }
@@ -525,111 +561,122 @@ pub async fn upload_documents_batch(
                 batch_documents.len()
             );
 
-        // Parallelize S3 uploads and database operations
-        let upload_tasks: Vec<_> = batch_documents
-            .into_iter()
-            .map(|(doc_id, s3_key, filename, size_bytes, content_type, data_bytes)| {
-                let state = state_clone.clone();
-                async move {
-                    // Upload to S3 (parallel)
-                    let s3_uploaded = match state
-                        .s3_service
-                        .upload_file(&s3_key, Bytes::from(data_bytes.clone()), &content_type)
-                        .await
-                    {
-                        Ok(_) => {
-                            info!("Successfully uploaded document to S3: {}", doc_id);
-                            true
-                        }
-                        Err(e) => {
-                            warn!("S3 upload failed for {} (continuing anyway): {}", doc_id, e);
-                            false
-                        }
-                    };
+            // Parallelize S3 uploads and database operations
+            let upload_tasks: Vec<_> = batch_documents
+                .into_iter()
+                .map(
+                    |(doc_id, s3_key, filename, size_bytes, content_type, data_bytes)| {
+                        let state = state_clone.clone();
+                        async move {
+                            // Upload to S3 (parallel)
+                            let s3_uploaded = match state
+                                .s3_service
+                                .upload_file(
+                                    &s3_key,
+                                    Bytes::from(data_bytes.clone()),
+                                    &content_type,
+                                )
+                                .await
+                            {
+                                Ok(_) => {
+                                    info!("Successfully uploaded document to S3: {}", doc_id);
+                                    true
+                                }
+                                Err(e) => {
+                                    warn!(
+                                        "S3 upload failed for {} (continuing anyway): {}",
+                                        doc_id, e
+                                    );
+                                    false
+                                }
+                            };
 
-                    // Generate presigned URL (parallel)
-                    let s3_url = if s3_uploaded {
-                        state
-                            .s3_service
-                            .get_presigned_url(&s3_key, 7 * 24 * 3600)
-                            .await
-                            .unwrap_or_else(|e| {
-                                warn!("Failed to generate presigned URL: {}", e);
+                            // Generate presigned URL (parallel)
+                            let s3_url = if s3_uploaded {
+                                state
+                                    .s3_service
+                                    .get_presigned_url(&s3_key, 7 * 24 * 3600)
+                                    .await
+                                    .unwrap_or_else(|e| {
+                                        warn!("Failed to generate presigned URL: {}", e);
+                                        state.s3_service.get_object_url(&s3_key)
+                                    })
+                            } else {
                                 state.s3_service.get_object_url(&s3_key)
-                            })
-                    } else {
-                        state.s3_service.get_object_url(&s3_key)
-                    };
+                            };
 
-                    // Create document record in database (parallel)
-                    // Document type will be inferred during extraction
-                    match state
-                        .document_db
-                        .create_document(CreateDocumentParams {
-                            id: doc_id.to_string(),
-                            s3_key: s3_key.clone(),
-                            s3_url: s3_url.clone(),
-                            filename: filename.clone(),
-                            size_bytes,
-                            content_type: content_type.clone(),
-                            document_type: None, // Document type will be inferred during extraction
-                        })
-                        .await
-                    {
-                        Ok(_) => {
-                            info!("Created document record in database: {}", doc_id);
+                            // Create document record in database (parallel)
+                            // Document type will be inferred during extraction
+                            match state
+                                .document_db
+                                .create_document(CreateDocumentParams {
+                                    id: doc_id.to_string(),
+                                    s3_key: s3_key.clone(),
+                                    s3_url: s3_url.clone(),
+                                    filename: filename.clone(),
+                                    size_bytes,
+                                    content_type: content_type.clone(),
+                                    document_type: None, // Document type will be inferred during extraction
+                                })
+                                .await
+                            {
+                                Ok(_) => {
+                                    info!("Created document record in database: {}", doc_id);
+                                }
+                                Err(e) => {
+                                    error!("Failed to create document record in database: {}", e);
+                                }
+                            }
+
+                            // Get originator_id from config if this is a deal tape
+                            let originator_id = if is_deal_tape(&filename) {
+                                state.config.default_originator_id
+                            } else {
+                                None
+                            };
+
+                            // Return BatchDocument for pipeline processing
+                            BatchDocument {
+                                document_id: doc_id,
+                                file_bytes: data_bytes,
+                                document_type: None, // Document type will be inferred during extraction
+                                filename,
+                                originator_id,
+                            }
                         }
-                        Err(e) => {
-                            error!("Failed to create document record in database: {}", e);
-                        }
-                    }
+                    },
+                )
+                .collect();
 
-                    // Get originator_id from config if this is a deal tape
-                    let originator_id = if is_deal_tape(&filename) {
-                        state.config.default_originator_id
-                    } else {
-                        None
-                    };
+            // Execute all uploads and DB operations in parallel
+            let processed_docs = futures::future::join_all(upload_tasks).await;
 
-                    // Return BatchDocument for pipeline processing
-                    BatchDocument {
-                        document_id: doc_id,
-                        file_bytes: data_bytes,
-                        document_type: None, // Document type will be inferred during extraction
-                        filename,
-                        originator_id,
-                    }
+            info!(
+                "Completed parallel S3 uploads and DB inserts for {} documents",
+                processed_docs.len()
+            );
+
+            // Process documents through pipeline with bounded concurrency
+            match state_clone
+                .batch_processor
+                .process_batch(processed_docs)
+                .await
+            {
+                Ok(spawned) => {
+                    info!(
+                        "Successfully spawned {} document pipelines for batch processing",
+                        spawned
+                    );
                 }
-            })
-            .collect();
-
-        // Execute all uploads and DB operations in parallel
-        let processed_docs = futures::future::join_all(upload_tasks).await;
-
-        info!(
-            "Completed parallel S3 uploads and DB inserts for {} documents",
-            processed_docs.len()
-        );
-
-        // Process documents through pipeline with bounded concurrency
-        match state_clone
-            .batch_processor
-            .process_batch(processed_docs)
-            .await
-        {
-            Ok(spawned) => {
-                info!(
-                    "Successfully spawned {} document pipelines for batch processing",
-                    spawned
-                );
+                Err(e) => {
+                    error!("Failed to start batch processing: {}", e);
+                }
             }
-            Err(e) => {
-                error!("Failed to start batch processing: {}", e);
-            }
-        }
         });
     } else {
-        info!("No documents to process in background (all require confirmation or failed validation)");
+        info!(
+            "No documents to process in background (all require confirmation or failed validation)"
+        );
     }
 
     // Return immediately with 200 status
@@ -654,18 +701,18 @@ mod tests {
         // Test CSV files
         assert!(is_deal_tape("test.csv"));
         assert!(is_deal_tape("data.CSV"));
-        
+
         // Test Excel files
         assert!(is_deal_tape("workbook.xlsx"));
         assert!(is_deal_tape("legacy.xls"));
         assert!(is_deal_tape("REPORT.XLSX"));
-        
+
         // Test non-deal tape files
         assert!(!is_deal_tape("document.pdf"));
         assert!(!is_deal_tape("image.png"));
         assert!(!is_deal_tape("text.txt"));
         assert!(!is_deal_tape("no_extension"));
-        
+
         // Test edge cases
         assert!(!is_deal_tape(""));
         assert!(is_deal_tape(".csv")); // Just extension - still valid

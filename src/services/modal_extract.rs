@@ -1,7 +1,10 @@
 use crate::{
     config::ModalConfig,
     error::AppError,
-    models::extraction::{DocumentInfo, ExtractionMetadata, ExtractionResult, ExtractionTemplate, GeneralExtractionSchema},
+    models::extraction::{
+        DocumentInfo, ExtractionMetadata, ExtractionResult, ExtractionTemplate,
+        GeneralExtractionSchema,
+    },
 };
 use reqwest::{Client, StatusCode};
 use serde::{Deserialize, Serialize};
@@ -83,8 +86,7 @@ impl ModalExtractClient {
 
         info!(
             "Initialized Modal NuExtract client: {} (max concurrent requests: {})",
-            config.extract_endpoint,
-            max_concurrent_requests
+            config.extract_endpoint, max_concurrent_requests
         );
 
         Self {
@@ -156,7 +158,6 @@ impl ModalExtractClient {
         text: &str,
         schema: Value,
     ) -> Result<ExtractionResult, AppError> {
-
         // Create request payload
         let request_payload = ExtractRequest {
             text: text.to_string(),
@@ -166,11 +167,10 @@ impl ModalExtractClient {
         debug!("Waiting for global extract request permit...");
 
         // Acquire global semaphore permit to limit concurrent requests across all documents
-        let _permit = self.global_request_limiter.acquire().await
-            .map_err(|e| {
-                error!("Failed to acquire global request limiter: {}", e);
-                AppError::InternalError(format!("Semaphore error: {}", e))
-            })?;
+        let _permit = self.global_request_limiter.acquire().await.map_err(|e| {
+            error!("Failed to acquire global request limiter: {}", e);
+            AppError::InternalError(format!("Semaphore error: {}", e))
+        })?;
 
         debug!("Acquired global extract request permit, sending POST request to Modal NuExtract endpoint");
 
@@ -183,7 +183,10 @@ impl ModalExtractClient {
             .send()
             .await
             .map_err(|e| {
-                error!("Failed to send extract request to {}: {}", self.extract_endpoint, e);
+                error!(
+                    "Failed to send extract request to {}: {}",
+                    self.extract_endpoint, e
+                );
                 AppError::ExternalApiError(format!("Modal NuExtract request failed: {}", e))
             })?;
 
@@ -249,7 +252,7 @@ impl ModalExtractClient {
                             // If it parsed, use it as the extracted data
                             info!("Successfully parsed response as direct JSON data");
                             json_value
-                        },
+                        }
                         Err(e) => {
                             error!("Failed to parse response as direct JSON: {}", e);
                             return Err(AppError::ExternalApiError(format!(
@@ -273,44 +276,52 @@ impl ModalExtractClient {
                 // Parse the extraction result into our typed structure
                 // If it doesn't match GeneralExtractionSchema (e.g., document-specific schema),
                 // create a fallback with the raw JSON in additional_fields
-                let extraction: GeneralExtractionSchema =
-                    match serde_json::from_value::<GeneralExtractionSchema>(extracted_json.clone()) {
-                        Ok(schema) => {
-                            info!(
+                let extraction: GeneralExtractionSchema = match serde_json::from_value::<
+                    GeneralExtractionSchema,
+                >(
+                    extracted_json.clone()
+                ) {
+                    Ok(schema) => {
+                        info!(
                                 "Extraction completed: {} parties, {} financial terms, {} responsibilities extracted",
                                 schema.parties.len(),
                                 schema.financial_terms.len(),
                                 schema.responsibilities.len()
                             );
-                            schema
+                        schema
+                    }
+                    Err(e) => {
+                        warn!("Failed to parse extraction into typed schema, using raw value in additional_fields: {}", e);
+                        // Fallback: create minimal GeneralExtractionSchema with raw data in additional_fields
+                        GeneralExtractionSchema {
+                            document_info: DocumentInfo {
+                                document_type: extracted_json
+                                    .get("doc_type")
+                                    .and_then(|v| v.as_str())
+                                    .map(|s| s.to_string()),
+                                title: None,
+                                summary: None,
+                                governing_law: extracted_json
+                                    .get("governing_law")
+                                    .and_then(|v| v.as_str())
+                                    .map(|s| s.to_string()),
+                            },
+                            parties: Vec::new(),
+                            financial_terms: Vec::new(),
+                            dates: Vec::new(),
+                            responsibilities: Vec::new(),
+                            covenants: extracted_json
+                                .get("covenants")
+                                .and_then(|v| serde_json::from_value(v.clone()).ok())
+                                .unwrap_or_default(),
+                            additional_fields: extracted_json,
                         }
-                        Err(e) => {
-                            warn!("Failed to parse extraction into typed schema, using raw value in additional_fields: {}", e);
-                            // Fallback: create minimal GeneralExtractionSchema with raw data in additional_fields
-                            GeneralExtractionSchema {
-                                document_info: DocumentInfo {
-                                    document_type: extracted_json.get("doc_type")
-                                        .and_then(|v| v.as_str())
-                                        .map(|s| s.to_string()),
-                                    title: None,
-                                    summary: None,
-                                    governing_law: extracted_json.get("governing_law")
-                                        .and_then(|v| v.as_str())
-                                        .map(|s| s.to_string()),
-                                },
-                                parties: Vec::new(),
-                                financial_terms: Vec::new(),
-                                dates: Vec::new(),
-                                responsibilities: Vec::new(),
-                                covenants: extracted_json.get("covenants")
-                                    .and_then(|v| serde_json::from_value(v.clone()).ok())
-                                    .unwrap_or_default(),
-                                additional_fields: extracted_json,
-                            }
-                        }
-                    };
+                    }
+                };
 
-                if extraction.additional_fields.is_object() && !extraction.additional_fields.as_object().unwrap().is_empty() {
+                if extraction.additional_fields.is_object()
+                    && !extraction.additional_fields.as_object().unwrap().is_empty()
+                {
                     info!("Using document-specific schema stored in additional_fields");
                 }
 
@@ -361,7 +372,10 @@ impl ModalExtractClient {
             }
             _ => {
                 let error_text = response.text().await.unwrap_or_default();
-                error!("Unexpected extract response status {}: {}", status, error_text);
+                error!(
+                    "Unexpected extract response status {}: {}",
+                    status, error_text
+                );
                 Err(AppError::ExternalApiError(format!(
                     "Unexpected response status {}: {}",
                     status, error_text
@@ -385,7 +399,12 @@ impl ModalExtractClient {
         sections: &[String],
         template_value: &Value,
     ) -> Result<Vec<ExtractionResult>, AppError> {
-        self.extract_batch_with_json_template_and_progress::<fn(usize, usize)>(sections, template_value, None).await
+        self.extract_batch_with_json_template_and_progress::<fn(usize, usize)>(
+            sections,
+            template_value,
+            None,
+        )
+        .await
     }
 
     /// Extract batch with progress callback
@@ -405,7 +424,10 @@ impl ModalExtractClient {
         for (i, section) in sections.iter().enumerate() {
             debug!("Processing section {}/{}", i + 1, sections.len());
 
-            match self.extract_with_json_template(section, template_value).await {
+            match self
+                .extract_with_json_template(section, template_value)
+                .await
+            {
                 Ok(result) => {
                     results.push(result);
                 }
@@ -436,7 +458,6 @@ impl ModalExtractClient {
 
         Ok(results)
     }
-
 
     /// Extract structured information from multiple text sections in batch
     ///
@@ -568,11 +589,7 @@ impl ModalExtractClient {
     ///
     /// # Returns
     /// Raw JSON Value containing the extracted data
-    pub async fn extract_raw_json(
-        &self,
-        text: &str,
-        schema: Value,
-    ) -> Result<Value, AppError> {
+    pub async fn extract_raw_json(&self, text: &str, schema: Value) -> Result<Value, AppError> {
         info!(
             "Extracting structured data (raw JSON) from text ({} characters)",
             text.len()
@@ -587,11 +604,10 @@ impl ModalExtractClient {
         debug!("Waiting for global extract request permit...");
 
         // Acquire global semaphore permit
-        let _permit = self.global_request_limiter.acquire().await
-            .map_err(|e| {
-                error!("Failed to acquire global request limiter: {}", e);
-                AppError::InternalError(format!("Semaphore error: {}", e))
-            })?;
+        let _permit = self.global_request_limiter.acquire().await.map_err(|e| {
+            error!("Failed to acquire global request limiter: {}", e);
+            AppError::InternalError(format!("Semaphore error: {}", e))
+        })?;
 
         debug!("Acquired global extract request permit, sending POST request to Modal NuExtract endpoint");
 
@@ -604,7 +620,10 @@ impl ModalExtractClient {
             .send()
             .await
             .map_err(|e| {
-                error!("Failed to send extract request to {}: {}", self.extract_endpoint, e);
+                error!(
+                    "Failed to send extract request to {}: {}",
+                    self.extract_endpoint, e
+                );
                 AppError::ExternalApiError(format!("Modal NuExtract request failed: {}", e))
             })?;
 
@@ -661,7 +680,7 @@ impl ModalExtractClient {
                         Ok(json_value) => {
                             info!("Successfully parsed response as direct JSON data");
                             json_value
-                        },
+                        }
                         Err(e) => {
                             error!("Failed to parse response as direct JSON: {}", e);
                             return Err(AppError::ExternalApiError(format!(
@@ -715,7 +734,10 @@ impl ModalExtractClient {
             }
             _ => {
                 let error_text = response.text().await.unwrap_or_default();
-                error!("Unexpected extract response status {}: {}", status, error_text);
+                error!(
+                    "Unexpected extract response status {}: {}",
+                    status, error_text
+                );
                 Err(AppError::ExternalApiError(format!(
                     "Unexpected response status {}: {}",
                     status, error_text

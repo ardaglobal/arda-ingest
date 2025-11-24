@@ -10,9 +10,7 @@ use tracing::{error, info, warn};
 use uuid::Uuid;
 
 use crate::{
-    error::AppError,
-    models::field_mapping::*,
-    services::deal_tape_parser::DealTapeParser,
+    error::AppError, models::field_mapping::*, services::deal_tape_parser::DealTapeParser,
     state::AppState,
 };
 
@@ -39,10 +37,16 @@ pub async fn preview_field_mappings(
         match field_name.as_str() {
             "file" => {
                 filename = field.file_name().map(|s| s.to_string());
-                file_data = Some(field.bytes().await.map_err(|e| {
-                    error!("Failed to read file data: {}", e);
-                    AppError::ValidationError(format!("Failed to read file: {}", e))
-                })?.to_vec());
+                file_data = Some(
+                    field
+                        .bytes()
+                        .await
+                        .map_err(|e| {
+                            error!("Failed to read file data: {}", e);
+                            AppError::ValidationError(format!("Failed to read file: {}", e))
+                        })?
+                        .to_vec(),
+                );
             }
             _ => {
                 info!("Ignoring unknown multipart field: {}", field_name);
@@ -77,11 +81,7 @@ pub async fn preview_field_mappings(
     }
 
     // Take first 5 rows as samples
-    let sample_rows: Vec<HashMap<String, String>> = rows
-        .iter()
-        .take(5)
-        .cloned()
-        .collect();
+    let sample_rows: Vec<HashMap<String, String>> = rows.iter().take(5).cloned().collect();
 
     // Generate session ID for this upload
     let session_id = Uuid::new_v4().to_string();
@@ -95,12 +95,18 @@ pub async fn preview_field_mappings(
     for header in headers {
         match state.field_mapper.get_cached_mapping(header).await? {
             Some(cached) => {
-                info!("Found cached mapping for '{}': {}", header, cached.target_field);
+                info!(
+                    "Found cached mapping for '{}': {}",
+                    header, cached.target_field
+                );
                 cached_mappings.push(FieldMappingSuggestion {
                     source_field: header.to_string(),
                     target_field: cached.target_field,
                     confidence: cached.confidence_score,
-                    explanation: format!("Previously approved mapping (used {} times)", cached.usage_count),
+                    explanation: format!(
+                        "Previously approved mapping (used {} times)",
+                        cached.usage_count
+                    ),
                     sample_values: sample_rows
                         .iter()
                         .filter_map(|r| r.get(header).cloned())
@@ -122,9 +128,13 @@ pub async fn preview_field_mappings(
     let mut uncertain_mappings = Vec::new();
 
     if !unknown_fields.is_empty() {
-        info!("Generating AI suggestions for {} unknown fields", unknown_fields.len());
+        info!(
+            "Generating AI suggestions for {} unknown fields",
+            unknown_fields.len()
+        );
 
-        let ai_suggestions = state.field_mapper
+        let ai_suggestions = state
+            .field_mapper
             .generate_suggestions(&unknown_fields, &sample_rows)
             .await?;
 
@@ -154,7 +164,8 @@ pub async fn preview_field_mappings(
         cached_mappings,
         suggested_mappings,
         uncertain_mappings,
-        available_target_fields: crate::services::field_mapper::FieldMapperService::get_taxonomy_schema(),
+        available_target_fields:
+            crate::services::field_mapper::FieldMapperService::get_taxonomy_schema(),
     };
 
     Ok((StatusCode::OK, Json(response)))
@@ -168,7 +179,10 @@ pub async fn apply_field_mappings(
     State(state): State<Arc<AppState>>,
     Json(confirmation): Json<MappingConfirmationRequest>,
 ) -> Result<impl IntoResponse, AppError> {
-    info!("Received mapping confirmation for session: {}", confirmation.session_id);
+    info!(
+        "Received mapping confirmation for session: {}",
+        confirmation.session_id
+    );
 
     // TODO: Retrieve the original CSV data from temporary storage using session_id
     // For now, this is a placeholder
@@ -180,14 +194,19 @@ pub async fn apply_field_mappings(
         let sample_values = Vec::new();
 
         // Save the mapping (approved or rejected)
-        state.field_mapper
+        state
+            .field_mapper
             .save_mapping(decision, sample_values)
             .await?;
     }
 
     // Count approved mappings
     let approved_count = confirmation.decisions.iter().filter(|d| d.approved).count();
-    let rejected_count = confirmation.decisions.iter().filter(|d| !d.approved).count();
+    let rejected_count = confirmation
+        .decisions
+        .iter()
+        .filter(|d| !d.approved)
+        .count();
 
     info!(
         "Mapping confirmation complete: {} approved, {} rejected",
@@ -258,7 +277,10 @@ pub async fn confirm_document_mappings(
     State(state): State<Arc<AppState>>,
     Json(request): Json<ConfirmDocumentMappingsRequest>,
 ) -> Result<impl IntoResponse, AppError> {
-    info!("Received mapping confirmation for document: {}", request.document_id);
+    info!(
+        "Received mapping confirmation for document: {}",
+        request.document_id
+    );
 
     // Retrieve the document from database to get S3 key and metadata
     let mut doc_record = state
@@ -299,10 +321,15 @@ pub async fn confirm_document_mappings(
     // Download CSV from S3
     let csv_bytes = state.s3_service.download_file(&s3_key).await?;
 
-    info!("Downloaded CSV {} ({} bytes), parsing...", filename, csv_bytes.len());
+    info!(
+        "Downloaded CSV {} ({} bytes), parsing...",
+        filename,
+        csv_bytes.len()
+    );
 
     // Parse CSV
-    let parsed_csv = crate::services::deal_tape_parser::DealTapeParser::parse(&csv_bytes, &filename)?;
+    let parsed_csv =
+        crate::services::deal_tape_parser::DealTapeParser::parse(&csv_bytes, &filename)?;
 
     if parsed_csv.sheets.is_empty() {
         return Err(AppError::ValidationError("CSV has no data".to_string()));
@@ -323,9 +350,16 @@ pub async fn confirm_document_mappings(
 
         // Try to save the mapping (approved or rejected)
         // If cache save fails (permissions, etc.), log warning but continue processing
-        match state.field_mapper.save_mapping(decision, sample_values).await {
+        match state
+            .field_mapper
+            .save_mapping(decision, sample_values)
+            .await
+        {
             Ok(_) => {
-                info!("Saved mapping to cache: {} -> {}", decision.source_field, decision.target_field);
+                info!(
+                    "Saved mapping to cache: {} -> {}",
+                    decision.source_field, decision.target_field
+                );
             }
             Err(e) => {
                 warn!(
@@ -346,7 +380,10 @@ pub async fn confirm_document_mappings(
     );
 
     // Trigger CSV processing with confirmed mappings
-    info!("Starting CSV processing for document {}", request.document_id);
+    info!(
+        "Starting CSV processing for document {}",
+        request.document_id
+    );
 
     // Get originator_id from config
     let originator_id = state.config.default_originator_id.ok_or_else(|| {
@@ -358,7 +395,10 @@ pub async fn confirm_document_mappings(
     let state_clone = state.clone();
     let doc_id = request.document_id;
     tokio::spawn(async move {
-        info!("Processing CSV document {} with confirmed field mappings", doc_id);
+        info!(
+            "Processing CSV document {} with confirmed field mappings",
+            doc_id
+        );
 
         // Process through orchestrator (process_deal_tape handles errors internally)
         state_clone

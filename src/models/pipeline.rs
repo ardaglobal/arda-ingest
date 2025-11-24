@@ -30,8 +30,7 @@ pub enum PipelineStatus {
     Failed,
 }
 
-impl PipelineStatus {
-}
+impl PipelineStatus {}
 
 /// OCR result from DeepSeek model on Modal
 #[derive(Debug, Clone, Serialize, Deserialize)]

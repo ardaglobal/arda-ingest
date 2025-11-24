@@ -1,7 +1,5 @@
 use crate::{
-    config::SurrealDbConfig,
-    error::AppError,
-    models::field_mapping::*,
+    config::SurrealDbConfig, error::AppError, models::field_mapping::*,
     services::modal_extract::ModalExtractClient,
 };
 use chrono::Utc;
@@ -88,7 +86,8 @@ impl FieldMapperService {
             },
             TaxonomyField {
                 name: "deal_status".to_string(),
-                description: "Current status: originated, active, paid_off, closed, defaulted".to_string(),
+                description: "Current status: originated, active, paid_off, closed, defaulted"
+                    .to_string(),
                 data_type: "String".to_string(),
                 required: true,
                 examples: vec!["active".to_string(), "paid_off".to_string()],
@@ -165,7 +164,8 @@ impl FieldMapperService {
             },
             TaxonomyField {
                 name: "payment_frequency".to_string(),
-                description: "Payment frequency: daily, weekly, monthly, quarterly, etc.".to_string(),
+                description: "Payment frequency: daily, weekly, monthly, quarterly, etc."
+                    .to_string(),
                 data_type: "String".to_string(),
                 required: false,
                 examples: vec!["monthly".to_string(), "quarterly".to_string()],
@@ -231,10 +231,16 @@ impl FieldMapperService {
     }
 
     /// Check cache for existing mapping
-    pub async fn get_cached_mapping(&self, source_field: &str) -> Result<Option<CachedFieldMapping>, AppError> {
+    pub async fn get_cached_mapping(
+        &self,
+        source_field: &str,
+    ) -> Result<Option<CachedFieldMapping>, AppError> {
         let normalized = Self::normalize_field_name(source_field);
 
-        debug!("Checking cache for field: {} (normalized: {})", source_field, normalized);
+        debug!(
+            "Checking cache for field: {} (normalized: {})",
+            source_field, normalized
+        );
 
         // Query by normalized source_field
         let mut result = self.db
@@ -252,7 +258,10 @@ impl FieldMapperService {
         })?;
 
         if let Some(mut mapping) = mappings.into_iter().next() {
-            info!("Found cached mapping: {} -> {}", source_field, mapping.target_field);
+            info!(
+                "Found cached mapping: {} -> {}",
+                source_field, mapping.target_field
+            );
 
             // Update last_used_at and usage_count
             let now = Utc::now();
@@ -285,7 +294,10 @@ impl FieldMapperService {
         csv_headers: &[String],
         sample_rows: &[HashMap<String, String>],
     ) -> Result<Vec<FieldMappingSuggestion>, AppError> {
-        info!("Generating AI mapping suggestions for {} fields", csv_headers.len());
+        info!(
+            "Generating AI mapping suggestions for {} fields",
+            csv_headers.len()
+        );
 
         let taxonomy = Self::get_taxonomy_schema();
         let mut suggestions = Vec::new();
@@ -392,7 +404,10 @@ Return the mappings in JSON format matching the schema."#,
             .await?;
 
         // Parse the results
-        if let Some(field_mappings) = extraction_result.get("field_mappings").and_then(|v| v.as_array()) {
+        if let Some(field_mappings) = extraction_result
+            .get("field_mappings")
+            .and_then(|v| v.as_array())
+        {
             for mapping in field_mappings {
                 let csv_column = mapping
                     .get("csv_column")
@@ -567,7 +582,8 @@ Return the mappings in JSON format matching the schema."#,
     pub async fn export_for_training(&self) -> Result<Vec<OpenPipeTrainingExample>, AppError> {
         info!("Exporting mappings for OpenPipe training");
 
-        let mut result = self.db
+        let mut result = self
+            .db
             .query("SELECT * FROM field_mappings WHERE approved_by_user = true")
             .await
             .map_err(|e| {

@@ -201,7 +201,11 @@ pub async fn generate_priority_tasks(
         // This provides enough context for task generation without overwhelming the model
         let truncated_text = if ocr_text.len() > 5000 {
             let truncated = &ocr_text[..5000];
-            format!("{}...\n\n[Document truncated - total length: {} characters]", truncated, ocr_text.len())
+            format!(
+                "{}...\n\n[Document truncated - total length: {} characters]",
+                truncated,
+                ocr_text.len()
+            )
         } else {
             ocr_text.to_string()
         };
@@ -266,19 +270,28 @@ pub async fn generate_priority_tasks(
         tasks: Vec<PriorityTask>,
     }
 
-    let tasks: Vec<PriorityTask> = if let Ok(task_wrapper) = serde_json::from_str::<AiTaskResponse>(json_str) {
-        // Response is {"tasks": [...]}
-        info!("Successfully parsed task response with {} tasks", task_wrapper.tasks.len());
-        task_wrapper.tasks
-    } else if let Ok(tasks_array) = serde_json::from_str::<Vec<PriorityTask>>(json_str) {
-        // Response is [...]
-        info!("Successfully parsed task array with {} tasks", tasks_array.len());
-        tasks_array
-    } else {
-        error!("Failed to parse task generation response as JSON");
-        error!("Response was: {}", response);
-        return Err(AppError::InternalError("Failed to parse AI response".to_string()));
-    };
+    let tasks: Vec<PriorityTask> =
+        if let Ok(task_wrapper) = serde_json::from_str::<AiTaskResponse>(json_str) {
+            // Response is {"tasks": [...]}
+            info!(
+                "Successfully parsed task response with {} tasks",
+                task_wrapper.tasks.len()
+            );
+            task_wrapper.tasks
+        } else if let Ok(tasks_array) = serde_json::from_str::<Vec<PriorityTask>>(json_str) {
+            // Response is [...]
+            info!(
+                "Successfully parsed task array with {} tasks",
+                tasks_array.len()
+            );
+            tasks_array
+        } else {
+            error!("Failed to parse task generation response as JSON");
+            error!("Response was: {}", response);
+            return Err(AppError::InternalError(
+                "Failed to parse AI response".to_string(),
+            ));
+        };
 
     info!(
         "Generated {} priority tasks for document {}",
@@ -286,10 +299,7 @@ pub async fn generate_priority_tasks(
         document_id
     );
 
-    Ok(Json(TaskGenerationResponse {
-        document_id,
-        tasks,
-    }))
+    Ok(Json(TaskGenerationResponse { document_id, tasks }))
 }
 
 #[derive(Debug, Serialize, Deserialize)]

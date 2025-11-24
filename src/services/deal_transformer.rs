@@ -108,7 +108,10 @@ impl DealTransformer {
             .and_then(|s| match Self::parse_interest_rate_to_bps(s) {
                 Ok(rate) => Some(rate),
                 Err(e) => {
-                    warnings.push(format!("Failed to parse interest rate '{}': {}. Using default 0 bps", s, e));
+                    warnings.push(format!(
+                        "Failed to parse interest rate '{}': {}. Using default 0 bps",
+                        s, e
+                    ));
                     None
                 }
             })
@@ -134,12 +137,16 @@ impl DealTransformer {
             .and_then(|s| match Self::parse_date(s) {
                 Ok(date) => Some(date),
                 Err(e) => {
-                    warnings.push(format!("Failed to parse origination date '{}': {}. Using current date", s, e));
+                    warnings.push(format!(
+                        "Failed to parse origination date '{}': {}. Using current date",
+                        s, e
+                    ));
                     None
                 }
             })
             .unwrap_or_else(|| {
-                warnings.push("Origination date not provided, defaulting to current date".to_string());
+                warnings
+                    .push("Origination date not provided, defaulting to current date".to_string());
                 Utc::now()
             });
 
@@ -164,7 +171,7 @@ impl DealTransformer {
         // Parse credit score (optional)
         let credit_score = extraction.credit_score.as_ref().and_then(|s| {
             s.parse::<i32>().ok().and_then(|score| {
-                if score >= 300 && score <= 850 {
+                if (300..=850).contains(&score) {
                     Some(score)
                 } else {
                     warnings.push(format!(
@@ -423,21 +430,36 @@ impl DealTransformer {
         }
 
         // Check confidence levels and add appropriate warnings
-        if extraction.borrower_confidence == crate::models::deal_extraction::ConfidenceLevel::Ambiguous {
-            warnings.push("⚠️  AMBIGUOUS: Multiple borrower candidates found. Extraction requires review.".to_string());
-        } else if extraction.borrower_confidence == crate::models::deal_extraction::ConfidenceLevel::Low {
+        if extraction.borrower_confidence
+            == crate::models::deal_extraction::ConfidenceLevel::Ambiguous
+        {
+            warnings.push(
+                "⚠️  AMBIGUOUS: Multiple borrower candidates found. Extraction requires review."
+                    .to_string(),
+            );
+        } else if extraction.borrower_confidence
+            == crate::models::deal_extraction::ConfidenceLevel::Low
+        {
             warnings.push("⚠️  LOW CONFIDENCE: Borrower identification uncertain. Manual verification recommended.".to_string());
         }
 
-        if extraction.originator_confidence == crate::models::deal_extraction::ConfidenceLevel::Ambiguous {
+        if extraction.originator_confidence
+            == crate::models::deal_extraction::ConfidenceLevel::Ambiguous
+        {
             warnings.push("⚠️  AMBIGUOUS: Multiple originator/lender candidates found. Extraction requires review.".to_string());
-        } else if extraction.originator_confidence == crate::models::deal_extraction::ConfidenceLevel::Low {
+        } else if extraction.originator_confidence
+            == crate::models::deal_extraction::ConfidenceLevel::Low
+        {
             warnings.push("⚠️  LOW CONFIDENCE: Originator identification uncertain. Manual verification recommended.".to_string());
         }
 
-        if extraction.investor_confidence == crate::models::deal_extraction::ConfidenceLevel::Ambiguous {
+        if extraction.investor_confidence
+            == crate::models::deal_extraction::ConfidenceLevel::Ambiguous
+        {
             warnings.push("⚠️  AMBIGUOUS: Multiple investor/arranger candidates found. Extraction requires review.".to_string());
-        } else if extraction.investor_confidence == crate::models::deal_extraction::ConfidenceLevel::Low {
+        } else if extraction.investor_confidence
+            == crate::models::deal_extraction::ConfidenceLevel::Low
+        {
             warnings.push("⚠️  LOW CONFIDENCE: Investor identification uncertain. Manual verification recommended.".to_string());
         }
 
@@ -484,12 +506,25 @@ impl DealTransformer {
 
             // Validate originator looks like a financial institution
             let financial_keywords = [
-                "bank", "trust", "capital", "financial", "credit", "lending",
-                "securities", "asset management", "investment", "fund"
+                "bank",
+                "trust",
+                "capital",
+                "financial",
+                "credit",
+                "lending",
+                "securities",
+                "asset management",
+                "investment",
+                "fund",
             ];
-            let looks_like_bank = financial_keywords.iter().any(|keyword| orig_lower.contains(keyword));
+            let looks_like_bank = financial_keywords
+                .iter()
+                .any(|keyword| orig_lower.contains(keyword));
 
-            if !looks_like_bank && extraction.originator_confidence != crate::models::deal_extraction::ConfidenceLevel::High {
+            if !looks_like_bank
+                && extraction.originator_confidence
+                    != crate::models::deal_extraction::ConfidenceLevel::High
+            {
                 warnings.push(format!(
                     "⚠️  Originator '{}' doesn't match typical financial institution patterns. Verify this is correct.",
                     originator
@@ -532,7 +567,9 @@ impl DealTransformer {
         }
 
         // Check for overlapping party names (suspicious pattern)
-        if let (Some(borrower), Some(originator)) = (&extraction.borrower_name, &extraction.originator_name) {
+        if let (Some(borrower), Some(originator)) =
+            (&extraction.borrower_name, &extraction.originator_name)
+        {
             if borrower.to_lowercase().trim() == originator.to_lowercase().trim() {
                 warnings.push(format!(
                     "⚠️  SUSPICIOUS: Borrower and Originator have the same name ('{}'). This is likely an extraction error.",
@@ -541,7 +578,9 @@ impl DealTransformer {
             }
         }
 
-        if let (Some(borrower), Some(investor)) = (&extraction.borrower_name, &extraction.investor_name) {
+        if let (Some(borrower), Some(investor)) =
+            (&extraction.borrower_name, &extraction.investor_name)
+        {
             if borrower.to_lowercase().trim() == investor.to_lowercase().trim() {
                 warnings.push(format!(
                     "⚠️  SUSPICIOUS: Borrower and Investor have the same name ('{}'). This is likely an extraction error.",
@@ -551,7 +590,15 @@ impl DealTransformer {
         }
 
         // Check for generic placeholder names
-        let placeholder_patterns = ["[", "]", "company", "borrower", "lender", "example", "placeholder"];
+        let placeholder_patterns = [
+            "[",
+            "]",
+            "company",
+            "borrower",
+            "lender",
+            "example",
+            "placeholder",
+        ];
         for (party_type, party_name) in [
             ("Borrower", extraction.borrower_name.as_ref()),
             ("Originator", extraction.originator_name.as_ref()),
@@ -559,7 +606,10 @@ impl DealTransformer {
         ] {
             if let Some(name) = party_name {
                 let name_lower = name.to_lowercase();
-                if placeholder_patterns.iter().any(|pattern| name_lower.contains(pattern)) {
+                if placeholder_patterns
+                    .iter()
+                    .any(|pattern| name_lower.contains(pattern))
+                {
                     warnings.push(format!(
                         "⚠️  {} name '{}' appears to be a placeholder or example. Verify extraction.",
                         party_type, name
@@ -572,7 +622,10 @@ impl DealTransformer {
         if warnings.is_empty() {
             debug!("✅ Party extraction validation passed - no issues found");
         } else {
-            warn!("Party extraction validation found {} issue(s):", warnings.len());
+            warn!(
+                "Party extraction validation found {} issue(s):",
+                warnings.len()
+            );
             for warning in &warnings {
                 warn!("  - {}", warning);
             }
@@ -624,10 +677,19 @@ mod tests {
 
     #[test]
     fn test_normalize_deal_status() {
-        assert_eq!(DealTransformer::normalize_deal_status("originated"), "originated");
+        assert_eq!(
+            DealTransformer::normalize_deal_status("originated"),
+            "originated"
+        );
         assert_eq!(DealTransformer::normalize_deal_status("Active"), "active");
-        assert_eq!(DealTransformer::normalize_deal_status("Paid Off"), "paid_off");
-        assert_eq!(DealTransformer::normalize_deal_status("DEFAULTED"), "defaulted");
+        assert_eq!(
+            DealTransformer::normalize_deal_status("Paid Off"),
+            "paid_off"
+        );
+        assert_eq!(
+            DealTransformer::normalize_deal_status("DEFAULTED"),
+            "defaulted"
+        );
     }
 
     #[test]

@@ -127,7 +127,7 @@ mod tests {
     fn test_from_anyhow_error() {
         let anyhow_error = anyhow::anyhow!("Something went wrong");
         let app_error: AppError = anyhow_error.into();
-        
+
         match app_error {
             AppError::InternalError(msg) => {
                 assert_eq!(msg, "Something went wrong");

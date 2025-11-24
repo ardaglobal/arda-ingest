@@ -1,6 +1,5 @@
 use crate::{
-    error::AppError,
-    models::document_types::DocumentType,
+    error::AppError, models::document_types::DocumentType,
     services::orchestrator::PipelineOrchestrator,
 };
 use std::sync::Arc;
@@ -107,11 +106,7 @@ impl BatchProcessor {
 
                 // Route based on file type
                 let is_deal_tape = {
-                    let extension = filename
-                        .rsplit('.')
-                        .next()
-                        .unwrap_or("")
-                        .to_lowercase();
+                    let extension = filename.rsplit('.').next().unwrap_or("").to_lowercase();
                     matches!(extension.as_str(), "xlsx" | "xls" | "csv")
                 };
 
@@ -122,7 +117,12 @@ impl BatchProcessor {
                         Uuid::nil()
                     });
                     orchestrator
-                        .process_deal_tape(document_id, doc.file_bytes, filename.clone(), originator_id)
+                        .process_deal_tape(
+                            document_id,
+                            doc.file_bytes,
+                            filename.clone(),
+                            originator_id,
+                        )
                         .await;
                 } else {
                     // Process document through OCR pipeline

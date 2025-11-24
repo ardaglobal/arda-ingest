@@ -175,9 +175,11 @@ pub struct AppState {
     pub arda_api: ArdaApiClient,
 
     /// Company service for managing company lookups and creation
+    #[allow(dead_code)]
     pub company_service: CompanyService,
 
     /// Deal transformer for converting extracted deal data to loan tape format
+    #[allow(dead_code)]
     pub deal_transformer: DealTransformer,
 
     /// Pipeline orchestrator for coordinating OCR, extraction, and embedding workflow

@@ -55,11 +55,7 @@ pub struct Covenant {
 impl Covenant {
     /// Creates a new covenant with required fields
     #[allow(dead_code)]
-    pub fn new(
-        covenant_type: CovenantType,
-        subtype: String,
-        definition: String,
-    ) -> Self {
+    pub fn new(covenant_type: CovenantType, subtype: String, definition: String) -> Self {
         Self {
             covenant_type,
             subtype,

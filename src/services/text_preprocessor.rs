@@ -55,12 +55,14 @@ impl TextPreprocessor {
         debug!("After bbox removal: {} characters", cleaned.len());
 
         // Step 2: Replace page break markers with clean separators
-        cleaned = self.page_break_pattern
+        cleaned = self
+            .page_break_pattern
             .replace_all(&cleaned, "\n\n[PAGE BREAK]\n\n")
             .to_string();
 
         // Step 3: Normalize excessive whitespace
-        cleaned = self.excessive_whitespace
+        cleaned = self
+            .excessive_whitespace
             .replace_all(&cleaned, "\n\n")
             .to_string();
 
@@ -153,11 +155,7 @@ impl TextPreprocessor {
     /// # Returns
     /// Vector of text sections based on detected document structure
     #[allow(dead_code)]
-    pub fn split_by_detected_sections(
-        &self,
-        text: &str,
-        doc_type: DocumentType,
-    ) -> Vec<String> {
+    pub fn split_by_detected_sections(&self, text: &str, doc_type: DocumentType) -> Vec<String> {
         let detected = self.section_detector.detect_sections(text, doc_type);
 
         if detected.is_empty() {

@@ -11,7 +11,7 @@ use axum::{
 };
 use tower_http::{cors::CorsLayer, limit::RequestBodyLimitLayer, trace::TraceLayer};
 use tracing::info;
-use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, fmt, EnvFilter};
+use tracing_subscriber::{fmt, layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
 use utoipa::OpenApi;
 use utoipa_swagger_ui::SwaggerUi;
 
@@ -36,20 +36,12 @@ use crate::{
         upload::{upload_document, upload_documents_batch},
     },
     services::{
-        arda_api::ArdaApiClient,
-        company_service::CompanyService,
-        deal_transformer::DealTransformer,
-        field_mapper::FieldMapperService,
-        batch_processor::BatchProcessor,
-        document_db::DocumentDbService,
-        modal_embedding::ModalEmbeddingClient,
-        modal_extract::ModalExtractClient,
-        modal_heartbeat::ModalHeartbeatService,
-        modal_ocr::ModalOcrClient,
-        openrouter::OpenRouterClient,
-        orchestrator::PipelineOrchestrator,
-        s3::S3Service,
-        semantic_search::SemanticSearchService,
+        arda_api::ArdaApiClient, batch_processor::BatchProcessor, company_service::CompanyService,
+        deal_transformer::DealTransformer, document_db::DocumentDbService,
+        field_mapper::FieldMapperService, modal_embedding::ModalEmbeddingClient,
+        modal_extract::ModalExtractClient, modal_heartbeat::ModalHeartbeatService,
+        modal_ocr::ModalOcrClient, openrouter::OpenRouterClient,
+        orchestrator::PipelineOrchestrator, s3::S3Service, semantic_search::SemanticSearchService,
     },
     state::AppStateBuilder,
 };
@@ -148,10 +140,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     info!("ARDA Credit Server API client initialized");
 
     // Initialize Company Service for deal extraction
-    let company_service = CompanyService::new(
-        config.arda_api.clone(),
-        document_db.get_db_client(),
-    );
+    let company_service = CompanyService::new(config.arda_api.clone(), document_db.get_db_client());
     info!("Company service initialized");
 
     // Initialize Deal Transformer for converting extracted deals to loan tapes
@@ -205,18 +194,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     info!("OpenRouter client initialized");
 
     // Initialize semantic search service
-    let semantic_search = SemanticSearchService::new(
-        document_db.get_db_client(),
-        modal_embedding.clone(),
-    );
+    let semantic_search =
+        SemanticSearchService::new(document_db.get_db_client(), modal_embedding.clone());
     info!("Semantic search service initialized");
 
     // Initialize field mapper service
-    let field_mapper = FieldMapperService::new(
-        config.surrealdb_docs.clone(),
-        modal_extract.clone(),
-    )
-    .await?;
+    let field_mapper =
+        FieldMapperService::new(config.surrealdb_docs.clone(), modal_extract.clone()).await?;
     info!("Field mapper service initialized");
 
     // Create application state
@@ -244,30 +228,57 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let app = Router::new()
         // API routes
         .route("/api/v1/documents/upload", post(upload_document))
-        .route("/api/v1/documents/upload/batch", post(upload_documents_batch))
+        .route(
+            "/api/v1/documents/upload/batch",
+            post(upload_documents_batch),
+        )
         .route("/api/v1/documents/:id/status", get(get_document_status))
-        .route("/api/v1/documents/batch/status", get(get_batch_document_status))
+        .route(
+            "/api/v1/documents/batch/status",
+            get(get_batch_document_status),
+        )
         .route(
             "/api/v1/documents/by-status/:status",
             get(list_documents_by_status),
         )
         .route("/api/v1/documents/:id/extraction", get(get_extraction))
-        .route("/api/v1/documents/:id/confirm-extraction", post(confirm_extraction))
+        .route(
+            "/api/v1/documents/:id/confirm-extraction",
+            post(confirm_extraction),
+        )
         .route("/api/v1/documents/:id/skip-insertion", post(skip_insertion))
         .route("/api/v1/documents/:id/embeddings", get(get_embeddings))
-        .route("/api/v1/documents/:id/generate-tasks", post(generate_priority_tasks))
+        .route(
+            "/api/v1/documents/:id/generate-tasks",
+            post(generate_priority_tasks),
+        )
         // Deal extraction routes
         .route("/api/v1/documents/:id/deal-preview", get(get_deal_preview))
         .route("/api/v1/documents/:id/confirm-deal", post(confirm_deal))
         // Admin routes
-        .route("/api/v1/admin/documents/:id/status", post(update_document_status))
+        .route(
+            "/api/v1/admin/documents/:id/status",
+            post(update_document_status),
+        )
         .route("/api/v1/chat", post(chat_with_document))
         // Field mapping routes
-        .route("/api/v1/deal-tape/preview-mapping", post(preview_field_mappings))
-        .route("/api/v1/deal-tape/apply-mapping", post(apply_field_mappings))
-        .route("/api/v1/documents/confirm-mappings", post(confirm_document_mappings))
+        .route(
+            "/api/v1/deal-tape/preview-mapping",
+            post(preview_field_mappings),
+        )
+        .route(
+            "/api/v1/deal-tape/apply-mapping",
+            post(apply_field_mappings),
+        )
+        .route(
+            "/api/v1/documents/confirm-mappings",
+            post(confirm_document_mappings),
+        )
         .route("/api/v1/field-mappings", get(list_field_mappings))
-        .route("/api/v1/field-mappings/export-training", get(export_training_data))
+        .route(
+            "/api/v1/field-mappings/export-training",
+            get(export_training_data),
+        )
         .route("/health", get(health_check))
         .route("/metrics", get(metrics))
         // Swagger UI
