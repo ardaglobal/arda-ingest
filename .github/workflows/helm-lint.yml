@@ -52,22 +52,23 @@ jobs:
         run: |
           echo "Rendering Helm templates with custom test values..."
           helm template test-release helm/ \
-            --set 'chatAgent.url=https://test-agent.example.com' \
-            --set 'cors.allowedOrigins=https://test.example.com\,https://test2.example.com' \
+            --set 'image.repository=test-registry/arda-ingest' \
+            --set 'image.tag=v1.0.0' \
             --set 'ingress.enabled=true' \
-            --set 'ingress.hosts[0].host=chat.test.example.com' \
+            --set 'ingress.hosts[0].host=ingest.test.example.com' \
+            --set 'secrets.AWS_ACCESS_KEY_ID=test-key' \
+            --set 'secrets.ARDA_API_KEY=test-api-key' \
             --dry-run > /dev/null
           echo "✅ Custom values validation successful"
 
-      - name: Validate chart with reverse proxy mode
+      - name: Validate chart with IRSA (AWS IAM Roles for Service Accounts)
         run: |
-          echo "Rendering Helm templates with reverse proxy enabled..."
+          echo "Rendering Helm templates with IRSA configuration..."
           helm template test-release helm/ \
-            --set 'chatAgent.url=http://chat-agent-service:3002' \
-            --set 'chatAgent.useReverseProxy=true' \
-            --set 'cors.allowedOrigins=*' \
+            --set 'serviceAccount.annotations.eks\.amazonaws\.com/role-arn=arn:aws:iam::123456789012:role/arda-ingest-role' \
+            --set 'replicaCount=2' \
             --dry-run > /dev/null
-          echo "✅ Reverse proxy validation successful"
+          echo "✅ IRSA validation successful"
 
       - name: Validate chart with ALB ingress
         run: |
@@ -75,25 +76,27 @@ jobs:
           helm template test-release helm/ \
             --set 'ingress.enabled=true' \
             --set 'ingress.className=alb' \
-            --set 'ingress.hosts[0].host=chat.example.com' \
+            --set 'ingress.hosts[0].host=ingest.arda.credit' \
             --set 'ingress.annotations.alb\.ingress\.kubernetes\.io/certificate-arn=arn:aws:acm:us-east-1:123456789012:certificate/test' \
+            --set 'ingress.annotations.alb\.ingress\.kubernetes\.io/scheme=internet-facing' \
             --dry-run > /dev/null
           echo "✅ ALB ingress validation successful"
 
-      - name: Validate chart with PDB enabled
+      - name: Validate chart with External Secrets
         run: |
-          echo "Rendering Helm templates with Pod Disruption Budget..."
+          echo "Rendering Helm templates with External Secrets enabled..."
           helm template test-release helm/ \
-            --set 'podDisruptionBudget.enabled=true' \
-            --set 'podDisruptionBudget.minAvailable=1' \
+            --set 'externalSecrets.enabled=true' \
+            --set 'externalSecrets.secretStoreRef.name=aws-secrets-manager' \
+            --set 'externalSecrets.secretStoreRef.kind=SecretStore' \
             --dry-run > /dev/null
-          echo "✅ PDB validation successful"
+          echo "✅ External Secrets validation successful"
 
       - name: Test chart packaging
         run: |
           echo "Testing Helm chart packaging..."
           helm package helm/
-          ls -lh arda-chat-bot-*.tgz
+          ls -lh arda-ingest-*.tgz
           echo "✅ Chart packaging successful"
 
       - name: Generate validation summary
@@ -105,9 +108,9 @@ jobs:
           echo "- ✅ Helm lint (strict mode)" >> $GITHUB_STEP_SUMMARY
           echo "- ✅ Default values rendering" >> $GITHUB_STEP_SUMMARY
           echo "- ✅ Custom values rendering" >> $GITHUB_STEP_SUMMARY
-          echo "- ✅ Reverse proxy mode rendering" >> $GITHUB_STEP_SUMMARY
+          echo "- ✅ IRSA configuration rendering" >> $GITHUB_STEP_SUMMARY
           echo "- ✅ ALB ingress rendering" >> $GITHUB_STEP_SUMMARY
-          echo "- ✅ Pod Disruption Budget rendering" >> $GITHUB_STEP_SUMMARY
+          echo "- ✅ External Secrets rendering" >> $GITHUB_STEP_SUMMARY
           echo "- ✅ Chart packaging" >> $GITHUB_STEP_SUMMARY
 
       - name: Generate Helm lint report on failure
