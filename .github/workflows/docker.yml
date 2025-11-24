@@ -23,8 +23,8 @@ env:
 
 jobs:
   build-and-push:
-    runs-on:
-      - codebuild-arda-credit-${{ github.run_id }}-${{ github.run_attempt }} image:ubuntu-7.0 instance-size:2xlarge
+    runs-on: ubuntu-latest
+      # - codebuild-arda-credit-${{ github.run_id }}-${{ github.run_attempt }} image:ubuntu-7.0 instance-size:2xlarge
     permissions:
       contents: read
       packages: write
