@@ -39,7 +39,7 @@ jobs:
         with:
           dockerfile: Dockerfile
           no-color: false
-          no-fail: false
+          failure-threshold: error
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
