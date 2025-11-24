@@ -1,0 +1,124 @@
+name: Helm Lint
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - 'helm/**'
+      - '.github/workflows/helm-lint.yml'
+  pull_request:
+    paths:
+      - 'helm/**'
+      - '.github/workflows/helm-lint.yml'
+
+concurrency:
+  # One lane per PR or branch. New runs cancel older ones in that lane.
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  helm-lint:
+    name: Helm Lint
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+
+      - name: Set up Helm
+        uses: azure/setup-helm@v4
+        with:
+          version: 'latest'
+
+      - name: Update Helm dependencies
+        run: |
+          echo "Updating Helm chart dependencies..."
+          helm dependency update helm/ || echo "No dependencies to update"
+
+      - name: Lint Helm chart (strict mode)
+        run: |
+          echo "Running Helm lint with strict validation..."
+          helm lint helm/ --strict
+
+      - name: Validate chart with default values
+        run: |
+          echo "Rendering Helm templates with default values..."
+          helm template test-release helm/ --dry-run > /dev/null
+          echo "✅ Default values validation successful"
+
+      - name: Validate chart with custom values
+        run: |
+          echo "Rendering Helm templates with custom test values..."
+          helm template test-release helm/ \
+            --set 'chatAgent.url=https://test-agent.example.com' \
+            --set 'cors.allowedOrigins=https://test.example.com\,https://test2.example.com' \
+            --set 'ingress.enabled=true' \
+            --set 'ingress.hosts[0].host=chat.test.example.com' \
+            --dry-run > /dev/null
+          echo "✅ Custom values validation successful"
+
+      - name: Validate chart with reverse proxy mode
+        run: |
+          echo "Rendering Helm templates with reverse proxy enabled..."
+          helm template test-release helm/ \
+            --set 'chatAgent.url=http://chat-agent-service:3002' \
+            --set 'chatAgent.useReverseProxy=true' \
+            --set 'cors.allowedOrigins=*' \
+            --dry-run > /dev/null
+          echo "✅ Reverse proxy validation successful"
+
+      - name: Validate chart with ALB ingress
+        run: |
+          echo "Rendering Helm templates with ALB ingress configuration..."
+          helm template test-release helm/ \
+            --set 'ingress.enabled=true' \
+            --set 'ingress.className=alb' \
+            --set 'ingress.hosts[0].host=chat.example.com' \
+            --set 'ingress.annotations.alb\.ingress\.kubernetes\.io/certificate-arn=arn:aws:acm:us-east-1:123456789012:certificate/test' \
+            --dry-run > /dev/null
+          echo "✅ ALB ingress validation successful"
+
+      - name: Validate chart with PDB enabled
+        run: |
+          echo "Rendering Helm templates with Pod Disruption Budget..."
+          helm template test-release helm/ \
+            --set 'podDisruptionBudget.enabled=true' \
+            --set 'podDisruptionBudget.minAvailable=1' \
+            --dry-run > /dev/null
+          echo "✅ PDB validation successful"
+
+      - name: Test chart packaging
+        run: |
+          echo "Testing Helm chart packaging..."
+          helm package helm/
+          ls -lh arda-chat-bot-*.tgz
+          echo "✅ Chart packaging successful"
+
+      - name: Generate validation summary
+        if: success()
+        run: |
+          echo "## ✅ Helm Chart Validation Passed" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "All validation checks completed successfully:" >> $GITHUB_STEP_SUMMARY
+          echo "- ✅ Helm lint (strict mode)" >> $GITHUB_STEP_SUMMARY
+          echo "- ✅ Default values rendering" >> $GITHUB_STEP_SUMMARY
+          echo "- ✅ Custom values rendering" >> $GITHUB_STEP_SUMMARY
+          echo "- ✅ Reverse proxy mode rendering" >> $GITHUB_STEP_SUMMARY
+          echo "- ✅ ALB ingress rendering" >> $GITHUB_STEP_SUMMARY
+          echo "- ✅ Pod Disruption Budget rendering" >> $GITHUB_STEP_SUMMARY
+          echo "- ✅ Chart packaging" >> $GITHUB_STEP_SUMMARY
+
+      - name: Generate Helm lint report on failure
+        if: failure()
+        run: |
+          echo "## ❌ Helm Chart Validation Failed" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "Generating detailed lint report..." >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "### Lint Output:" >> $GITHUB_STEP_SUMMARY
+          echo "\`\`\`" >> $GITHUB_STEP_SUMMARY
+          helm lint helm/ --strict 2>&1 || true >> $GITHUB_STEP_SUMMARY
+          echo "\`\`\`" >> $GITHUB_STEP_SUMMARY
+          echo "::error::Helm chart validation failed. See the job summary for details."
