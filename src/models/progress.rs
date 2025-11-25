@@ -154,7 +154,13 @@ impl ProcessingProgress {
                 0.0
             };
 
-            self.progress_percentage = ((base_percentage + partial_step).min(99.0)) as u8;
+            let new_percentage = ((base_percentage + partial_step).min(99.0)) as u8;
+
+            // IMPORTANT: Never let progress go backwards
+            // This prevents issues when manual progress updates are higher than calculated values
+            if new_percentage > self.progress_percentage {
+                self.progress_percentage = new_percentage;
+            }
         }
     }
 
