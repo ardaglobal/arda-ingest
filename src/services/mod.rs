@@ -1,5 +1,6 @@
 pub mod arda_api;
 pub mod batch_processor;
+pub mod cleanup;
 pub mod company_service;
 pub mod deal_tape_parser;
 pub mod deal_tape_validator;

@@ -32,12 +32,13 @@ use crate::{
             apply_field_mappings, confirm_document_mappings, export_training_data,
             list_field_mappings, preview_field_mappings,
         },
-        status::{get_batch_document_status, get_document_status, list_documents_by_status},
+        status::{get_batch_document_status, get_document_status, list_documents, list_documents_by_status},
         upload::{upload_document, upload_documents_batch},
     },
     services::{
         arda_api::ArdaApiClient,
         company_service::CompanyService,
+        cleanup::{CleanupConfig, CleanupService},
         deal_transformer::DealTransformer,
         field_mapper::FieldMapperService,
         batch_processor::BatchProcessor,
@@ -62,6 +63,7 @@ use crate::{
         routes::status::get_document_status,
         routes::status::get_batch_document_status,
         routes::status::list_documents_by_status,
+        routes::status::list_documents,
         routes::extraction::confirm_extraction,
         routes::extraction::skip_insertion,
         routes::deal::get_deal_preview,
@@ -173,6 +175,29 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
     info!("Modal heartbeat loop started (10 second interval)");
 
+    // Initialize cleanup service
+    let cleanup_config = CleanupConfig::from_env();
+    let cleanup_service = Arc::new(CleanupService::new(
+        Arc::new(document_db.clone()),
+        Arc::new(s3_service.clone()),
+        cleanup_config.clone(),
+    ));
+
+    // Spawn cleanup loop as background task if enabled
+    if cleanup_config.enabled {
+        info!(
+            "Starting cleanup service (interval: {} minutes, stuck threshold: {} hours)",
+            cleanup_config.cleanup_interval_minutes, cleanup_config.stuck_threshold_hours
+        );
+        let cleanup_clone = cleanup_service.clone();
+        tokio::spawn(async move {
+            cleanup_clone.start_cleanup_loop().await;
+        });
+        info!("Cleanup service background task started");
+    } else {
+        info!("Cleanup service disabled");
+    }
+
     // Initialize pipeline orchestrator
     let orchestrator = PipelineOrchestrator::new(
         s3_service.clone(),
@@ -249,6 +274,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             "/api/v1/documents/by-status/:status",
             get(list_documents_by_status),
         )
+        .route("/api/v1/documents", get(list_documents))
         .route("/api/v1/documents/:id/extraction", get(get_extraction))
         .route("/api/v1/documents/:id/confirm-extraction", post(confirm_extraction))
         .route("/api/v1/documents/:id/skip-insertion", post(skip_insertion))

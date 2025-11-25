@@ -1,6 +1,6 @@
 use axum::{
     extract::{Multipart, State},
-    http::StatusCode,
+    http::{HeaderMap, StatusCode},
     Json,
 };
 use bytes::Bytes;
@@ -17,6 +17,32 @@ use crate::{
 };
 
 const MAX_FILE_SIZE: u64 = 1024 * 1024 * 1024; // 1GB
+
+/// Extract required user headers from the request
+fn extract_user_headers(headers: &HeaderMap) -> Result<(String, String), AppError> {
+    let user_id = headers
+        .get("X-User-Id")
+        .and_then(|v| v.to_str().ok())
+        .ok_or_else(|| AppError::MissingHeader("X-User-Id".to_string()))?
+        .to_string();
+
+    let user_email = headers
+        .get("X-User-Email")
+        .and_then(|v| v.to_str().ok())
+        .ok_or_else(|| AppError::MissingHeader("X-User-Email".to_string()))?
+        .to_string();
+
+    // Basic validation
+    if user_id.trim().is_empty() {
+        return Err(AppError::ValidationError("X-User-Id cannot be empty".to_string()));
+    }
+
+    if user_email.trim().is_empty() || !user_email.contains('@') {
+        return Err(AppError::ValidationError("X-User-Email must be a valid email address".to_string()));
+    }
+
+    Ok((user_id, user_email))
+}
 
 /// Detect if a file is a deal tape (Excel/CSV) based on extension
 fn is_deal_tape(filename: &str) -> bool {
@@ -47,9 +73,14 @@ fn is_deal_tape(filename: &str) -> bool {
 )]
 pub async fn upload_document(
     State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
     mut multipart: Multipart,
 ) -> Result<(StatusCode, Json<DocumentResponse>), AppError> {
     info!("Received document upload request");
+
+    // Extract user information from headers
+    let (user_id, user_email) = extract_user_headers(&headers)?;
+    info!("Upload request from user: {} ({})", user_email, user_id);
 
     let mut file_data: Option<Vec<u8>> = None;
     let mut filename: Option<String> = None;
@@ -123,6 +154,9 @@ pub async fn upload_document(
         .document_db
         .create_document(
             doc_id,
+            user_id.clone(),
+            user_email.clone(),
+            None, // company_id is optional for now
             s3_key.clone(),
             placeholder_url.clone(),
             doc_metadata.filename.clone(),
@@ -236,9 +270,14 @@ pub async fn upload_document(
 )]
 pub async fn upload_documents_batch(
     State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
     mut multipart: Multipart,
 ) -> Result<(StatusCode, Json<BatchUploadResponse>), AppError> {
     info!("Received batch document upload request");
+
+    // Extract user information from headers
+    let (user_id, user_email) = extract_user_headers(&headers)?;
+    info!("Batch upload request from user: {} ({})", user_email, user_id);
 
     let mut documents: Vec<DocumentMetadata> = Vec::new();
     let mut file_index = 0;
@@ -440,6 +479,8 @@ pub async fn upload_documents_batch(
             info!("Uploading CSV {} to S3 (pending mapping confirmation)", filename);
 
             let state_clone = state.clone();
+            let user_id_clone = user_id.clone();
+            let user_email_clone = user_email.clone();
             csv_upload_tasks.push(tokio::spawn(async move {
                 // Upload to S3
                 match state_clone
@@ -470,6 +511,9 @@ pub async fn upload_documents_batch(
                     .document_db
                     .create_document(
                         doc_id,
+                        user_id_clone,
+                        user_email_clone,
+                        None, // company_id is optional for now
                         s3_key.clone(),
                         s3_url.clone(),
                         filename.clone(),
@@ -519,6 +563,8 @@ pub async fn upload_documents_batch(
     // Spawn background task for batch processing (only for documents ready to process)
     if !batch_documents.is_empty() {
         let state_clone = state.clone();
+        let user_id_clone = user_id.clone();
+        let user_email_clone = user_email.clone();
         tokio::spawn(async move {
             info!(
                 "Starting background batch processing for {} documents",
@@ -530,6 +576,8 @@ pub async fn upload_documents_batch(
             .into_iter()
             .map(|(doc_id, s3_key, filename, size_bytes, content_type, data_bytes)| {
                 let state = state_clone.clone();
+                let uid = user_id_clone.clone();
+                let uemail = user_email_clone.clone();
                 async move {
                     // Upload to S3 (parallel)
                     let s3_uploaded = match state
@@ -567,6 +615,9 @@ pub async fn upload_documents_batch(
                         .document_db
                         .create_document(
                             doc_id,
+                            uid,
+                            uemail,
+                            None, // company_id is optional for now
                             s3_key.clone(),
                             s3_url.clone(),
                             filename.clone(),
