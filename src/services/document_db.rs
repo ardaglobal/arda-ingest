@@ -414,13 +414,15 @@ impl DocumentDbService {
         // Cast meta::id(id) to string to avoid enum serialization issues
         let mut result = self
             .db
-            .query("SELECT
+            .query(
+                "SELECT
                 <string>meta::id(id) as doc_id,
                 s3_key, s3_url, filename, status, size_bytes, content_type,
                 ocr_text, ocr_metadata, extraction_results,
                 deal_tape_data, deal_extraction, loan_tape_id, progress,
                 error_message, retry_count, created_at, updated_at
-            FROM documents WHERE status = $status")
+            FROM documents WHERE status = $status",
+            )
             .bind(("status", status_str))
             .await
             .map_err(|e| {
@@ -459,17 +461,28 @@ impl DocumentDbService {
 
         debug!("Query returned {} results", raw_json.len());
         if !raw_json.is_empty() {
-            debug!("First result keys: {:?}", raw_json[0].as_object().map(|o| o.keys().collect::<Vec<_>>()));
+            debug!(
+                "First result keys: {:?}",
+                raw_json[0]
+                    .as_object()
+                    .map(|o| o.keys().collect::<Vec<_>>())
+            );
         }
 
         // Convert to QueryRecord
-        let query_records: Vec<QueryRecord> = raw_json.into_iter().map(|v| {
-            serde_json::from_value(v.clone()).map_err(|e| {
-                error!("Failed to deserialize record: {}", e);
-                error!("Problematic record: {}", serde_json::to_string_pretty(&v).unwrap_or_default());
-                AppError::InternalError(format!("Failed to deserialize: {}", e))
+        let query_records: Vec<QueryRecord> = raw_json
+            .into_iter()
+            .map(|v| {
+                serde_json::from_value(v.clone()).map_err(|e| {
+                    error!("Failed to deserialize record: {}", e);
+                    error!(
+                        "Problematic record: {}",
+                        serde_json::to_string_pretty(&v).unwrap_or_default()
+                    );
+                    AppError::InternalError(format!("Failed to deserialize: {}", e))
+                })
             })
-        }).collect::<Result<Vec<_>, _>>()?;
+            .collect::<Result<Vec<_>, _>>()?;
 
         // Convert to DocumentRecord
         let documents: Vec<DocumentRecord> = query_records
@@ -478,7 +491,9 @@ impl DocumentDbService {
                 id: r.doc_id,
                 s3_key: r.s3_key.clone(),
                 // Generate presigned URL if missing (for old records)
-                s3_url: r.s3_url.unwrap_or_else(|| format!("s3://{}/{}", "arda-idr-local", r.s3_key)),
+                s3_url: r
+                    .s3_url
+                    .unwrap_or_else(|| format!("s3://{}/{}", "arda-idr-local", r.s3_key)),
                 filename: r.filename,
                 status: r.status,
                 size_bytes: r.size_bytes,

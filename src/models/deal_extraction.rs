@@ -135,8 +135,6 @@ pub struct DealExtractionResult {
     pub confidence: Option<f32>,
 }
 
-
-
 impl DealExtractionResult {
     /// Check if the extraction is empty (no meaningful data extracted)
     pub fn is_empty(&self) -> bool {
