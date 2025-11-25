@@ -4,9 +4,9 @@ use crate::{
     services::{
         arda_api::ArdaApiClient, deal_tape_parser::DealTapeParser,
         deal_tape_validator::DealTapeValidator, document_db::DocumentDbService,
-        loan_tape_transformer::LoanTapeTransformer, modal_embedding::ModalEmbeddingClient,
-        modal_extract::ModalExtractClient, modal_ocr::ModalOcrClient, s3::S3Service,
-        text_preprocessor::TextPreprocessor,
+        format_detector::FormatDetector, loan_tape_transformer::LoanTapeTransformer,
+        modal_embedding::ModalEmbeddingClient, modal_extract::ModalExtractClient,
+        modal_ocr::ModalOcrClient, s3::S3Service, text_preprocessor::TextPreprocessor,
     },
 };
 use std::time::Duration;
@@ -247,6 +247,24 @@ impl PipelineOrchestrator {
                 return;
             }
         };
+
+        // Step 1.5: Detect loan tape format
+        if !parsed.sheets.is_empty() {
+            let first_sheet = &parsed.sheets[0];
+            let detected_format = FormatDetector::detect_format(&first_sheet.headers);
+            info!(
+                "📊 Detected loan tape format: {:?} - {}",
+                detected_format,
+                detected_format.description()
+            );
+            
+            // Log header information for debugging
+            debug!(
+                "CSV headers ({}): {:?}",
+                first_sheet.headers.len(),
+                first_sheet.headers
+            );
+        }
 
         // Step 2: Validate the deal tape
         let validation = match DealTapeValidator::validate(&parsed) {

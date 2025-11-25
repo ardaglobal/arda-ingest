@@ -58,8 +58,8 @@ impl LoanTapeTransformer {
     fn transform_row(
         row: &HashMap<String, String>,
         originator_id: Uuid,
-        sheet_name: &str,
-        row_idx: usize,
+        _sheet_name: &str,
+        _row_idx: usize,
     ) -> Result<CreateLoanTapeRequest, AppError> {
         // Helper to get a value with flexible column name matching
         let get_value = |column_names: &[&str]| -> Option<String> {
@@ -123,90 +123,111 @@ impl LoanTapeTransformer {
             Err(format!("Invalid date format: {}", value))
         };
 
-        // Extract required fields
-        let principal_amount = get_value(&["Loan Amount", "Principal Amount", "principal_amount"])
-            .ok_or_else(|| {
-                AppError::ValidationError(format!(
-                    "Sheet '{}', Row {}: Missing required 'Loan Amount' or 'Principal Amount'",
-                    sheet_name,
-                    row_idx + 2
-                ))
-            })
-            .and_then(|v| {
-                parse_decimal(&v).map_err(|e| {
-                    AppError::ValidationError(format!(
-                        "Sheet '{}', Row {}: {}",
-                        sheet_name,
-                        row_idx + 2,
-                        e
-                    ))
-                })
-            })?;
+        // Extract fields (all are now optional for flexibility)
+        // Support multiple field name variations (traditional + ARDA format)
+        let principal_amount = get_value(&[
+            "Loan Amount",
+            "Principal Amount", 
+            "principal_amount",
+            "Principal",
+            "Loan Amt",
+        ])
+        .and_then(|v| parse_decimal(&v).ok())
+        .unwrap_or_else(|| "0.00".to_string()); // Default to 0 if not provided
 
         let outstanding_balance = get_value(&[
             "Outstanding Balance",
             "Ending Balance",
             "Current Balance",
             "outstanding_balance",
+            "Balance",
+            "Current Bal",
         ])
+        .and_then(|v| parse_decimal(&v).ok())
         .unwrap_or_else(|| principal_amount.clone()); // Default to principal amount if not provided
 
-        let interest_rate_bps = get_value(&["Interest Rate", "APR", "interest_rate", "interest_rate_bps", "interest_rate_apr"])
-            .ok_or_else(|| {
-                AppError::ValidationError(format!(
-                    "Sheet '{}', Row {}: Missing required 'Interest Rate' or 'APR'",
-                    sheet_name,
-                    row_idx + 2
-                ))
-            })
-            .and_then(|v| {
-                // Parse as percentage and convert to basis points
-                let rate = v.parse::<f64>().map_err(|_| {
-                    AppError::ValidationError(format!(
-                        "Sheet '{}', Row {}: Invalid interest rate: {}",
-                        sheet_name,
-                        row_idx + 2,
-                        v
-                    ))
-                })?;
+        let interest_rate_bps = get_value(&[
+            "Interest Rate",
+            "APR",
+            "interest_rate",
+            "interest_rate_bps",
+            "interest_rate_apr",
+            "Rate",
+            "InterestRate",
+        ])
+        .and_then(|v| {
+            // Parse as percentage and convert to basis points
+            let rate = v.parse::<f64>().ok()?;
 
-                // If rate is > 1, assume it's already in percentage (e.g., 8.75)
-                // If rate is <= 1, assume it's in decimal (e.g., 0.0875)
-                let percentage = if rate > 1.0 { rate } else { rate * 100.0 };
-                let bps = (percentage * 100.0).round() as i32;
+            // If rate is > 1, assume it's already in percentage (e.g., 8.75) or BPS (e.g., 875)
+            // If rate is <= 1, assume it's in decimal (e.g., 0.0875)
+            let bps = if rate > 100.0 {
+                // Likely already in BPS
+                rate.round() as i32
+            } else if rate > 1.0 {
+                // Percentage
+                (rate * 100.0).round() as i32
+            } else {
+                // Decimal
+                (rate * 10000.0).round() as i32
+            };
 
-                Ok(bps)
-            })?;
+            Some(bps)
+        })
+        .unwrap_or(0); // Default to 0 if not provided
 
-        let deal_status = get_value(&["Status", "Deal Status", "Loan Status", "deal_status"])
-            .unwrap_or_else(|| "active".to_string())
-            .to_lowercase();
+        let deal_status = get_value(&[
+            "Status",
+            "Deal Status",
+            "Loan Status",
+            "deal_status",
+            "status",
+            "DealStatus",
+        ])
+        .unwrap_or_else(|| "active".to_string())
+        .to_lowercase();
 
-        let originated_at = get_value(&["Origination Date", "originated_at"])
-            .ok_or_else(|| {
-                AppError::ValidationError(format!(
-                    "Sheet '{}', Row {}: Missing required 'Origination Date'",
-                    sheet_name,
-                    row_idx + 2
-                ))
-            })
-            .and_then(|v| {
-                parse_date(&v).map_err(|e| {
-                    AppError::ValidationError(format!(
-                        "Sheet '{}', Row {}: {}",
-                        sheet_name,
-                        row_idx + 2,
-                        e
-                    ))
-                })
-            })?;
+        let originated_at = get_value(&[
+            "Origination Date",
+            "originated_at",
+            "Orig Date",
+            "OriginationDate",
+            "Originated At",
+        ])
+        .and_then(|v| parse_date(&v).ok())
+        .unwrap_or_else(|| chrono::Utc::now()); // Default to now if not provided
 
-        // Extract optional fields
-        let custom_deal_id = get_value(&["Loan ID", "Deal ID", "custom_deal_id"]);
-        let title = get_value(&["Title", "Deal Title", "title"]);
-        let description = get_value(&["Description", "Notes", "description"]);
+        // Extract optional fields (including company names for ARDA format)
+        let _originator_name = get_value(&[
+            "originator_name",
+            "Originator Name",
+            "Originator",
+            "OriginatorName",
+            "Lender",
+            "Lender Name",
+        ]);
+        
+        let _investor_name = get_value(&[
+            "investor_name",
+            "Investor Name",
+            "Investor",
+            "InvestorName",
+            "Buyer",
+        ]);
+        
+        let _borrower_name = get_value(&[
+            "borrower_name",
+            "Borrower Name",
+            "Borrower",
+            "BorrowerName",
+            "Client",
+        ]);
 
-        let investor_id = get_value(&["Investor ID", "investor_id"]).and_then(|v| {
+        let custom_deal_id = get_value(&["Loan ID", "Deal ID", "custom_deal_id", "loan_id"]);
+        let title = get_value(&["Title", "Deal Title", "title", "DealTitle"]);
+        let description = get_value(&["Description", "Notes", "description", "Desc"]);
+
+        let investor_id = get_value(&["Investor ID", "investor_id", "InvestorID"]).and_then(|v| {
             Uuid::parse_str(&v)
                 .ok()
                 .or_else(|| {
@@ -214,47 +235,104 @@ impl LoanTapeTransformer {
                     None
                 })
         });
+        
+        // NOTE: Company names (originator_name, investor_name, borrower_name) are stored
+        // but not used here. They will be passed to the ARDA bulk upload API which will
+        // resolve company names to UUIDs, creating companies if they don't exist.
 
-        let asset_class = get_value(&["Asset Class", "asset_class"]);
-        let industry = get_value(&["Industry", "Sector", "industry"]);
-        let region = get_value(&["Region", "Geography", "region"]);
-        let risk_level = get_value(&["Risk Level", "Risk Grade", "risk_level"]);
+        let asset_class = get_value(&["Asset Class", "asset_class", "AssetClass", "Asset"]);
+        let industry = get_value(&["Industry", "Sector", "industry", "Ind", "Business"]);
+        let region = get_value(&["Region", "Geography", "region", "Location", "Area"]);
+        let risk_level = get_value(&["Risk Level", "Risk Grade", "risk_level", "Risk", "RiskLevel"]);
 
-        let maturity_date = get_value(&["Maturity Date", "maturity_date"])
-            .and_then(|v| parse_date(&v).ok());
+        let maturity_date = get_value(&[
+            "Maturity Date",
+            "maturity_date",
+            "MaturityDate",
+            "Maturity",
+            "End Date",
+        ])
+        .and_then(|v| parse_date(&v).ok());
 
-        let payment_frequency = get_value(&["Payment Frequency", "payment_frequency"]);
+        let payment_frequency = get_value(&[
+            "Payment Frequency",
+            "payment_frequency",
+            "PaymentFrequency",
+            "Frequency",
+            "Payment Freq",
+        ]);
 
-        let collateral_type = get_value(&["Collateral Type", "collateral_type"]);
-        let collateral_value = get_value(&["Collateral Value", "collateral_value"])
-            .and_then(|v| parse_decimal(&v).ok());
+        let collateral_type = get_value(&[
+            "Collateral Type",
+            "collateral_type",
+            "CollateralType",
+            "Collateral",
+        ]);
+        let collateral_value = get_value(&[
+            "Collateral Value",
+            "collateral_value",
+            "CollateralValue",
+            "Collateral Val",
+        ])
+        .and_then(|v| parse_decimal(&v).ok());
 
-        let ltv_ratio = get_value(&["LTV", "LTV Ratio", "Loan to Value", "ltv_ratio"])
-            .and_then(|v| {
-                // Parse as decimal (e.g., 0.7143 or 71.43)
-                v.parse::<f64>().ok().map(|val| {
-                    // If value is > 1, assume it's a percentage (e.g., 71.43%)
-                    let ratio = if val > 1.0 { val / 100.0 } else { val };
-                    format!("{:.4}", ratio)
-                })
-            });
+        let ltv_ratio = get_value(&[
+            "LTV",
+            "LTV Ratio",
+            "Loan to Value",
+            "ltv_ratio",
+            "LTVRatio",
+            "Loan-to-Value",
+        ])
+        .and_then(|v| {
+            // Parse as decimal (e.g., 0.7143 or 71.43)
+            v.parse::<f64>().ok().map(|val| {
+                // If value is > 1, assume it's a percentage (e.g., 71.43%)
+                let ratio = if val > 1.0 { val / 100.0 } else { val };
+                format!("{:.4}", ratio)
+            })
+        });
 
-        let dscr = get_value(&["DSCR", "Debt Service Coverage Ratio", "dscr"])
-            .and_then(|v| parse_decimal(&v).ok());
+        let dscr = get_value(&[
+            "DSCR",
+            "Debt Service Coverage Ratio",
+            "dscr",
+            "DSCRatio",
+            "Debt Service Ratio",
+        ])
+        .and_then(|v| parse_decimal(&v).ok());
 
-        let credit_score = get_value(&["FICO", "Credit Score", "FICO Score", "credit_score"])
-            .and_then(|v| parse_int(&v).ok());
+        let credit_score = get_value(&[
+            "FICO",
+            "Credit Score",
+            "FICO Score",
+            "credit_score",
+            "CreditScore",
+            "FICO – FICO of borrower at origination",
+        ])
+        .and_then(|v| parse_int(&v).ok());
 
-        let proof_included = get_value(&["Proof Included", "proof_included"])
-            .and_then(|v| {
-                match v.to_lowercase().as_str() {
-                    "true" | "yes" | "1" => Some(true),
-                    "false" | "no" | "0" => Some(false),
-                    _ => None,
-                }
-            });
+        let proof_included = get_value(&[
+            "Proof Included",
+            "proof_included",
+            "ProofIncluded",
+            "ZK Proof",
+        ])
+        .and_then(|v| {
+            match v.to_lowercase().as_str() {
+                "true" | "yes" | "1" => Some(true),
+                "false" | "no" | "0" | "" => Some(false),
+                _ => None,
+            }
+        });
 
-        let state_transition_hash = get_value(&["State Transition Hash", "Transaction Hash", "state_transition_hash"]);
+        let state_transition_hash = get_value(&[
+            "State Transition Hash",
+            "Transaction Hash",
+            "state_transition_hash",
+            "StateTransitionHash",
+            "TX Hash",
+        ]);
 
         Ok(CreateLoanTapeRequest {
             originator_id,

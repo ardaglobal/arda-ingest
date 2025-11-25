@@ -34,11 +34,9 @@ pub struct ValidationStats {
 pub struct DealTapeValidator;
 
 impl DealTapeValidator {
-    /// Required columns that must be present
-    /// Only Loan ID is truly required - other columns are validated if present but not required
-    const REQUIRED_COLUMNS: &'static [&'static str] = &[
-        "Loan ID",
-    ];
+    /// No columns are strictly required - validation focuses on data type correctness
+    /// This allows for flexible CSV formats (traditional loan tape, ARDA format, custom formats)
+    const REQUIRED_COLUMNS: &'static [&'static str] = &[];
 
     /// Numeric columns
     const NUMERIC_COLUMNS: &'static [&'static str] = &[
@@ -107,7 +105,7 @@ impl DealTapeValidator {
             // Validate each row
             for (row_idx, row) in sheet.rows.iter().enumerate() {
                 let row_num = row_idx + 2; // +2 because: 1 for header, 1 for 1-indexing
-                let mut row_has_error = false;
+                let row_has_error = false;
                 let mut row_has_warning = false;
 
                 // Helper to find column value with flexible matching
@@ -152,22 +150,8 @@ impl DealTapeValidator {
                     }
                 }
 
-                // Check for required Loan ID (flexible matching)
-                if let Some(loan_id) = find_column("Loan ID") {
-                    if loan_id.is_empty() {
-                        all_errors.push(format!(
-                            "Sheet '{}', Row {}: Missing required 'Loan ID'",
-                            sheet.name, row_num
-                        ));
-                        row_has_error = true;
-                    }
-                } else {
-                    all_errors.push(format!(
-                        "Sheet '{}', Row {}: Missing required 'Loan ID'",
-                        sheet.name, row_num
-                    ));
-                    row_has_error = true;
-                }
+                // No longer require Loan ID - all fields are optional
+                // Rows are validated based on data type correctness, not field presence
 
                 if row_has_error {
                     rows_with_errors += 1;
