@@ -224,18 +224,10 @@ pub async fn upload_document(
         if is_deal_tape(&filename_clone) {
             info!("Detected deal tape file, starting deal tape processing: {}", filename_clone);
 
-            // Get originator_id from config or use a default placeholder
-            let originator_id = state_clone
-                .config
-                .default_originator_id
-                .unwrap_or_else(|| {
-                    warn!("No DEFAULT_ORIGINATOR_ID configured, using placeholder UUID");
-                    uuid::Uuid::nil()
-                });
-
+            // Pass user_id for company validation and auto-creation
             state_clone
                 .orchestrator
-                .process_deal_tape(doc_id, data_bytes.to_vec(), filename_clone, originator_id)
+                .process_deal_tape(doc_id, data_bytes.to_vec(), filename_clone, user_id.clone())
                 .await;
         } else {
             // Start OCR pipeline for PDF/image documents
@@ -578,6 +570,7 @@ pub async fn upload_documents_batch(
                 let state = state_clone.clone();
                 let uid = user_id_clone.clone();
                 let uemail = user_email_clone.clone();
+                let user_id_for_doc = user_id_clone.clone();
                 async move {
                     // Upload to S3 (parallel)
                     let s3_uploaded = match state
@@ -635,20 +628,13 @@ pub async fn upload_documents_batch(
                         }
                     }
 
-                    // Get originator_id from config if this is a deal tape
-                    let originator_id = if is_deal_tape(&filename) {
-                        state.config.default_originator_id
-                    } else {
-                        None
-                    };
-
                     // Return BatchDocument for pipeline processing
                     BatchDocument {
                         document_id: doc_id,
                         file_bytes: data_bytes,
                         document_type: None, // Document type will be inferred during extraction
                         filename,
-                        originator_id,
+                        user_id: Some(user_id_for_doc),
                     }
                 }
             })

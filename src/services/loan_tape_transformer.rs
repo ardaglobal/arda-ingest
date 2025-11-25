@@ -6,7 +6,6 @@ use crate::{
 use chrono::{DateTime, NaiveDate, Utc};
 use std::collections::HashMap;
 use tracing::{debug, warn};
-use uuid::Uuid;
 
 /// Transformer for converting parsed deal tape data to loan tape API requests
 pub struct LoanTapeTransformer;
@@ -16,13 +15,15 @@ impl LoanTapeTransformer {
     ///
     /// # Arguments
     /// * `parsed` - The parsed deal tape data
-    /// * `originator_id` - The UUID of the originating company (must be provided)
     ///
     /// # Returns
     /// A vector of `CreateLoanTapeRequest` objects, one per valid row
+    ///
+    /// # Note
+    /// Company names are extracted from CSV and sent to server for resolution.
+    /// The server will resolve names to UUIDs and create companies if needed.
     pub fn transform(
         parsed: &ParsedDealTape,
-        originator_id: Uuid,
     ) -> Result<Vec<CreateLoanTapeRequest>, AppError> {
         let mut requests = Vec::new();
 
@@ -30,7 +31,7 @@ impl LoanTapeTransformer {
             debug!("Transforming sheet: {}", sheet.name);
 
             for (row_idx, row) in sheet.rows.iter().enumerate() {
-                match Self::transform_row(row, originator_id, &sheet.name, row_idx) {
+                match Self::transform_row(row, &sheet.name, row_idx) {
                     Ok(request) => requests.push(request),
                     Err(e) => {
                         warn!(
@@ -57,7 +58,6 @@ impl LoanTapeTransformer {
     /// Transform a single row into a loan tape request
     fn transform_row(
         row: &HashMap<String, String>,
-        originator_id: Uuid,
         _sheet_name: &str,
         _row_idx: usize,
     ) -> Result<CreateLoanTapeRequest, AppError> {
@@ -197,25 +197,28 @@ impl LoanTapeTransformer {
         .and_then(|v| parse_date(&v).ok())
         .unwrap_or_else(|| chrono::Utc::now()); // Default to now if not provided
 
-        // Extract optional fields (including company names for ARDA format)
-        let _originator_name = get_value(&[
+        // Extract company names (required for new API format)
+        // The server will resolve these names to UUIDs and create companies if needed
+        let originator_name = get_value(&[
             "originator_name",
             "Originator Name",
             "Originator",
             "OriginatorName",
             "Lender",
             "Lender Name",
-        ]);
+        ])
+        .unwrap_or_else(|| "Unknown Originator".to_string());
         
-        let _investor_name = get_value(&[
+        let investor_name = get_value(&[
             "investor_name",
             "Investor Name",
             "Investor",
             "InvestorName",
             "Buyer",
-        ]);
+        ])
+        .unwrap_or_else(|| "Unknown Investor".to_string());
         
-        let _borrower_name = get_value(&[
+        let borrower_name = get_value(&[
             "borrower_name",
             "Borrower Name",
             "Borrower",
@@ -226,19 +229,6 @@ impl LoanTapeTransformer {
         let custom_deal_id = get_value(&["Loan ID", "Deal ID", "custom_deal_id", "loan_id"]);
         let title = get_value(&["Title", "Deal Title", "title", "DealTitle"]);
         let description = get_value(&["Description", "Notes", "description", "Desc"]);
-
-        let investor_id = get_value(&["Investor ID", "investor_id", "InvestorID"]).and_then(|v| {
-            Uuid::parse_str(&v)
-                .ok()
-                .or_else(|| {
-                    warn!("Invalid investor_id UUID: {}", v);
-                    None
-                })
-        });
-        
-        // NOTE: Company names (originator_name, investor_name, borrower_name) are stored
-        // but not used here. They will be passed to the ARDA bulk upload API which will
-        // resolve company names to UUIDs, creating companies if they don't exist.
 
         let asset_class = get_value(&["Asset Class", "asset_class", "AssetClass", "Asset"]);
         let industry = get_value(&["Industry", "Sector", "industry", "Ind", "Business"]);
@@ -335,7 +325,9 @@ impl LoanTapeTransformer {
         ]);
 
         Ok(CreateLoanTapeRequest {
-            originator_id,
+            originator_name,
+            investor_name,
+            borrower_name,
             principal_amount,
             outstanding_balance,
             interest_rate_bps,
@@ -344,7 +336,6 @@ impl LoanTapeTransformer {
             custom_deal_id,
             title,
             description,
-            investor_id,
             asset_class,
             industry,
             region,
@@ -370,14 +361,15 @@ mod tests {
     fn test_transform_row() {
         let mut row = HashMap::new();
         row.insert("Loan ID".to_string(), "LOAN-001".to_string());
+        row.insert("originator_name".to_string(), "Test Originator".to_string());
+        row.insert("investor_name".to_string(), "Test Investor".to_string());
         row.insert("Loan Amount".to_string(), "100000.00".to_string());
         row.insert("Outstanding Balance".to_string(), "95000.00".to_string());
         row.insert("Interest Rate".to_string(), "8.75".to_string());
         row.insert("Status".to_string(), "active".to_string());
         row.insert("Origination Date".to_string(), "1/15/2024".to_string());
 
-        let originator_id = Uuid::new_v4();
-        let result = LoanTapeTransformer::transform_row(&row, originator_id, "Sheet1", 0);
+        let result = LoanTapeTransformer::transform_row(&row, "Sheet1", 0);
 
         assert!(result.is_ok());
         let request = result.unwrap();

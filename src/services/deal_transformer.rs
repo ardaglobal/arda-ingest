@@ -5,7 +5,7 @@ use crate::{
 };
 use chrono::{DateTime, Utc};
 use regex::Regex;
-use tracing::{debug, info, warn};
+use tracing::{debug, warn};
 use uuid::Uuid;
 
 /// Service for transforming extracted deal data into loan tape API requests
@@ -26,66 +26,34 @@ impl DealTransformer {
     pub async fn transform(
         &self,
         extraction: &DealExtractionResult,
-        originator_id_override: Option<Uuid>,
-        investor_id_override: Option<Uuid>,
-        auto_create_companies: bool,
+        _originator_id_override: Option<Uuid>,
+        _investor_id_override: Option<Uuid>,
+        _auto_create_companies: bool,
     ) -> Result<(CreateLoanTapeRequest, Vec<String>), AppError> {
         let mut warnings = Vec::new();
 
         // Validate party extraction quality
         warnings.extend(Self::validate_party_extraction(extraction));
 
-        // Resolve originator (required)
-        let originator_id = if let Some(override_id) = originator_id_override {
-            debug!("Using originator_id override: {}", override_id);
-            override_id
-        } else if let Some(originator_name) = &extraction.originator_name {
-            if auto_create_companies {
-                info!("Resolving originator: {}", originator_name);
-                self.company_service
-                    .get_or_create_company(
-                        originator_name,
-                        "originator",
-                        extraction.industry.clone(),
-                    )
-                    .await?
-            } else {
-                return Err(AppError::ValidationError(
-                    "Originator name provided but auto_create_companies is false".to_string(),
-                ));
-            }
-        } else {
-            return Err(AppError::ValidationError(
-                "Missing originator_name or originator_id_override".to_string(),
-            ));
-        };
+        // Extract originator name (required)
+        // Server will resolve name to UUID and create company if needed
+        let originator_name = extraction
+            .originator_name
+            .clone()
+            .ok_or_else(|| AppError::ValidationError("Missing originator_name".to_string()))?;
 
-        // Resolve investor (optional)
-        let investor_id = if let Some(override_id) = investor_id_override {
-            debug!("Using investor_id override: {}", override_id);
-            Some(override_id)
-        } else if let Some(investor_name) = &extraction.investor_name {
-            if auto_create_companies {
-                info!("Resolving investor: {}", investor_name);
-                Some(
-                    self.company_service
-                        .get_or_create_company(
-                            investor_name,
-                            "investor",
-                            extraction.industry.clone(),
-                        )
-                        .await?,
-                )
-            } else {
-                warnings.push(format!(
-                    "Investor name '{}' provided but auto_create_companies is false",
-                    investor_name
-                ));
-                None
-            }
-        } else {
-            None
-        };
+        // Extract investor name (required by new API)
+        // Server will resolve name to UUID and create company if needed
+        let investor_name = extraction
+            .investor_name
+            .clone()
+            .unwrap_or_else(|| {
+                warnings.push("Investor name not provided, using placeholder".to_string());
+                "Unknown Investor".to_string()
+            });
+
+        // Extract borrower name (optional)
+        let borrower_name = extraction.borrower_name.clone();
 
         // Parse principal amount (required)
         let principal_amount = extraction
@@ -182,10 +150,11 @@ impl DealTransformer {
             .as_ref()
             .map(|s| Self::normalize_risk_level(s));
 
-        // Build the CreateLoanTapeRequest
+        // Build the CreateLoanTapeRequest (using company names, not UUIDs)
         let request = CreateLoanTapeRequest {
-            originator_id,
-            investor_id,
+            originator_name,
+            investor_name,
+            borrower_name,
             principal_amount,
             outstanding_balance,
             interest_rate_bps,

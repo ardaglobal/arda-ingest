@@ -250,6 +250,8 @@ pub async fn export_training_data(
 pub struct ConfirmDocumentMappingsRequest {
     /// The document ID from the batch upload response
     pub document_id: Uuid,
+    /// User ID for company validation (required by new API)
+    pub user_id: Option<String>,
     /// User's mapping decisions (approved/rejected)
     pub decisions: Vec<MappingDecision>,
 }
@@ -348,22 +350,22 @@ pub async fn confirm_document_mappings(
     // Trigger CSV processing with confirmed mappings
     info!("Starting CSV processing for document {}", request.document_id);
 
-    // Get originator_id from config
-    let originator_id = state.config.default_originator_id.ok_or_else(|| {
-        error!("No default originator_id configured");
-        AppError::InternalError("Default originator_id not configured".to_string())
-    })?;
+    // Get user_id from request
+    let user_id = request.user_id.clone().unwrap_or_else(|| {
+        warn!("No user_id provided in field mapping confirmation, using placeholder");
+        "unknown-user".to_string()
+    });
 
     // Spawn background task to process the CSV
     let state_clone = state.clone();
     let doc_id = request.document_id;
     tokio::spawn(async move {
-        info!("Processing CSV document {} with confirmed field mappings", doc_id);
+        info!("Processing CSV document {} with confirmed field mappings for user {}", doc_id, user_id);
 
         // Process through orchestrator (process_deal_tape handles errors internally)
         state_clone
             .orchestrator
-            .process_deal_tape(doc_id, csv_bytes, filename, originator_id)
+            .process_deal_tape(doc_id, csv_bytes, filename, user_id)
             .await;
 
         info!("CSV processing completed for document {}", doc_id);

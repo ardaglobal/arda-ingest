@@ -53,9 +53,8 @@ fn test_arda_format_csv_ingestion() {
     // With relaxed validation, this should pass
     assert!(validation.valid, "Validation should pass with relaxed rules");
     
-    // Step 4: Transform to loan tape requests
-    let originator_id = Uuid::new_v4(); // Use a dummy UUID for testing
-    let requests = LoanTapeTransformer::transform(&parsed, originator_id)
+    // Step 4: Transform to loan tape requests (no originator_id needed - extracted from CSV)
+    let requests = LoanTapeTransformer::transform(&parsed)
         .expect("Failed to transform to loan tape requests");
     
     println!("✓ Transformed {} loan tape records", requests.len());
@@ -63,9 +62,12 @@ fn test_arda_format_csv_ingestion() {
     // Should have transformed all non-empty rows (26 rows in CSV, minus 1 header, minus 1 empty = 24)
     assert!(requests.len() >= 20, "Should have at least 20 transformed records");
     
-    // Verify first record has expected fields
+    // Verify first record has expected fields (including company names)
     let first_record = &requests[0];
     println!("\n✓ First record sample:");
+    println!("  Originator Name: {}", first_record.originator_name);
+    println!("  Investor Name: {}", first_record.investor_name);
+    println!("  Borrower Name: {:?}", first_record.borrower_name);
     println!("  Principal: {}", first_record.principal_amount);
     println!("  Outstanding Balance: {}", first_record.outstanding_balance);
     println!("  Interest Rate (BPS): {}", first_record.interest_rate_bps);
@@ -75,11 +77,17 @@ fn test_arda_format_csv_ingestion() {
     println!("  Asset Class: {:?}", first_record.asset_class);
     
     // Check that data was parsed correctly
+    assert!(!first_record.originator_name.is_empty(), "Originator name should not be empty");
+    assert!(!first_record.investor_name.is_empty(), "Investor name should not be empty");
     assert!(first_record.interest_rate_bps > 0, "Interest rate should be positive");
     assert!(!first_record.principal_amount.is_empty(), "Principal amount should not be empty");
     assert!(!first_record.outstanding_balance.is_empty(), "Outstanding balance should not be empty");
     
-    println!("\n✅ All tests passed! CSV ingestion is working correctly.");
+    // Verify company names were extracted from CSV
+    assert_eq!(first_record.originator_name, "Global Healthcare Inc #1", "Originator name should match CSV");
+    assert_eq!(first_record.investor_name, "Matt Investor Corp", "Investor name should match CSV");
+    
+    println!("\n✅ All tests passed! CSV ingestion with company names is working correctly.");
 }
 
 #[test]

@@ -3,10 +3,18 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 /// Request to create a single loan tape record
+/// Updated to use company names instead of UUIDs (server-side resolution)
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CreateLoanTapeRequest {
-    /// Originating company UUID
-    pub originator_id: Uuid,
+    /// Originating company name (server will resolve to UUID or create company)
+    pub originator_name: String,
+
+    /// Investing company name (required - server will resolve to UUID or create company)
+    pub investor_name: String,
+
+    /// Borrowing company name (optional third party)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub borrower_name: Option<String>,
 
     /// Principal amount of the deal
     pub principal_amount: String,
@@ -34,10 +42,6 @@ pub struct CreateLoanTapeRequest {
     /// Deal description
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
-
-    /// Investing company UUID (optional for draft deals)
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub investor_id: Option<Uuid>,
 
     /// Asset class
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -228,8 +232,13 @@ pub struct LoanTapeResponse {
 }
 
 /// Request to create multiple loan tape records in bulk
+/// Updated to include user_id for company validation and auto-creation
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BulkCreateLoanTapeRequest {
+    /// User ID for validation and company association
+    /// The user must be a member of the consistent company (originator or investor)
+    pub user_id: String,
+
     /// Array of loan tape records to create
     pub records: Vec<CreateLoanTapeRequest>,
 }

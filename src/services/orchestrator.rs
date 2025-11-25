@@ -212,13 +212,14 @@ impl PipelineOrchestrator {
         document_id: Uuid,
         file_bytes: Vec<u8>,
         filename: String,
-        originator_id: Uuid,
+        user_id: String,
     ) {
         info!(
-            "Starting deal tape processing for document {}: {} ({} bytes)",
+            "Starting deal tape processing for document {}: {} ({} bytes) for user {}",
             document_id,
             filename,
-            file_bytes.len()
+            file_bytes.len(),
+            user_id
         );
 
         // Step 1: Parse the deal tape
@@ -355,8 +356,8 @@ impl PipelineOrchestrator {
             return;
         }
 
-        // Step 5: Transform parsed data to loan tape requests
-        let loan_tape_requests = match LoanTapeTransformer::transform(&parsed, originator_id) {
+        // Step 5: Transform parsed data to loan tape requests (company names extracted from CSV)
+        let loan_tape_requests = match LoanTapeTransformer::transform(&parsed) {
             Ok(requests) => {
                 info!(
                     "Successfully transformed {} loan tape records",
@@ -382,7 +383,9 @@ impl PipelineOrchestrator {
         };
 
         // Step 6: Send to ARDA Credit Server loan tape endpoint
+        // The server will auto-detect the consistent party and validate user membership
         let bulk_request = BulkCreateLoanTapeRequest {
+            user_id,
             records: loan_tape_requests,
         };
 
@@ -1736,8 +1739,8 @@ impl PipelineOrchestrator {
             success: true,
             loan_tape_id: Some(loan_tape_id),
             borrower_id: request.borrower_id_override, // Will be None until credit server supports borrower
-            originator_id: Some(loan_tape_request.originator_id),
-            investor_id: loan_tape_request.investor_id,
+            originator_id: None, // Server resolves company name to UUID
+            investor_id: None,   // Server resolves company name to UUID
             errors: None,
             warnings: if warnings.is_empty() { None } else { Some(warnings) },
         })
