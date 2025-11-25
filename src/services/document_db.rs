@@ -409,10 +409,18 @@ impl DocumentDbService {
             PipelineStatus::Failed => "failed",
         };
 
-        // Query and get results as JSON values to extract id manually
+        // Query and get results using string conversion for id
+        // Explicitly select fields to avoid enum serialization issues
+        // Cast meta::id(id) to string to avoid enum serialization issues
         let mut result = self
             .db
-            .query("SELECT *, meta::id(id) as doc_id FROM documents WHERE status = $status")
+            .query("SELECT
+                <string>meta::id(id) as doc_id,
+                s3_key, s3_url, filename, status, size_bytes, content_type,
+                ocr_text, ocr_metadata, extraction_results,
+                deal_tape_data, deal_extraction, loan_tape_id, progress,
+                error_message, retry_count, created_at, updated_at
+            FROM documents WHERE status = $status")
             .bind(("status", status_str))
             .await
             .map_err(|e| {
@@ -420,27 +428,74 @@ impl DocumentDbService {
                 AppError::InternalError(format!("Database query failed: {}", e))
             })?;
 
-        let raw_documents: Vec<serde_json::Value> = result.take(0).map_err(|e| {
-            error!("Failed to parse query results: {}", e);
+        // Deserialize directly to DocumentRecord
+        #[derive(Debug, serde::Deserialize)]
+        struct QueryRecord {
+            doc_id: String,
+            s3_key: String,
+            s3_url: Option<String>, // Can be null for old records
+            filename: String,
+            status: String,
+            size_bytes: u64,
+            content_type: String,
+            ocr_text: Option<String>,
+            ocr_metadata: Option<OcrMetadata>,
+            extraction_results: Option<Vec<ExtractionResult>>,
+            deal_tape_data: Option<serde_json::Value>,
+            deal_extraction: Option<serde_json::Value>,
+            loan_tape_id: Option<String>,
+            progress: Option<serde_json::Value>,
+            error_message: Option<String>,
+            retry_count: u32,
+            created_at: DateTime<Utc>,
+            updated_at: DateTime<Utc>,
+        }
+
+        // First, try to get the raw JSON to debug
+        let raw_json: Vec<serde_json::Value> = result.take(0).map_err(|e| {
+            error!("Failed to take query results: {}", e);
             AppError::InternalError(format!("Database result parsing failed: {}", e))
         })?;
 
-        // Convert JSON values to DocumentRecord, extracting the id from doc_id field
-        let mut documents = Vec::new();
-        for mut doc in raw_documents {
-            // Extract the string id from the doc_id field
-            if let Some(doc_id) = doc.get("doc_id").and_then(|v| v.as_str()) {
-                doc["id"] = serde_json::json!(doc_id);
-            }
-
-            // Now deserialize to DocumentRecord
-            let record: DocumentRecord = serde_json::from_value(doc).map_err(|e| {
-                error!("Failed to deserialize document record: {}", e);
-                AppError::InternalError(format!("Document deserialization failed: {}", e))
-            })?;
-
-            documents.push(record);
+        debug!("Query returned {} results", raw_json.len());
+        if !raw_json.is_empty() {
+            debug!("First result keys: {:?}", raw_json[0].as_object().map(|o| o.keys().collect::<Vec<_>>()));
         }
+
+        // Convert to QueryRecord
+        let query_records: Vec<QueryRecord> = raw_json.into_iter().map(|v| {
+            serde_json::from_value(v.clone()).map_err(|e| {
+                error!("Failed to deserialize record: {}", e);
+                error!("Problematic record: {}", serde_json::to_string_pretty(&v).unwrap_or_default());
+                AppError::InternalError(format!("Failed to deserialize: {}", e))
+            })
+        }).collect::<Result<Vec<_>, _>>()?;
+
+        // Convert to DocumentRecord
+        let documents: Vec<DocumentRecord> = query_records
+            .into_iter()
+            .map(|r| DocumentRecord {
+                id: r.doc_id,
+                s3_key: r.s3_key.clone(),
+                // Generate presigned URL if missing (for old records)
+                s3_url: r.s3_url.unwrap_or_else(|| format!("s3://{}/{}", "arda-idr-local", r.s3_key)),
+                filename: r.filename,
+                status: r.status,
+                size_bytes: r.size_bytes,
+                content_type: r.content_type,
+                ocr_text: r.ocr_text,
+                ocr_metadata: r.ocr_metadata,
+                extraction_results: r.extraction_results,
+                deal_tape_data: r.deal_tape_data,
+                deal_extraction: r.deal_extraction,
+                loan_tape_id: r.loan_tape_id,
+                progress: r.progress,
+                error_message: r.error_message,
+                retry_count: r.retry_count,
+                created_at: r.created_at,
+                updated_at: r.updated_at,
+            })
+            .collect();
 
         Ok(documents)
     }
