@@ -6,6 +6,7 @@ use crate::{
         field_mapper::FieldMapperService, modal_embedding::ModalEmbeddingClient,
         modal_extract::ModalExtractClient, modal_ocr::ModalOcrClient, openrouter::OpenRouterClient,
         orchestrator::PipelineOrchestrator, s3::S3Service, semantic_search::SemanticSearchService,
+        task_registry::TaskRegistry,
     },
 };
 
@@ -56,6 +57,9 @@ pub struct AppState {
 
     /// Field mapping service for intelligent CSV column mapping
     pub field_mapper: FieldMapperService,
+
+    /// Task registry for tracking and canceling background processing tasks
+    pub task_registry: TaskRegistry,
 }
 
 impl AppState {
@@ -75,6 +79,7 @@ impl AppState {
         openrouter: OpenRouterClient,
         semantic_search: SemanticSearchService,
         field_mapper: FieldMapperService,
+        task_registry: TaskRegistry,
     ) -> Self {
         Self {
             config,
@@ -91,6 +96,7 @@ impl AppState {
             openrouter,
             semantic_search,
             field_mapper,
+            task_registry,
         }
     }
 }

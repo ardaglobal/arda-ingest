@@ -822,14 +822,13 @@ impl PipelineOrchestrator {
             warn!("Failed to update document status to PendingUserReview (continuing anyway): {}", e);
         }
 
-        // Update progress to show extraction is complete (95% - awaiting user confirmation)
+        // Update progress to show extraction is complete (100% - awaiting user confirmation)
         if let Ok(Some(doc)) = self.document_db.get_document(document_id).await {
             if let Some(progress_json) = doc.progress {
                 if let Ok(mut progress) = serde_json::from_value::<crate::models::progress::ProcessingProgress>(progress_json) {
-                    progress.progress_percentage = 95;
-                    progress.current_step = "Pending User Review".to_string();
-                    progress.current_operation = Some("Extraction complete - awaiting user review and confirmation".to_string());
-                    progress.is_processing = false;
+                    progress.mark_complete();
+                    progress.current_step = "Ready for Review".to_string();
+                    progress.current_operation = Some("Automated processing complete - awaiting user review".to_string());
                     let _ = self.document_db.update_progress(document_id, &progress).await;
                 }
             }

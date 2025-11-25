@@ -42,6 +42,8 @@ mime = "0.3"
 base64 = "0.22"
 regex = "1.10"
 futures = "0.3"
+tokio-util = "0.7"
+scopeguard = "1.2"
 
 # Excel and CSV parsing
 calamine = "0.26"

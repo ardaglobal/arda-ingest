@@ -34,6 +34,9 @@ pub enum AppError {
 
     #[error("Missing required header: {0}")]
     MissingHeader(String),
+
+    #[error("Processing cancelled for document {0}")]
+    Cancelled(uuid::Uuid),
 }
 
 impl IntoResponse for AppError {
@@ -48,6 +51,10 @@ impl IntoResponse for AppError {
             AppError::InternalError(msg) => (StatusCode::INTERNAL_SERVER_ERROR, msg),
             AppError::NotFound(msg) => (StatusCode::NOT_FOUND, msg),
             AppError::MissingHeader(msg) => (StatusCode::BAD_REQUEST, msg),
+            AppError::Cancelled(id) => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                format!("Processing cancelled for document {}", id),
+            ),
         };
 
         let body = Json(json!({

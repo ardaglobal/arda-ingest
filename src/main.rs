@@ -6,7 +6,7 @@ mod services;
 mod state;
 
 use axum::{
-    routing::{get, post},
+    routing::{delete, get, post},
     Router,
 };
 use tower_http::{cors::CorsLayer, limit::RequestBodyLimitLayer, trace::TraceLayer};
@@ -27,6 +27,7 @@ use crate::{
         admin::update_document_status,
         chat::{chat_with_document, generate_priority_tasks, get_embeddings, get_extraction},
         deal::{confirm_deal, get_deal_preview},
+        document::cancel_document,
         extraction::{confirm_extraction, skip_insertion},
         field_mapping::{
             apply_field_mappings, confirm_document_mappings, export_training_data,
@@ -64,6 +65,7 @@ use crate::{
         routes::status::get_batch_document_status,
         routes::status::list_documents_by_status,
         routes::status::list_documents,
+        routes::document::cancel_document,
         routes::extraction::confirm_extraction,
         routes::extraction::skip_insertion,
         routes::deal::get_deal_preview,
@@ -72,7 +74,7 @@ use crate::{
         health_check,
     ),
     components(
-        schemas(DocumentResponse, BatchUploadResponse, DocumentStatus, DocumentStatusResponse, PipelineStatus, crate::models::progress::ProcessingProgress, crate::models::progress::ProcessingStep)
+        schemas(DocumentResponse, BatchUploadResponse, DocumentStatus, DocumentStatusResponse, PipelineStatus, crate::models::progress::ProcessingProgress, crate::models::progress::ProcessingStep, crate::routes::document::CancelResponse)
     ),
     tags(
         (name = "documents", description = "Document upload and status tracking"),
@@ -244,6 +246,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     .await?;
     info!("Field mapper service initialized");
 
+    // Create task registry for tracking background tasks
+    let task_registry = crate::services::task_registry::TaskRegistry::new();
+    info!("Task registry initialized");
+
     // Create application state
     let app_state = Arc::new(AppState::new(
         config.clone(),
@@ -260,6 +266,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         openrouter,
         semantic_search,
         field_mapper,
+        task_registry,
     ));
     info!("Application state initialized");
 
@@ -275,6 +282,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             get(list_documents_by_status),
         )
         .route("/api/v1/documents", get(list_documents))
+        .route("/api/v1/documents/:id", delete(cancel_document))
         .route("/api/v1/documents/:id/extraction", get(get_extraction))
         .route("/api/v1/documents/:id/confirm-extraction", post(confirm_extraction))
         .route("/api/v1/documents/:id/skip-insertion", post(skip_insertion))

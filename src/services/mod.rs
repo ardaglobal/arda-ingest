@@ -20,5 +20,6 @@ pub mod s3;
 pub mod section_detector;
 pub mod semantic_search;
 pub mod surrealdb_taxonomy;
+pub mod task_registry;
 pub mod taxonomy_insertion;
 pub mod text_preprocessor;
