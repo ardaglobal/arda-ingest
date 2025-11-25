@@ -441,12 +441,15 @@ mod tests {
 
     #[test]
     fn test_validation_fail_missing_fields() {
+        // Note: With flexible validation, missing fields generate warnings, not failures
+        // This test now validates that data with only minimal fields generates warnings
         let data = json!({
             "interest_rate": "5.5%"
         });
 
         let result = ExtractionValidator::validate(&data, DocumentType::CreditAgreement);
-        assert_eq!(result.status, ValidationStatus::Fail);
+        // Should have warning status due to missing fields, but not fail
+        assert_eq!(result.status, ValidationStatus::Warning);
         assert!(!result.escalations.is_empty());
     }
 
