@@ -634,7 +634,7 @@ pub async fn upload_documents_batch(
                         file_bytes: data_bytes,
                         document_type: None, // Document type will be inferred during extraction
                         filename,
-                        user_id: Some(user_id_for_doc),
+                        user_id: user_id_for_doc,
                     }
                 }
             })

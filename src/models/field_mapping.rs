@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use surrealdb::sql::Thing;
 
 /// Represents an AI-generated suggestion for mapping a CSV column to a standard field
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct FieldMappingSuggestion {
     /// The original CSV column name
     pub source_field: String,
@@ -52,7 +52,7 @@ pub struct TaxonomyField {
 }
 
 /// User's decision on a mapping suggestion
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct MappingDecision {
     /// The source CSV column name
     pub source_field: String,

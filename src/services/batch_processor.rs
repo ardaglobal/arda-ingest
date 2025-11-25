@@ -28,7 +28,7 @@ pub struct BatchDocument {
     pub file_bytes: Vec<u8>,
     pub document_type: Option<DocumentType>,
     pub filename: String,
-    pub user_id: Option<String>,
+    pub user_id: String,
 }
 
 impl BatchProcessor {
@@ -115,13 +115,9 @@ impl BatchProcessor {
                 };
 
                 if is_deal_tape {
-                    // Process as deal tape (with user_id for company validation)
-                    let user_id = doc.user_id.unwrap_or_else(|| {
-                        warn!("No user_id provided for deal tape, using placeholder");
-                        "unknown-user".to_string()
-                    });
+                    // Process as deal tape (user_id required for company validation)
                     orchestrator
-                        .process_deal_tape(document_id, doc.file_bytes, filename.clone(), user_id)
+                        .process_deal_tape(document_id, doc.file_bytes, filename.clone(), doc.user_id)
                         .await;
                 } else {
                     // Process document through OCR pipeline
