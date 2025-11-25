@@ -4,9 +4,9 @@ use crate::{
     services::{
         arda_api::ArdaApiClient, deal_tape_parser::DealTapeParser,
         deal_tape_validator::DealTapeValidator, document_db::DocumentDbService,
-        loan_tape_transformer::LoanTapeTransformer, modal_embedding::ModalEmbeddingClient,
-        modal_extract::ModalExtractClient, modal_ocr::ModalOcrClient, s3::S3Service,
-        text_preprocessor::TextPreprocessor,
+        format_detector::FormatDetector, loan_tape_transformer::LoanTapeTransformer,
+        modal_embedding::ModalEmbeddingClient, modal_extract::ModalExtractClient,
+        modal_ocr::ModalOcrClient, s3::S3Service, text_preprocessor::TextPreprocessor,
     },
 };
 use std::time::Duration;
@@ -212,13 +212,14 @@ impl PipelineOrchestrator {
         document_id: Uuid,
         file_bytes: Vec<u8>,
         filename: String,
-        originator_id: Uuid,
+        user_id: String,
     ) {
         info!(
-            "Starting deal tape processing for document {}: {} ({} bytes)",
+            "Starting deal tape processing for document {}: {} ({} bytes) for user {}",
             document_id,
             filename,
-            file_bytes.len()
+            file_bytes.len(),
+            user_id
         );
 
         // Step 1: Parse the deal tape
@@ -247,6 +248,24 @@ impl PipelineOrchestrator {
                 return;
             }
         };
+
+        // Step 1.5: Detect loan tape format
+        if !parsed.sheets.is_empty() {
+            let first_sheet = &parsed.sheets[0];
+            let detected_format = FormatDetector::detect_format(&first_sheet.headers);
+            info!(
+                "📊 Detected loan tape format: {:?} - {}",
+                detected_format,
+                detected_format.description()
+            );
+            
+            // Log header information for debugging
+            debug!(
+                "CSV headers ({}): {:?}",
+                first_sheet.headers.len(),
+                first_sheet.headers
+            );
+        }
 
         // Step 2: Validate the deal tape
         let validation = match DealTapeValidator::validate(&parsed) {
@@ -337,8 +356,8 @@ impl PipelineOrchestrator {
             return;
         }
 
-        // Step 5: Transform parsed data to loan tape requests
-        let loan_tape_requests = match LoanTapeTransformer::transform(&parsed, originator_id) {
+        // Step 5: Transform parsed data to loan tape requests (company names extracted from CSV)
+        let loan_tape_requests = match LoanTapeTransformer::transform(&parsed) {
             Ok(requests) => {
                 info!(
                     "Successfully transformed {} loan tape records",
@@ -364,7 +383,9 @@ impl PipelineOrchestrator {
         };
 
         // Step 6: Send to ARDA Credit Server loan tape endpoint
+        // The server will auto-detect the consistent party and validate user membership
         let bulk_request = BulkCreateLoanTapeRequest {
+            user_id,
             records: loan_tape_requests,
         };
 
@@ -1718,8 +1739,8 @@ impl PipelineOrchestrator {
             success: true,
             loan_tape_id: Some(loan_tape_id),
             borrower_id: request.borrower_id_override, // Will be None until credit server supports borrower
-            originator_id: Some(loan_tape_request.originator_id),
-            investor_id: loan_tape_request.investor_id,
+            originator_id: None, // Server resolves company name to UUID
+            investor_id: None,   // Server resolves company name to UUID
             errors: None,
             warnings: if warnings.is_empty() { None } else { Some(warnings) },
         })

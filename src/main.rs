@@ -71,14 +71,27 @@ use crate::{
         routes::deal::get_deal_preview,
         routes::deal::confirm_deal,
         routes::deal::get_extraction,
+        routes::field_mapping::preview_field_mappings,
+        routes::field_mapping::confirm_document_mappings,
         health_check,
     ),
     components(
-        schemas(DocumentResponse, BatchUploadResponse, DocumentStatus, DocumentStatusResponse, PipelineStatus, crate::models::progress::ProcessingProgress, crate::models::progress::ProcessingStep, crate::routes::document::CancelResponse)
+        schemas(
+            DocumentResponse,
+            BatchUploadResponse,
+            DocumentStatus,
+            DocumentStatusResponse,
+            PipelineStatus,
+            crate::models::progress::ProcessingProgress,
+            crate::models::progress::ProcessingStep,
+            crate::routes::document::CancelResponse,
+            crate::routes::field_mapping::ConfirmDocumentMappingsRequest,
+        )
     ),
     tags(
         (name = "documents", description = "Document upload and status tracking"),
         (name = "deals", description = "Deal extraction and loan tape creation"),
+        (name = "field-mappings", description = "Intelligent CSV field mapping for loan tapes"),
         (name = "health", description = "Health check endpoints")
     ),
     info(
