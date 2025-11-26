@@ -104,7 +104,7 @@ clean: ## Remove local images
 
 clear-db: ## Clear all data from SurrealDB (taxonomy + documents databases)
 	@echo "$(GREEN)Clearing SurrealDB databases...$(NC)"
-	@bash scripts/clear-surrealdb.sh
+	@bash scripts/clear-surrealdb-direct.sh
 
 db-reset: clear-db ## Alias for clear-db
 	@echo "$(GREEN)Database reset complete$(NC)"
