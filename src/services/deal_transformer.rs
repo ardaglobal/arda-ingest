@@ -24,6 +24,7 @@ impl DealTransformer {
     ///
     /// This resolves company names to UUIDs, parses amounts and dates,
     /// and validates all required fields.
+    #[allow(dead_code)]
     pub async fn transform(
         &self,
         extraction: &DealExtractionResult,
@@ -188,6 +189,7 @@ impl DealTransformer {
 
     /// Parse currency string to normalized string format
     /// Handles: "$1,000,000", "1000000.00", "1M", etc.
+    #[allow(dead_code)]
     fn parse_currency(input: &str) -> String {
         // Remove common currency symbols and whitespace
         let cleaned = input
@@ -221,6 +223,7 @@ impl DealTransformer {
 
     /// Parse interest rate to basis points
     /// Handles: "8.75%", "8.75", "875 bps", "875", etc.
+    #[allow(dead_code)]
     fn parse_interest_rate_to_bps(input: &str) -> Result<i32, AppError> {
         let cleaned = input.trim().to_lowercase();
 
@@ -265,6 +268,7 @@ impl DealTransformer {
 
     /// Parse date string to DateTime<Utc>
     /// Handles various formats: "2024-01-15", "January 15, 2024", etc.
+    #[allow(dead_code)]
     fn parse_date(input: &str) -> Result<DateTime<Utc>, AppError> {
         let trimmed = input.trim();
 
@@ -313,6 +317,7 @@ impl DealTransformer {
 
     /// Parse ratio (LTV, DSCR, etc.) to decimal string
     /// Handles: "0.75", "75%", "75", etc.
+    #[allow(dead_code)]
     fn parse_ratio(input: &str) -> String {
         let cleaned = input.trim().replace("%", "");
 
@@ -330,6 +335,7 @@ impl DealTransformer {
     }
 
     /// Parse decimal value (DSCR, etc.)
+    #[allow(dead_code)]
     fn parse_decimal(input: &str) -> String {
         let cleaned = input.trim().replace(",", "");
 
@@ -341,6 +347,7 @@ impl DealTransformer {
     }
 
     /// Normalize deal status to standard values
+    #[allow(dead_code)]
     fn normalize_deal_status(input: &str) -> String {
         let lower = input.trim().to_lowercase();
 
@@ -360,6 +367,7 @@ impl DealTransformer {
     }
 
     /// Normalize risk level to standard values
+    #[allow(dead_code)]
     fn normalize_risk_level(input: &str) -> String {
         let lower = input.trim().to_lowercase();
 
@@ -385,6 +393,7 @@ impl DealTransformer {
     /// - Existing extraction warnings from previous processing steps
     ///
     /// Returns a list of validation warnings
+    #[allow(dead_code)]
     fn validate_party_extraction(extraction: &DealExtractionResult) -> Vec<String> {
         let mut warnings = Vec::new();
 

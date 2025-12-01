@@ -78,18 +78,16 @@ pub async fn get_deal_preview(
     }
 }
 
-/// Confirm extracted deal information and create loan tape record
+/// Confirm extracted deal information
 ///
-/// After reviewing the extracted deal information, the user can confirm (with optional edits)
-/// and this endpoint will:
-/// 1. Resolve company names to UUIDs (creating companies if needed)
-/// 2. Transform the data to CreateLoanTapeRequest format
-/// 3. Call ARDA API to create the loan tape record
-/// 4. Update the document with the loan_tape_id
+/// After reviewing the extracted deal information, the user can confirm that
+/// the deal has been handled (typically created directly in the ARDA Credit Server
+/// by the frontend). This endpoint will:
+/// 1. Clear the deal extraction data from the ingestion database
+/// 2. Mark the document as complete
 ///
-/// # Request Body
-/// The deal information can be edited before confirmation. Company UUIDs can be overridden
-/// if the user wants to manually select the originator/investor.
+/// Note: This endpoint does NOT create deals in the ARDA Credit Server.
+/// The frontend handles deal creation directly.
 #[utoipa::path(
     post,
     path = "/api/v1/documents/{id}/confirm-deal",
@@ -98,32 +96,36 @@ pub async fn get_deal_preview(
     ),
     request_body = ConfirmDealRequest,
     responses(
-        (status = 200, description = "Deal confirmed and loan tape created", body = ConfirmDealResponse),
-        (status = 400, description = "Validation error or missing required fields"),
+        (status = 200, description = "Deal confirmed and document marked complete", body = ConfirmDealResponse),
+        (status = 400, description = "Validation error - document not in correct status"),
         (status = 404, description = "Document not found"),
-        (status = 500, description = "Internal server error or external API error")
+        (status = 500, description = "Internal server error")
     ),
     tag = "deals"
 )]
 pub async fn confirm_deal(
     State(state): State<Arc<AppState>>,
     Path(id): Path<Uuid>,
-    Json(request): Json<ConfirmDealRequest>,
+    // Accept request body for backward compatibility but don't require it
+    Json(_request): Json<ConfirmDealRequest>,
 ) -> Result<Json<ConfirmDealResponse>, AppError> {
     info!("Confirming deal for document: {}", id);
 
-    // Call orchestrator to confirm and create loan tape
-    let result = state
-        .orchestrator
-        .confirm_and_create_loan_tape(&id, request)
-        .await?;
+    // Call simplified orchestrator method
+    state.orchestrator.confirm_deal(&id).await?;
 
-    info!(
-        "Successfully created loan tape for document {}: loan_tape_id = {:?}",
-        id, result.loan_tape_id
-    );
+    info!("Successfully confirmed deal for document {}", id);
 
-    Ok(Json(result))
+    // Return simplified response (no loan_tape_id since we're not creating it)
+    Ok(Json(ConfirmDealResponse {
+        success: true,
+        loan_tape_id: None,
+        borrower_id: None,
+        originator_id: None,
+        investor_id: None,
+        errors: None,
+        warnings: None,
+    }))
 }
 
 /// Get document extraction results (taxonomy extraction)

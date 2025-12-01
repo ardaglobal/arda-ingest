@@ -770,7 +770,32 @@ impl DocumentDbService {
         Ok(())
     }
 
+    /// Clear deal extraction data from a document
+    pub async fn clear_deal_extraction(&self, id: &Uuid) -> Result<(), AppError> {
+        info!("Clearing deal extraction for document {}", id);
+
+        self.db
+            .query(
+                "UPDATE type::thing('documents', $id) MERGE {
+                deal_extraction: NONE,
+                loan_tape_id: NONE,
+                updated_at: $updated_at
+            }",
+            )
+            .bind(("id", id.to_string()))
+            .bind(("updated_at", Utc::now().to_rfc3339()))
+            .await
+            .map_err(|e| {
+                error!("Failed to clear deal extraction: {}", e);
+                AppError::InternalError(format!("Database update failed: {}", e))
+            })?;
+
+        info!("Successfully cleared deal extraction for document {}", id);
+        Ok(())
+    }
+
     /// Update loan tape ID for a document after deal confirmation
+    #[allow(dead_code)]
     pub async fn update_loan_tape_id(
         &self,
         id: &Uuid,
