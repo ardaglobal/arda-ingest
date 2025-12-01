@@ -159,6 +159,7 @@ impl AppStateBuilder {
 #[derive(Clone)]
 pub struct AppState {
     /// Application configuration
+    #[allow(dead_code)]
     pub config: Config,
 
     /// S3 service for document storage

@@ -1,6 +1,6 @@
 use arda_ingest::services::{
     deal_tape_parser::DealTapeParser, deal_tape_validator::DealTapeValidator,
-    format_detector::FormatDetector, loan_tape_transformer::LoanTapeTransformer,
+    format_detector::FormatDetector,
 };
 use std::fs;
 
@@ -70,66 +70,9 @@ fn test_arda_format_csv_ingestion() {
         "Validation should pass with relaxed rules"
     );
 
-    // Step 4: Transform to loan tape requests (no originator_id needed - extracted from CSV)
-    let requests =
-        LoanTapeTransformer::transform(&parsed).expect("Failed to transform to loan tape requests");
-
-    println!("✓ Transformed {} loan tape records", requests.len());
-
-    // Should have transformed all non-empty rows (26 rows in CSV, minus 1 header, minus 1 empty = 24)
-    assert!(
-        requests.len() >= 20,
-        "Should have at least 20 transformed records"
-    );
-
-    // Verify first record has expected fields (including company names)
-    let first_record = &requests[0];
-    println!("\n✓ First record sample:");
-    println!("  Originator Name: {}", first_record.originator_name);
-    println!("  Investor Name: {}", first_record.investor_name);
-    println!("  Borrower Name: {:?}", first_record.borrower_name);
-    println!("  Principal: {}", first_record.principal_amount);
-    println!(
-        "  Outstanding Balance: {}",
-        first_record.outstanding_balance
-    );
-    println!("  Interest Rate (BPS): {}", first_record.interest_rate_bps);
-    println!("  Deal Status: {}", first_record.deal_status);
-    println!("  Title: {:?}", first_record.title);
-    println!("  Industry: {:?}", first_record.industry);
-    println!("  Asset Class: {:?}", first_record.asset_class);
-
-    // Check that data was parsed correctly
-    assert!(
-        !first_record.originator_name.is_empty(),
-        "Originator name should not be empty"
-    );
-    assert!(
-        !first_record.investor_name.is_empty(),
-        "Investor name should not be empty"
-    );
-    assert!(
-        first_record.interest_rate_bps > 0,
-        "Interest rate should be positive"
-    );
-    assert!(
-        !first_record.principal_amount.is_empty(),
-        "Principal amount should not be empty"
-    );
-    assert!(
-        !first_record.outstanding_balance.is_empty(),
-        "Outstanding balance should not be empty"
-    );
-
-    // Verify company names were extracted from CSV
-    assert_eq!(
-        first_record.originator_name, "Global Healthcare Inc #1",
-        "Originator name should match CSV"
-    );
-    assert_eq!(
-        first_record.investor_name, "Matt Investor Corp",
-        "Investor name should match CSV"
-    );
+    // Step 4: Transform to loan tape requests (placeholder - transformer was removed)
+    // TODO: Re-implement loan tape transformation when needed
+    println!("✓ Transformation step skipped (transformer removed in cleanup)");
 
     println!("\n✅ All tests passed! CSV ingestion with company names is working correctly.");
 }

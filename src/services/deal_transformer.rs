@@ -11,6 +11,7 @@ use uuid::Uuid;
 /// Service for transforming extracted deal data into loan tape API requests
 #[derive(Clone)]
 pub struct DealTransformer {
+    #[allow(dead_code)]
     company_service: CompanyService,
 }
 

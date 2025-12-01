@@ -45,6 +45,7 @@ pub struct CreateLoanTapeRequest {
 
 /// Complete loan tape record response with all computed and joined data
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[allow(dead_code)]
 pub struct LoanTapeRecord {
     /// Deal UUID (system identifier)
     pub loan_id: Uuid,
@@ -174,6 +175,7 @@ pub struct LoanTapeRecord {
 
 /// Single loan tape record response (wrapper for consistency)
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[allow(dead_code)]
 pub struct LoanTapeResponse {
     pub record: LoanTapeRecord,
 }
@@ -181,6 +183,7 @@ pub struct LoanTapeResponse {
 /// Request to create multiple loan tape records in bulk
 /// Updated to include user_id for company validation and auto-creation
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[allow(dead_code)]
 pub struct BulkCreateLoanTapeRequest {
     /// User ID for validation and company association
     /// The user must be a member of the consistent company (originator or investor)
@@ -192,6 +195,7 @@ pub struct BulkCreateLoanTapeRequest {
 
 /// Bulk create response
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[allow(dead_code)]
 pub struct BulkLoanTapeResponse {
     pub success: bool,
     pub created_count: usize,
@@ -200,6 +204,7 @@ pub struct BulkLoanTapeResponse {
 
 /// Paginated response for loan tape records
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[allow(dead_code)]
 pub struct LoanTapeListResponse {
     /// Array of loan tape records
     pub records: Vec<LoanTapeRecord>,
@@ -219,6 +224,7 @@ pub struct LoanTapeListResponse {
 
 /// Query parameters for listing loan tape records
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[allow(dead_code)]
 pub struct ListLoanTapeQuery {
     /// Filter by status
     #[serde(skip_serializing_if = "Option::is_none")]

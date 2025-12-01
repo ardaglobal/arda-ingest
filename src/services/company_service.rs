@@ -7,6 +7,7 @@ use uuid::Uuid;
 
 /// Company registration request matching ARDA API schema
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[allow(dead_code)]
 pub struct CompanyRegistrationRequest {
     pub company_name: String,
     pub company_type: String,
@@ -98,6 +99,7 @@ impl CompanyService {
     }
 
     /// Normalize company name for cache lookup (lowercase, trimmed)
+    #[allow(dead_code)]
     fn normalize_name(name: &str) -> String {
         name.trim().to_lowercase()
     }
@@ -106,6 +108,7 @@ impl CompanyService {
     ///
     /// This checks the local SurrealDB cache first for faster lookups.
     /// If not found in cache, returns None (caller should create the company).
+    #[allow(dead_code)]
     pub async fn lookup_company(&self, company_name: &str) -> Result<Option<Uuid>, AppError> {
         let name_key = Self::normalize_name(company_name);
 
@@ -141,6 +144,7 @@ impl CompanyService {
     }
 
     /// Increment the usage count for a cached company
+    #[allow(dead_code)]
     async fn increment_usage_count(&self, name_key: &str) -> Result<(), AppError> {
         let name_key_owned = name_key.to_string();
         let query = "UPDATE company_cache SET usage_count += 1 WHERE name_key = $name_key";
@@ -160,6 +164,7 @@ impl CompanyService {
     ///
     /// This creates the company in the ARDA system and stores the mapping
     /// in local cache for future lookups.
+    #[allow(dead_code)]
     pub async fn register_company(
         &self,
         company_name: String,
@@ -256,6 +261,7 @@ impl CompanyService {
     }
 
     /// Cache a company name-to-UUID mapping in SurrealDB
+    #[allow(dead_code)]
     async fn cache_company(
         &self,
         company_name: &str,
@@ -293,6 +299,7 @@ impl CompanyService {
     /// 2. If not found, register the company with ARDA API
     /// 3. Cache the result
     /// 4. Return the UUID
+    #[allow(dead_code)]
     pub async fn get_or_create_company(
         &self,
         company_name: &str,

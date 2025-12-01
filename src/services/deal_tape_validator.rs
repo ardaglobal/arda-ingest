@@ -285,7 +285,7 @@ mod tests {
             "Asofdate".to_string(),
             "Interest Rate".to_string(),
         ];
-        let missing = DealTapeValidator::check_required_columns(&headers);
+        let missing = DealTapeValidator::check_required_columns(&headers_complete);
         assert!(missing.is_empty()); // No required columns anymore - all fields are optional
     }
 }

@@ -1018,6 +1018,7 @@ impl DocumentDbService {
     }
 
     /// Count documents by user
+    #[allow(dead_code)]
     pub async fn count_documents_by_user(&self, user_id: &str) -> Result<usize, AppError> {
         debug!("Counting documents for user {}", user_id);
 

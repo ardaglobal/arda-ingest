@@ -6,6 +6,7 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 /// Handle for a spawned background processing task
+#[allow(dead_code)]
 pub struct TaskHandle {
     /// The tokio task handle
     pub handle: JoinHandle<()>,
@@ -40,6 +41,7 @@ impl TaskRegistry {
     ///
     /// This should be called immediately after spawning a background task
     /// to enable cancellation support.
+    #[allow(dead_code)]
     pub async fn register(
         &self,
         document_id: Uuid,
@@ -63,6 +65,7 @@ impl TaskRegistry {
     ///
     /// This should be called when a task finishes (successfully or with error).
     /// Use scopeguard to ensure this is always called even on early returns or panics.
+    #[allow(dead_code)]
     pub async fn unregister(&self, document_id: &Uuid) {
         let mut tasks = self.tasks.write().await;
         if tasks.remove(document_id).is_some() {
@@ -90,6 +93,7 @@ impl TaskRegistry {
     }
 
     /// Check if a document has an active processing task
+    #[allow(dead_code)]
     pub async fn has_active_task(&self, document_id: &Uuid) -> bool {
         let tasks = self.tasks.read().await;
         tasks.contains_key(document_id)
@@ -98,6 +102,7 @@ impl TaskRegistry {
     /// Get the number of currently active tasks
     ///
     /// Useful for monitoring and metrics.
+    #[allow(dead_code)]
     pub async fn active_count(&self) -> usize {
         let tasks = self.tasks.read().await;
         tasks.len()

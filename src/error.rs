@@ -37,6 +37,7 @@ pub enum AppError {
     MissingHeader(String),
 
     #[error("Processing cancelled for document {0}")]
+    #[allow(dead_code)]
     Cancelled(uuid::Uuid),
 }
 
