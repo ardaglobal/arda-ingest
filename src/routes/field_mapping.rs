@@ -18,6 +18,18 @@ use crate::{
 ///
 /// Analyzes the CSV headers and sample data, returns AI-suggested mappings
 /// for user review and confirmation.
+/// 
+/// Request: multipart/form-data with "file" field containing CSV
+#[utoipa::path(
+    post,
+    path = "/api/v1/documents/field-mappings/preview",
+    responses(
+        (status = 200, description = "Field mapping suggestions generated"),
+        (status = 400, description = "Invalid CSV file"),
+        (status = 500, description = "Internal server error")
+    ),
+    tag = "field-mappings"
+)]
 pub async fn preview_field_mappings(
     State(state): State<Arc<AppState>>,
     mut multipart: Multipart,
@@ -249,6 +261,18 @@ pub async fn list_field_mappings(
 /// Export field mappings in OpenPipe training format
 ///
 /// Returns all approved mappings formatted for OpenPipe model fine-tuning.
+/// Export field mappings for AI training
+///
+/// Returns approved field mappings in a format suitable for training data export.
+#[utoipa::path(
+    get,
+    path = "/api/v1/documents/field-mappings/export",
+    responses(
+        (status = 200, description = "Training data exported"),
+        (status = 500, description = "Internal server error")
+    ),
+    tag = "field-mappings"
+)]
 pub async fn export_training_data(
     State(state): State<Arc<AppState>>,
 ) -> Result<impl IntoResponse, AppError> {
@@ -265,14 +289,32 @@ pub async fn export_training_data(
 ///
 /// After user reviews and confirms/denies field mapping suggestions from batch upload,
 /// this endpoint saves the decisions and triggers the actual document processing.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
 pub struct ConfirmDocumentMappingsRequest {
     /// The document ID from the batch upload response
     pub document_id: Uuid,
+    /// User ID for company validation (REQUIRED for loan tape processing)
+    pub user_id: String,
     /// User's mapping decisions (approved/rejected)
     pub decisions: Vec<MappingDecision>,
 }
 
+/// Confirm user's field mapping decisions and start document processing
+///
+/// After the user reviews AI-generated field mapping suggestions,
+/// this endpoint saves the decisions and triggers the actual document processing.
+/// The user_id is REQUIRED for company validation in loan tape uploads.
+#[utoipa::path(
+    post,
+    path = "/api/v1/documents/field-mappings/confirm",
+    request_body = ConfirmDocumentMappingsRequest,
+    responses(
+        (status = 200, description = "Field mappings confirmed and processing started"),
+        (status = 400, description = "Invalid request or missing user_id"),
+        (status = 500, description = "Internal server error")
+    ),
+    tag = "field-mappings"
+)]
 pub async fn confirm_document_mappings(
     State(state): State<Arc<AppState>>,
     Json(request): Json<ConfirmDocumentMappingsRequest>,
@@ -385,25 +427,19 @@ pub async fn confirm_document_mappings(
         request.document_id
     );
 
-    // Get originator_id from config
-    let originator_id = state.config.default_originator_id.ok_or_else(|| {
-        error!("No default originator_id configured");
-        AppError::InternalError("Default originator_id not configured".to_string())
-    })?;
+    // Get user_id from request (now required)
+    let user_id = request.user_id.clone();
 
     // Spawn background task to process the CSV
     let state_clone = state.clone();
     let doc_id = request.document_id;
     tokio::spawn(async move {
-        info!(
-            "Processing CSV document {} with confirmed field mappings",
-            doc_id
-        );
+        info!("Processing CSV document {} with confirmed field mappings for user {}", doc_id, user_id);
 
         // Process through orchestrator (process_deal_tape handles errors internally)
         state_clone
             .orchestrator
-            .process_deal_tape(doc_id, csv_bytes, filename, originator_id)
+            .process_deal_tape(doc_id, csv_bytes, filename, user_id)
             .await;
 
         info!("CSV processing completed for document {}", doc_id);

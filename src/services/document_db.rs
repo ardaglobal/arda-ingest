@@ -20,8 +20,12 @@ pub struct CreateDocumentParams {
 }
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use surrealdb::{engine::any::Any, opt::auth::Root, Surreal};
-use tracing::{debug, error, info};
+use surrealdb::{
+    engine::any::Any,
+    opt::auth::Root,
+    Surreal,
+};
+use tracing::{debug, error, info, warn};
 use uuid::Uuid;
 
 /// SurrealDB service for tracking document processing status
@@ -39,6 +43,15 @@ pub struct DocumentRecord {
     /// Document UUID (skip during deserialization as SurrealDB returns it as a Thing)
     #[serde(skip_deserializing)]
     pub id: String,
+
+    /// User who uploaded the document
+    pub user_id: String,
+
+    /// User email for filtering and display
+    pub user_email: String,
+
+    /// Company/tenant ID (optional for future multi-tenant support)
+    pub company_id: Option<Uuid>,
 
     /// S3 key where document is stored
     pub s3_key: String,
@@ -144,21 +157,37 @@ impl DocumentDbService {
     }
 
     /// Create a new document record
-    pub async fn create_document(&self, params: CreateDocumentParams) -> Result<(), AppError> {
+    pub async fn create_document(
+        &self,
+        id: Uuid,
+        user_id: String,
+        user_email: String,
+        company_id: Option<Uuid>,
+        s3_key: String,
+        s3_url: String,
+        filename: String,
+        size_bytes: u64,
+        content_type: String,
+        document_type: Option<String>,
+    ) -> Result<(), AppError> {
         let now = Utc::now();
 
-        info!("Creating document record in database: {}", params.id);
-        info!("S3 URL: {}", params.s3_url);
+        info!("Creating document record in database: {}", id);
+        info!("S3 URL: {}", s3_url);
+        info!("Document uploaded by user: {} ({})", user_email, user_id);
 
         // Create as JSON object - json! macro handles enum serialization correctly
         let record_json = serde_json::json!({
-            "s3_key": params.s3_key,
-            "s3_url": params.s3_url,
-            "filename": params.filename,
+            "user_id": user_id,
+            "user_email": user_email,
+            "company_id": company_id.map(|id| id.to_string()),
+            "s3_key": s3_key,
+            "s3_url": s3_url,
+            "filename": filename,
             "status": "uploaded",  // Store as string directly
-            "size_bytes": params.size_bytes,
-            "content_type": params.content_type,
-            "document_type": params.document_type,
+            "size_bytes": size_bytes,
+            "content_type": content_type,
+            "document_type": document_type,
             "ocr_text": null,
             "ocr_metadata": null,
             "extraction_results": null,
@@ -171,7 +200,7 @@ impl DocumentDbService {
         // Use direct query to avoid deserialization issues
         self.db
             .query("CREATE type::thing('documents', $id) CONTENT $data")
-            .bind(("id", params.id))
+            .bind(("id", id.to_string()))
             .bind(("data", record_json))
             .await
             .map_err(|e| {
@@ -370,21 +399,91 @@ impl DocumentDbService {
     pub async fn get_document(&self, id: &Uuid) -> Result<Option<DocumentRecord>, AppError> {
         debug!("Retrieving document record: {}", id);
 
-        let mut record: Option<DocumentRecord> = self
+        // Use query with explicit field selection to handle backward compatibility
+        let mut result = self
             .db
-            .select(("documents", id.to_string().as_str()))
+            .query("SELECT
+                <string>meta::id(id) as doc_id,
+                user_id, user_email, company_id,
+                s3_key, s3_url, filename, status, size_bytes, content_type,
+                ocr_text, ocr_metadata, extraction_results,
+                deal_tape_data, deal_extraction, loan_tape_id, progress,
+                error_message, retry_count, created_at, updated_at
+            FROM type::thing('documents', $id)")
+            .bind(("id", id.to_string()))
             .await
             .map_err(|e| {
                 error!("Failed to get document record: {}", e);
                 AppError::InternalError(format!("Database query failed: {}", e))
             })?;
 
-        // Manually set the id since we skip it during deserialization
-        if let Some(ref mut r) = record {
-            r.id = id.to_string();
+        #[derive(Debug, serde::Deserialize)]
+        struct QueryRecord {
+            doc_id: String,
+            user_id: Option<String>,
+            user_email: Option<String>,
+            company_id: Option<String>,
+            s3_key: String,
+            s3_url: Option<String>,
+            filename: String,
+            status: String,
+            size_bytes: u64,
+            content_type: String,
+            ocr_text: Option<String>,
+            ocr_metadata: Option<OcrMetadata>,
+            extraction_results: Option<Vec<ExtractionResult>>,
+            deal_tape_data: Option<serde_json::Value>,
+            deal_extraction: Option<serde_json::Value>,
+            loan_tape_id: Option<String>,
+            progress: Option<serde_json::Value>,
+            error_message: Option<String>,
+            retry_count: u32,
+            created_at: DateTime<Utc>,
+            updated_at: DateTime<Utc>,
         }
 
-        Ok(record)
+        let records: Vec<QueryRecord> = result.take(0).map_err(|e| {
+            error!("Failed to parse document query result: {}", e);
+            AppError::InternalError(format!("Failed to parse result: {}", e))
+        })?;
+
+        if records.is_empty() {
+            return Ok(None);
+        }
+
+        let r = &records[0];
+
+        // Skip documents without user_id - they should be cleaned up
+        if r.user_id.is_none() || r.user_id.as_ref().map(|s| s.is_empty()).unwrap_or(true) {
+            warn!("Document {} is missing user_id - skipping (will be cleaned up)", id);
+            return Ok(None);
+        }
+
+        let record = DocumentRecord {
+            id: r.doc_id.clone(),
+            user_id: r.user_id.clone().unwrap_or_else(|| "unknown".to_string()),
+            user_email: r.user_email.clone().unwrap_or_else(|| "unknown@legacy".to_string()),
+            company_id: r.company_id.as_ref().and_then(|s| Uuid::parse_str(s).ok()),
+            s3_key: r.s3_key.clone(),
+            s3_url: r.s3_url.clone().unwrap_or_else(|| format!("s3://{}/{}", "arda-idr-local", r.s3_key)),
+            filename: r.filename.clone(),
+            status: r.status.clone(),
+            size_bytes: r.size_bytes,
+            content_type: r.content_type.clone(),
+            ocr_text: r.ocr_text.clone(),
+            ocr_metadata: r.ocr_metadata.clone(),
+            extraction_results: r.extraction_results.clone(),
+            deal_tape_data: r.deal_tape_data.clone(),
+            deal_extraction: r.deal_extraction.clone(),
+            loan_tape_id: r.loan_tape_id.clone(),
+            progress: r.progress.clone(),
+            error_message: r.error_message.clone(),
+            retry_count: r.retry_count,
+            created_at: r.created_at,
+            updated_at: r.updated_at,
+        };
+
+        Ok(Some(record))
     }
 
     /// Get all documents with a specific status
@@ -417,6 +516,7 @@ impl DocumentDbService {
             .query(
                 "SELECT
                 <string>meta::id(id) as doc_id,
+                user_id, user_email, company_id,
                 s3_key, s3_url, filename, status, size_bytes, content_type,
                 ocr_text, ocr_metadata, extraction_results,
                 deal_tape_data, deal_extraction, loan_tape_id, progress,
@@ -434,6 +534,9 @@ impl DocumentDbService {
         #[derive(Debug, serde::Deserialize)]
         struct QueryRecord {
             doc_id: String,
+            user_id: Option<String>, // Optional for backward compatibility
+            user_email: Option<String>, // Optional for backward compatibility
+            company_id: Option<String>, // Optional for backward compatibility
             s3_key: String,
             s3_url: Option<String>, // Can be null for old records
             filename: String,
@@ -484,11 +587,23 @@ impl DocumentDbService {
             })
             .collect::<Result<Vec<_>, _>>()?;
 
-        // Convert to DocumentRecord
+        // Convert to DocumentRecord, filtering out documents without user_id
         let documents: Vec<DocumentRecord> = query_records
             .into_iter()
+            .filter(|r| {
+                // Skip documents without user_id
+                if r.user_id.is_none() || r.user_id.as_ref().map(|s| s.is_empty()).unwrap_or(true) {
+                    warn!("Skipping document {} - missing user_id (will be cleaned up)", r.doc_id);
+                    false
+                } else {
+                    true
+                }
+            })
             .map(|r| DocumentRecord {
                 id: r.doc_id,
+                user_id: r.user_id.unwrap_or_else(|| "unknown".to_string()), // Default for old records
+                user_email: r.user_email.unwrap_or_else(|| "unknown@legacy".to_string()), // Default for old records
+                company_id: r.company_id.and_then(|s| Uuid::parse_str(&s).ok()),
                 s3_key: r.s3_key.clone(),
                 // Generate presigned URL if missing (for old records)
                 s3_url: r
@@ -733,6 +848,235 @@ impl DocumentDbService {
                 AppError::InternalError(format!("Database update failed: {}", e))
             })?;
 
+        Ok(())
+    }
+
+    /// List documents with optional filters
+    pub async fn list_documents(
+        &self,
+        user_id: Option<&str>,
+        user_email: Option<&str>,
+        status: Option<PipelineStatus>,
+        limit: usize,
+        offset: usize,
+    ) -> Result<Vec<DocumentRecord>, AppError> {
+        debug!("Listing documents with filters: user_id={:?}, user_email={:?}, status={:?}, limit={}, offset={}",
+               user_id, user_email, status, limit, offset);
+
+        // Build the WHERE clause dynamically
+        let mut where_conditions = Vec::new();
+
+        if user_id.is_some() {
+            where_conditions.push("user_id = $user_id");
+        }
+        if user_email.is_some() {
+            where_conditions.push("user_email = $user_email");
+        }
+        if status.is_some() {
+            where_conditions.push("status = $status");
+        }
+
+        let where_clause = if where_conditions.is_empty() {
+            String::new()
+        } else {
+            format!("WHERE {}", where_conditions.join(" AND "))
+        };
+
+        let query = format!(
+            "SELECT
+                <string>meta::id(id) as doc_id,
+                user_id, user_email, company_id,
+                s3_key, s3_url, filename, status, size_bytes, content_type,
+                ocr_text, ocr_metadata, extraction_results,
+                deal_tape_data, deal_extraction, loan_tape_id, progress,
+                error_message, retry_count, created_at, updated_at
+            FROM documents {} ORDER BY created_at DESC LIMIT $limit START $offset",
+            where_clause
+        );
+
+        let mut query_builder = self.db.query(&query);
+
+        if let Some(uid) = user_id {
+            query_builder = query_builder.bind(("user_id", uid.to_string()));
+        }
+        if let Some(email) = user_email {
+            query_builder = query_builder.bind(("user_email", email.to_string()));
+        }
+        if let Some(s) = status {
+            let status_str = match s {
+                PipelineStatus::Uploaded => "uploaded",
+                PipelineStatus::OcrProcessing => "ocr_processing",
+                PipelineStatus::OcrComplete => "ocr_complete",
+                PipelineStatus::OcrFailed => "ocr_failed",
+                PipelineStatus::Sectioning => "sectioning",
+                PipelineStatus::Extracting => "extracting",
+                PipelineStatus::Validating => "validating",
+                PipelineStatus::PendingUserReview => "pending_user_review",
+                PipelineStatus::Inserting => "inserting",
+                PipelineStatus::Complete => "complete",
+                PipelineStatus::Failed => "failed",
+            };
+            query_builder = query_builder.bind(("status", status_str));
+        }
+
+        query_builder = query_builder
+            .bind(("limit", limit))
+            .bind(("offset", offset));
+
+        let mut result = query_builder.await.map_err(|e| {
+            error!("Failed to query documents: {}", e);
+            AppError::InternalError(format!("Database query failed: {}", e))
+        })?;
+
+        #[derive(Debug, serde::Deserialize)]
+        struct QueryRecord {
+            doc_id: String,
+            user_id: Option<String>,
+            user_email: Option<String>,
+            company_id: Option<String>,
+            s3_key: String,
+            s3_url: Option<String>,
+            filename: String,
+            status: String,
+            size_bytes: u64,
+            content_type: String,
+            ocr_text: Option<String>,
+            ocr_metadata: Option<OcrMetadata>,
+            extraction_results: Option<Vec<ExtractionResult>>,
+            deal_tape_data: Option<serde_json::Value>,
+            deal_extraction: Option<serde_json::Value>,
+            loan_tape_id: Option<String>,
+            progress: Option<serde_json::Value>,
+            error_message: Option<String>,
+            retry_count: u32,
+            created_at: DateTime<Utc>,
+            updated_at: DateTime<Utc>,
+        }
+
+        let raw_json: Vec<serde_json::Value> = result.take(0).map_err(|e| {
+            error!("Failed to take query results: {}", e);
+            AppError::InternalError(format!("Database result parsing failed: {}", e))
+        })?;
+
+        let query_records: Vec<QueryRecord> = raw_json.into_iter().map(|v| {
+            serde_json::from_value(v.clone()).map_err(|e| {
+                error!("Failed to deserialize record: {}", e);
+                AppError::InternalError(format!("Failed to deserialize: {}", e))
+            })
+        }).collect::<Result<Vec<_>, _>>()?;
+
+        let documents: Vec<DocumentRecord> = query_records
+            .into_iter()
+            .filter(|r| {
+                // Skip documents without user_id
+                if r.user_id.is_none() || r.user_id.as_ref().map(|s| s.is_empty()).unwrap_or(true) {
+                    warn!("Skipping document {} - missing user_id (will be cleaned up)", r.doc_id);
+                    false
+                } else {
+                    true
+                }
+            })
+            .map(|r| DocumentRecord {
+                id: r.doc_id,
+                user_id: r.user_id.unwrap_or_else(|| "unknown".to_string()),
+                user_email: r.user_email.unwrap_or_else(|| "unknown@legacy".to_string()),
+                company_id: r.company_id.and_then(|s| Uuid::parse_str(&s).ok()),
+                s3_key: r.s3_key.clone(),
+                s3_url: r.s3_url.unwrap_or_else(|| format!("s3://{}/{}", "arda-idr-local", r.s3_key)),
+                filename: r.filename,
+                status: r.status,
+                size_bytes: r.size_bytes,
+                content_type: r.content_type,
+                ocr_text: r.ocr_text,
+                ocr_metadata: r.ocr_metadata,
+                extraction_results: r.extraction_results,
+                deal_tape_data: r.deal_tape_data,
+                deal_extraction: r.deal_extraction,
+                loan_tape_id: r.loan_tape_id,
+                progress: r.progress,
+                error_message: r.error_message,
+                retry_count: r.retry_count,
+                created_at: r.created_at,
+                updated_at: r.updated_at,
+            })
+            .collect();
+
+        info!("Found {} documents matching filters", documents.len());
+        Ok(documents)
+    }
+
+    /// Count documents by user
+    pub async fn count_documents_by_user(&self, user_id: &str) -> Result<usize, AppError> {
+        debug!("Counting documents for user {}", user_id);
+
+        let user_id_owned = user_id.to_string();
+
+        let mut result = self
+            .db
+            .query("SELECT count() as total FROM documents WHERE user_id = $user_id GROUP ALL")
+            .bind(("user_id", user_id_owned))
+            .await
+            .map_err(|e| {
+                error!("Failed to count documents: {}", e);
+                AppError::InternalError(format!("Database query failed: {}", e))
+            })?;
+
+        #[derive(Debug, serde::Deserialize)]
+        struct CountResult {
+            total: u64,
+        }
+
+        let counts: Vec<CountResult> = result.take(0).unwrap_or_default();
+        let total = counts.first().map(|c| c.total).unwrap_or(0) as usize;
+
+        info!("User {} has {} documents", user_id, total);
+        Ok(total)
+    }
+
+    /// Find documents without user_id (invalid/legacy documents)
+    pub async fn find_documents_without_user_id(&self) -> Result<Vec<(String, String)>, AppError> {
+        info!("Finding documents without user_id");
+
+        let mut result = self
+            .db
+            .query("SELECT <string>meta::id(id) as doc_id, s3_key FROM documents WHERE user_id = NONE OR user_id IS NULL OR user_id = ''")
+            .await
+            .map_err(|e| {
+                error!("Failed to query documents without user_id: {}", e);
+                AppError::InternalError(format!("Database query failed: {}", e))
+            })?;
+
+        #[derive(Debug, serde::Deserialize)]
+        struct InvalidDoc {
+            doc_id: String,
+            s3_key: String,
+        }
+
+        let invalid_docs: Vec<InvalidDoc> = result.take(0).unwrap_or_default();
+
+        let result: Vec<(String, String)> = invalid_docs
+            .into_iter()
+            .map(|doc| (doc.doc_id, doc.s3_key))
+            .collect();
+
+        info!("Found {} documents without user_id", result.len());
+        Ok(result)
+    }
+
+    /// Delete a document record from the database
+    pub async fn delete_document(&self, id: &Uuid) -> Result<(), AppError> {
+        info!("Deleting document record: {}", id);
+
+        self.db
+            .query("DELETE type::thing('documents', $id)")
+            .bind(("id", id.to_string()))
+            .await
+            .map_err(|e| {
+                error!("Failed to delete document: {}", e);
+                AppError::InternalError(format!("Database delete failed: {}", e))
+            })?;
+
+        info!("Successfully deleted document record: {}", id);
         Ok(())
     }
 }

@@ -1,4 +1,4 @@
-.PHONY: help build build-amd64 build-arm64 build-multi push push-amd64 push-arm64 push-multi login clean
+.PHONY: help build build-amd64 build-arm64 build-multi push push-amd64 push-arm64 push-multi login clean clear-db db-reset
 
 # Configuration
 IMAGE_NAME := ghcr.io/ardaglobal/arda-ingest
@@ -101,6 +101,13 @@ clean: ## Remove local images
 	docker rmi $(IMAGE_NAME):$(VERSION) 2>/dev/null || true
 	docker rmi $(IMAGE_NAME):$(VERSION)-amd64 2>/dev/null || true
 	docker rmi $(IMAGE_NAME):$(VERSION)-arm64 2>/dev/null || true
+
+clear-db: ## Clear all data from SurrealDB (taxonomy + documents databases)
+	@echo "$(GREEN)Clearing SurrealDB databases...$(NC)"
+	@bash scripts/clear-surrealdb-direct.sh
+
+db-reset: clear-db ## Alias for clear-db
+	@echo "$(GREEN)Database reset complete$(NC)"
 
 buildx-setup: ## Setup Docker Buildx
 	@echo "$(GREEN)Setting up Docker Buildx...$(NC)"

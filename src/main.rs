@@ -6,7 +6,7 @@ mod services;
 mod state;
 
 use axum::{
-    routing::{get, post},
+    routing::{delete, get, post},
     Router,
 };
 use tower_http::{cors::CorsLayer, limit::RequestBodyLimitLayer, trace::TraceLayer};
@@ -27,21 +27,31 @@ use crate::{
         admin::update_document_status,
         chat::{chat_with_document, generate_priority_tasks, get_embeddings, get_extraction},
         deal::{confirm_deal, get_deal_preview},
+        document::cancel_document,
         extraction::{confirm_extraction, skip_insertion},
         field_mapping::{
             apply_field_mappings, confirm_document_mappings, export_training_data,
             list_field_mappings, preview_field_mappings,
         },
-        status::{get_batch_document_status, get_document_status, list_documents_by_status},
+        status::{get_batch_document_status, get_document_status, list_documents, list_documents_by_status},
         upload::{upload_document, upload_documents_batch},
     },
     services::{
-        arda_api::ArdaApiClient, batch_processor::BatchProcessor, company_service::CompanyService,
-        deal_transformer::DealTransformer, document_db::DocumentDbService,
-        field_mapper::FieldMapperService, modal_embedding::ModalEmbeddingClient,
-        modal_extract::ModalExtractClient, modal_heartbeat::ModalHeartbeatService,
-        modal_ocr::ModalOcrClient, openrouter::OpenRouterClient,
-        orchestrator::PipelineOrchestrator, s3::S3Service, semantic_search::SemanticSearchService,
+        arda_api::ArdaApiClient,
+        batch_processor::BatchProcessor,
+        cleanup::{CleanupConfig, CleanupService},
+        company_service::CompanyService,
+        deal_transformer::DealTransformer,
+        document_db::DocumentDbService,
+        field_mapper::FieldMapperService,
+        modal_embedding::ModalEmbeddingClient,
+        modal_extract::ModalExtractClient,
+        modal_heartbeat::ModalHeartbeatService,
+        modal_ocr::ModalOcrClient,
+        openrouter::OpenRouterClient,
+        orchestrator::PipelineOrchestrator,
+        s3::S3Service,
+        semantic_search::SemanticSearchService,
     },
     state::AppStateBuilder,
 };
@@ -54,19 +64,34 @@ use crate::{
         routes::status::get_document_status,
         routes::status::get_batch_document_status,
         routes::status::list_documents_by_status,
+        routes::status::list_documents,
+        routes::document::cancel_document,
         routes::extraction::confirm_extraction,
         routes::extraction::skip_insertion,
         routes::deal::get_deal_preview,
         routes::deal::confirm_deal,
         routes::deal::get_extraction,
+        routes::field_mapping::preview_field_mappings,
+        routes::field_mapping::confirm_document_mappings,
         health_check,
     ),
     components(
-        schemas(DocumentResponse, BatchUploadResponse, DocumentStatus, DocumentStatusResponse, PipelineStatus, crate::models::progress::ProcessingProgress, crate::models::progress::ProcessingStep)
+        schemas(
+            DocumentResponse,
+            BatchUploadResponse,
+            DocumentStatus,
+            DocumentStatusResponse,
+            PipelineStatus,
+            crate::models::progress::ProcessingProgress,
+            crate::models::progress::ProcessingStep,
+            crate::routes::document::CancelResponse,
+            crate::routes::field_mapping::ConfirmDocumentMappingsRequest,
+        )
     ),
     tags(
         (name = "documents", description = "Document upload and status tracking"),
         (name = "deals", description = "Deal extraction and loan tape creation"),
+        (name = "field-mappings", description = "Intelligent CSV field mapping for loan tapes"),
         (name = "health", description = "Health check endpoints")
     ),
     info(
@@ -162,6 +187,29 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
     info!("Modal heartbeat loop started (10 second interval)");
 
+    // Initialize cleanup service
+    let cleanup_config = CleanupConfig::from_env();
+    let cleanup_service = Arc::new(CleanupService::new(
+        Arc::new(document_db.clone()),
+        Arc::new(s3_service.clone()),
+        cleanup_config.clone(),
+    ));
+
+    // Spawn cleanup loop as background task if enabled
+    if cleanup_config.enabled {
+        info!(
+            "Starting cleanup service (interval: {} minutes, stuck threshold: {} hours)",
+            cleanup_config.cleanup_interval_minutes, cleanup_config.stuck_threshold_hours
+        );
+        let cleanup_clone = cleanup_service.clone();
+        tokio::spawn(async move {
+            cleanup_clone.start_cleanup_loop().await;
+        });
+        info!("Cleanup service background task started");
+    } else {
+        info!("Cleanup service disabled");
+    }
+
     // Initialize pipeline orchestrator
     let orchestrator = PipelineOrchestrator::new(
         s3_service.clone(),
@@ -203,6 +251,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         FieldMapperService::new(config.surrealdb_docs.clone(), modal_extract.clone()).await?;
     info!("Field mapper service initialized");
 
+    // Create task registry for tracking background tasks
+    let task_registry = crate::services::task_registry::TaskRegistry::new();
+    info!("Task registry initialized");
+
     // Create application state
     let app_state = Arc::new(
         AppStateBuilder::new()
@@ -220,6 +272,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .openrouter(openrouter)
             .semantic_search(semantic_search)
             .field_mapper(field_mapper)
+            .task_registry(task_registry)
             .build(),
     );
     info!("Application state initialized");
@@ -241,6 +294,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             "/api/v1/documents/by-status/:status",
             get(list_documents_by_status),
         )
+        .route("/api/v1/documents", get(list_documents))
+        .route("/api/v1/documents/:id", delete(cancel_document))
         .route("/api/v1/documents/:id/extraction", get(get_extraction))
         .route(
             "/api/v1/documents/:id/confirm-extraction",

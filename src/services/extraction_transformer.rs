@@ -635,6 +635,7 @@ mod tests {
                 summary: Some("Term loan facility".to_string()),
                 governing_law: Some("New York".to_string()),
             },
+            covenants: vec![], // Add empty covenants vector
             parties: vec![
                 Party {
                     role: Some("Borrower".to_string()),

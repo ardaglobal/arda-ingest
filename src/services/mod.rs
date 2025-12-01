@@ -1,5 +1,6 @@
 pub mod arda_api;
 pub mod batch_processor;
+pub mod cleanup;
 pub mod company_service;
 pub mod deal_tape_parser;
 pub mod deal_tape_validator;
@@ -7,7 +8,7 @@ pub mod deal_transformer;
 pub mod document_db;
 pub mod extraction_transformer;
 pub mod field_mapper;
-
+pub mod format_detector;
 pub mod modal_embedding;
 pub mod modal_extract;
 pub mod modal_heartbeat;
@@ -17,4 +18,5 @@ pub mod orchestrator;
 pub mod s3;
 pub mod section_detector;
 pub mod semantic_search;
+pub mod task_registry;
 pub mod text_preprocessor;

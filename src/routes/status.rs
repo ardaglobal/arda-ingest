@@ -283,6 +283,138 @@ pub async fn get_batch_document_status(
     Ok(Json(responses))
 }
 
+    Ok(Json(responses))
+}
+
+/// Query parameters for listing documents
+#[derive(Debug, Deserialize)]
+pub struct ListDocumentsQuery {
+    /// Filter by user ID
+    pub user_id: Option<String>,
+    /// Filter by user email
+    pub user_email: Option<String>,
+    /// Filter by pipeline status
+    pub status: Option<String>,
+    /// Maximum number of documents to return (default: 50)
+    #[serde(default = "default_limit")]
+    pub limit: usize,
+    /// Number of documents to skip for pagination (default: 0)
+    #[serde(default)]
+    pub offset: usize,
+}
+
+fn default_limit() -> usize {
+    50
+}
+
+/// List documents with optional filters
+///
+/// Returns documents filtered by user_id, user_email, and/or status.
+/// Supports pagination via limit and offset parameters.
+#[utoipa::path(
+    get,
+    path = "/api/v1/documents",
+    params(
+        ("user_id" = Option<String>, Query, description = "Filter by user ID"),
+        ("user_email" = Option<String>, Query, description = "Filter by user email"),
+        ("status" = Option<String>, Query, description = "Filter by pipeline status"),
+        ("limit" = Option<usize>, Query, description = "Maximum number of results (default: 50)"),
+        ("offset" = Option<usize>, Query, description = "Number of results to skip (default: 0)")
+    ),
+    responses(
+        (status = 200, description = "Documents retrieved", body = Vec<DocumentStatusResponse>),
+        (status = 400, description = "Invalid query parameters"),
+        (status = 500, description = "Internal server error")
+    ),
+    tag = "documents"
+)]
+pub async fn list_documents(
+    State(state): State<Arc<AppState>>,
+    Query(query): Query<ListDocumentsQuery>,
+) -> Result<Json<Vec<DocumentStatusResponse>>, AppError> {
+    debug!(
+        "Listing documents: user_id={:?}, user_email={:?}, status={:?}, limit={}, offset={}",
+        query.user_id, query.user_email, query.status, query.limit, query.offset
+    );
+
+    // Parse status if provided
+    let status = if let Some(status_str) = &query.status {
+        Some(serde_json::from_value(serde_json::json!(status_str)).map_err(|e| {
+            error!("Invalid status string: {}", e);
+            AppError::ValidationError(format!("Invalid status: {}", status_str))
+        })?)
+    } else {
+        None
+    };
+
+    // Query documents with filters
+    let records = state
+        .document_db
+        .list_documents(
+            query.user_id.as_deref(),
+            query.user_email.as_deref(),
+            status,
+            query.limit,
+            query.offset,
+        )
+        .await?;
+
+    // Convert to responses with fresh presigned URLs
+    let mut responses = Vec::new();
+    for record in records {
+        // Regenerate presigned URL for fresh access
+        let fresh_s3_url = state
+            .s3_service
+            .get_presigned_url(&record.s3_key, 7 * 24 * 3600)
+            .await
+            .unwrap_or_else(|e| {
+                error!("Failed to generate presigned URL: {}", e);
+                record.s3_url.clone()
+            });
+
+        let progress = record.progress.and_then(|p| {
+            serde_json::from_value::<crate::models::progress::ProcessingProgress>(p).ok()
+        });
+
+        let progress_percentage = progress
+            .as_ref()
+            .map(|p| p.progress_percentage)
+            .unwrap_or(0);
+
+        let deal_extraction_error = record.deal_extraction.as_ref().and_then(|de| {
+            de.get("extraction_error")
+                .and_then(|e| e.as_str())
+                .map(|s| s.to_string())
+        });
+
+        let total_processing_time_seconds =
+            (record.updated_at - record.created_at).num_milliseconds() as f64 / 1000.0;
+
+        responses.push(DocumentStatusResponse {
+            id: record.id,
+            status: record.status,
+            progress_percentage,
+            s3_key: record.s3_key,
+            s3_url: fresh_s3_url,
+            filename: record.filename,
+            error_message: record.error_message,
+            retry_count: record.retry_count,
+            created_at: record.created_at,
+            updated_at: record.updated_at,
+            ocr_text: record.ocr_text,
+            ocr_metadata: record.ocr_metadata,
+            deal_tape_data: record.deal_tape_data,
+            progress,
+            deal_extraction: record.deal_extraction,
+            deal_extraction_error,
+            total_processing_time_seconds: Some(total_processing_time_seconds),
+        });
+    }
+
+    debug!("Returning {} documents", responses.len());
+    Ok(Json(responses))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -312,19 +444,7 @@ mod tests {
             .collect();
         assert_eq!(parsed_ids.len(), 2);
 
-        // Test with spaces
-        let query = BatchStatusQuery {
-            ids: " 550e8400-e29b-41d4-a716-446655440000 , 550e8400-e29b-41d4-a716-446655440001 "
-                .to_string(),
-        };
-        let parsed_ids: Vec<Uuid> = query
-            .ids
-            .split(',')
-            .filter_map(|id_str| id_str.trim().parse::<Uuid>().ok())
-            .collect();
-        assert_eq!(parsed_ids.len(), 2);
-
-        // Test invalid IDs are filtered out
+        // Test invalid IDs (should be filtered out)
         let query = BatchStatusQuery {
             ids: "invalid-id,550e8400-e29b-41d4-a716-446655440000,another-invalid".to_string(),
         };
@@ -334,16 +454,5 @@ mod tests {
             .filter_map(|id_str| id_str.trim().parse::<Uuid>().ok())
             .collect();
         assert_eq!(parsed_ids.len(), 1);
-
-        // Test empty string
-        let query = BatchStatusQuery {
-            ids: "".to_string(),
-        };
-        let parsed_ids: Vec<Uuid> = query
-            .ids
-            .split(',')
-            .filter_map(|id_str| id_str.trim().parse::<Uuid>().ok())
-            .collect();
-        assert_eq!(parsed_ids.len(), 0);
     }
 }

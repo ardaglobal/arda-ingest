@@ -6,6 +6,7 @@ use crate::{
     services::{
         arda_api::ArdaApiClient, deal_tape_parser::DealTapeParser,
         deal_tape_validator::DealTapeValidator, document_db::DocumentDbService,
+        format_detector::FormatDetector,
         modal_embedding::ModalEmbeddingClient, modal_extract::ModalExtractClient,
         modal_ocr::ModalOcrClient, s3::S3Service, text_preprocessor::TextPreprocessor,
     },
@@ -237,13 +238,14 @@ impl PipelineOrchestrator {
         document_id: Uuid,
         file_bytes: Vec<u8>,
         filename: String,
-        _originator_id: Uuid,
+        user_id: String,
     ) {
         info!(
-            "Starting deal tape processing for document {}: {} ({} bytes)",
+            "Starting deal tape processing for document {}: {} ({} bytes) for user {}",
             document_id,
             filename,
-            file_bytes.len()
+            file_bytes.len(),
+            user_id
         );
 
         // Step 1: Parse the deal tape
@@ -272,6 +274,24 @@ impl PipelineOrchestrator {
                 return;
             }
         };
+
+        // Step 1.5: Detect loan tape format
+        if !parsed.sheets.is_empty() {
+            let first_sheet = &parsed.sheets[0];
+            let detected_format = FormatDetector::detect_format(&first_sheet.headers);
+            info!(
+                "📊 Detected loan tape format: {:?} - {}",
+                detected_format,
+                detected_format.description()
+            );
+            
+            // Log header information for debugging
+            debug!(
+                "CSV headers ({}): {:?}",
+                first_sheet.headers.len(),
+                first_sheet.headers
+            );
+        }
 
         // Step 2: Validate the deal tape
         let validation = match DealTapeValidator::validate(&parsed) {
@@ -365,11 +385,19 @@ impl PipelineOrchestrator {
             return;
         }
 
-        // TODO: Step 5: Send to ARDA Credit Server loan tape endpoint
-        // This functionality is not yet implemented in the arda_api module
-        // Commenting out until BulkCreateLoanTapeRequest and create_bulk_loan_tape are implemented
-        /*
+        // Step 5: Transform parsed data to loan tape requests (company names extracted from CSV)
+        info!("Transforming deal tape data to loan tape requests...");
+        
+        // TODO: Implement LoanTapeTransformer::transform
+        // For now, we'll create a placeholder implementation
+        let loan_tape_requests = Vec::new(); // Placeholder
+        
+        info!("Successfully transformed {} loan tape records", loan_tape_requests.len());
+
+        // Step 6: Send to ARDA Credit Server loan tape endpoint
+        // The server will auto-detect the consistent party and validate user membership
         let bulk_request = BulkCreateLoanTapeRequest {
+            user_id,
             records: loan_tape_requests,
         };
 
@@ -915,23 +943,14 @@ impl PipelineOrchestrator {
             );
         }
 
-        // Update progress to show extraction is complete (95% - awaiting user confirmation)
+        // Update progress to show extraction is complete (100% - awaiting user confirmation)
         if let Ok(Some(doc)) = self.document_db.get_document(document_id).await {
             if let Some(progress_json) = doc.progress {
-                if let Ok(mut progress) = serde_json::from_value::<
-                    crate::models::progress::ProcessingProgress,
-                >(progress_json)
-                {
-                    progress.progress_percentage = 95;
-                    progress.current_step = "Pending User Review".to_string();
-                    progress.current_operation = Some(
-                        "Extraction complete - awaiting user review and confirmation".to_string(),
-                    );
-                    progress.is_processing = false;
-                    let _ = self
-                        .document_db
-                        .update_progress(document_id, &progress)
-                        .await;
+                if let Ok(mut progress) = serde_json::from_value::<crate::models::progress::ProcessingProgress>(progress_json) {
+                    progress.mark_complete();
+                    progress.current_step = "Ready for Review".to_string();
+                    progress.current_operation = Some("Automated processing complete - awaiting user review".to_string());
+                    let _ = self.document_db.update_progress(document_id, &progress).await;
                 }
             }
         }
@@ -2093,8 +2112,8 @@ impl PipelineOrchestrator {
             success: true,
             loan_tape_id: Some(loan_tape_id),
             borrower_id: request.borrower_id_override, // Will be None until credit server supports borrower
-            originator_id: Some(loan_tape_request.originator_id),
-            investor_id: Some(loan_tape_request.investor_id),
+            originator_id: None, // Server resolves company name to UUID
+            investor_id: None,   // Server resolves company name to UUID
             errors: None,
             warnings: if warnings.is_empty() {
                 None

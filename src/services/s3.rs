@@ -250,4 +250,23 @@ impl S3Service {
             }
         }
     }
+
+    /// Delete an object from S3
+    pub async fn delete_object(&self, key: &str) -> Result<(), AppError> {
+        info!("Deleting object from S3: {}/{}", self.bucket_name, key);
+
+        self.client
+            .delete_object()
+            .bucket(&self.bucket_name)
+            .key(key)
+            .send()
+            .await
+            .map_err(|e| {
+                error!("Failed to delete from S3: {}", e);
+                AppError::S3Error(format!("Delete failed: {}", e))
+            })?;
+
+        info!("Successfully deleted object from S3: {}", key);
+        Ok(())
+    }
 }

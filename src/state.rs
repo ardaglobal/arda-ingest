@@ -6,6 +6,7 @@ use crate::{
         field_mapper::FieldMapperService, modal_embedding::ModalEmbeddingClient,
         modal_extract::ModalExtractClient, modal_ocr::ModalOcrClient, openrouter::OpenRouterClient,
         orchestrator::PipelineOrchestrator, s3::S3Service, semantic_search::SemanticSearchService,
+        task_registry::TaskRegistry,
     },
 };
 
@@ -25,6 +26,7 @@ pub struct AppStateBuilder {
     pub openrouter: Option<OpenRouterClient>,
     pub semantic_search: Option<SemanticSearchService>,
     pub field_mapper: Option<FieldMapperService>,
+    pub task_registry: Option<TaskRegistry>,
 }
 
 impl Default for AppStateBuilder {
@@ -50,6 +52,7 @@ impl AppStateBuilder {
             openrouter: None,
             semantic_search: None,
             field_mapper: None,
+            task_registry: None,
         }
     }
 
@@ -123,6 +126,11 @@ impl AppStateBuilder {
         self
     }
 
+    pub fn task_registry(mut self, task_registry: TaskRegistry) -> Self {
+        self.task_registry = Some(task_registry);
+        self
+    }
+
     pub fn build(self) -> AppState {
         AppState {
             config: self.config.expect("config is required"),
@@ -139,6 +147,7 @@ impl AppStateBuilder {
             openrouter: self.openrouter.expect("openrouter is required"),
             semantic_search: self.semantic_search.expect("semantic_search is required"),
             field_mapper: self.field_mapper.expect("field_mapper is required"),
+            task_registry: self.task_registry.expect("task_registry is required"),
         }
     }
 }
@@ -196,6 +205,9 @@ pub struct AppState {
 
     /// Field mapping service for intelligent CSV column mapping
     pub field_mapper: FieldMapperService,
+
+    /// Task registry for tracking and canceling background processing tasks
+    pub task_registry: TaskRegistry,
 }
 
 impl AppState {
