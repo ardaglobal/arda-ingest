@@ -222,6 +222,14 @@ impl PipelineOrchestrator {
             user_id
         );
 
+        // Initialize progress tracking for CSV processing
+        self.update_progress_step(
+            &document_id,
+            "Processing CSV".to_string(),
+            "Parsing and validating deal tape data".to_string(),
+        )
+        .await;
+
         // Step 1: Parse the deal tape
         let parsed = match DealTapeParser::parse(&file_bytes, &filename) {
             Ok(parsed) => {
@@ -406,14 +414,15 @@ impl PipelineOrchestrator {
                     error!("Failed to update document status: {}", db_err);
                 }
 
-                // Mark progress as 100% complete
+                // Mark progress as 100% complete (create if doesn't exist)
                 if let Ok(Some(doc)) = self.document_db.get_document(&document_id).await {
-                    if let Some(progress_json) = doc.progress {
-                        if let Ok(mut progress) = serde_json::from_value::<crate::models::progress::ProcessingProgress>(progress_json) {
-                            progress.mark_complete();
-                            let _ = self.document_db.update_progress(&document_id, &progress).await;
-                        }
-                    }
+                    let mut progress = doc
+                        .progress
+                        .and_then(|p| serde_json::from_value::<crate::models::progress::ProcessingProgress>(p).ok())
+                        .unwrap_or_else(crate::models::progress::ProcessingProgress::new);
+
+                    progress.mark_complete();
+                    let _ = self.document_db.update_progress(&document_id, &progress).await;
                 }
             }
             Err(e) => {
@@ -896,13 +905,14 @@ impl PipelineOrchestrator {
             return Err(e);
         }
 
-        // Mark progress as 100% complete
-        if let Some(progress_json) = record.progress {
-            if let Ok(mut progress) = serde_json::from_value::<crate::models::progress::ProcessingProgress>(progress_json) {
-                progress.mark_complete();
-                let _ = self.document_db.update_progress(document_id, &progress).await;
-            }
-        }
+        // Mark progress as 100% complete (create if doesn't exist)
+        let mut progress = record
+            .progress
+            .and_then(|p| serde_json::from_value::<crate::models::progress::ProcessingProgress>(p).ok())
+            .unwrap_or_else(crate::models::progress::ProcessingProgress::new);
+
+        progress.mark_complete();
+        let _ = self.document_db.update_progress(document_id, &progress).await;
 
         info!("✅ Document {} marked as complete (insertion skipped)", document_id);
 
@@ -983,14 +993,15 @@ impl PipelineOrchestrator {
             warn!("Failed to update document status to Complete (continuing anyway): {}", e);
         }
 
-        // Mark progress as 100% complete
+        // Mark progress as 100% complete (create if doesn't exist)
         if let Ok(Some(doc)) = self.document_db.get_document(document_id).await {
-            if let Some(progress_json) = doc.progress {
-                if let Ok(mut progress) = serde_json::from_value::<crate::models::progress::ProcessingProgress>(progress_json) {
-                    progress.mark_complete();
-                    let _ = self.document_db.update_progress(document_id, &progress).await;
-                }
-            }
+            let mut progress = doc
+                .progress
+                .and_then(|p| serde_json::from_value::<crate::models::progress::ProcessingProgress>(p).ok())
+                .unwrap_or_else(crate::models::progress::ProcessingProgress::new);
+
+            progress.mark_complete();
+            let _ = self.document_db.update_progress(document_id, &progress).await;
         }
 
         info!("✅ Extraction confirmed and inserted successfully for document {}", document_id);
