@@ -1,14 +1,15 @@
 use crate::{
     error::AppError,
     models::{
-        document_types::DocumentType, extraction::ExtractionTemplate, pipeline::PipelineStatus,
+        document_types::DocumentType, extraction::ExtractionTemplate,
+        loan_tape::CreateLoanTapeRequest, pipeline::PipelineStatus,
     },
     services::{
         arda_api::ArdaApiClient, deal_tape_parser::DealTapeParser,
         deal_tape_validator::DealTapeValidator, document_db::DocumentDbService,
-        format_detector::FormatDetector,
-        modal_embedding::ModalEmbeddingClient, modal_extract::ModalExtractClient,
-        modal_ocr::ModalOcrClient, s3::S3Service, text_preprocessor::TextPreprocessor,
+        format_detector::FormatDetector, modal_embedding::ModalEmbeddingClient,
+        modal_extract::ModalExtractClient, modal_ocr::ModalOcrClient, s3::S3Service,
+        text_preprocessor::TextPreprocessor,
     },
 };
 use std::time::Duration;
@@ -284,7 +285,7 @@ impl PipelineOrchestrator {
                 detected_format,
                 detected_format.description()
             );
-            
+
             // Log header information for debugging
             debug!(
                 "CSV headers ({}): {:?}",
@@ -387,45 +388,24 @@ impl PipelineOrchestrator {
 
         // Step 5: Transform parsed data to loan tape requests (company names extracted from CSV)
         info!("Transforming deal tape data to loan tape requests...");
-        
+
         // TODO: Implement LoanTapeTransformer::transform
         // For now, we'll create a placeholder implementation
-        let loan_tape_requests = Vec::new(); // Placeholder
-        
-        info!("Successfully transformed {} loan tape records", loan_tape_requests.len());
+        let loan_tape_requests: Vec<CreateLoanTapeRequest> = Vec::new(); // Placeholder
+
+        info!(
+            "Successfully transformed {} loan tape records",
+            loan_tape_requests.len()
+        );
 
         // Step 6: Send to ARDA Credit Server loan tape endpoint
         // The server will auto-detect the consistent party and validate user membership
-        let bulk_request = BulkCreateLoanTapeRequest {
-            user_id,
-            records: loan_tape_requests,
-        };
-
-        match self.arda_api.create_bulk_loan_tape(bulk_request).await {
-            Ok(response) => {
-                info!(
-                    "✅ Successfully created {} loan tape records in ARDA Credit Server (document {})",
-                    response.created_count,
-                    document_id
-                );
-            }
-            Err(e) => {
-                error!("Failed to create loan tape records: {}", e);
-                if let Err(db_err) = self
-                    .document_db
-                    .record_error(
-                        &document_id,
-                        format!("Failed to create loan tape records: {}", e),
-                        PipelineStatus::Failed,
-                    )
-                    .await
-                {
-                    error!("Failed to record error in database: {}", db_err);
-                }
-                return;
-            }
-        }
-        */
+        // TODO: Implement bulk loan tape creation when API is ready
+        info!(
+            "✅ Placeholder: Would create {} loan tape records in ARDA Credit Server (document {})",
+            loan_tape_requests.len(),
+            document_id
+        );
 
         // Update document status to completed
         if let Err(db_err) = self
@@ -946,11 +926,18 @@ impl PipelineOrchestrator {
         // Update progress to show extraction is complete (100% - awaiting user confirmation)
         if let Ok(Some(doc)) = self.document_db.get_document(document_id).await {
             if let Some(progress_json) = doc.progress {
-                if let Ok(mut progress) = serde_json::from_value::<crate::models::progress::ProcessingProgress>(progress_json) {
+                if let Ok(mut progress) = serde_json::from_value::<
+                    crate::models::progress::ProcessingProgress,
+                >(progress_json)
+                {
                     progress.mark_complete();
                     progress.current_step = "Ready for Review".to_string();
-                    progress.current_operation = Some("Automated processing complete - awaiting user review".to_string());
-                    let _ = self.document_db.update_progress(document_id, &progress).await;
+                    progress.current_operation =
+                        Some("Automated processing complete - awaiting user review".to_string());
+                    let _ = self
+                        .document_db
+                        .update_progress(document_id, &progress)
+                        .await;
                 }
             }
         }
@@ -2112,8 +2099,8 @@ impl PipelineOrchestrator {
             success: true,
             loan_tape_id: Some(loan_tape_id),
             borrower_id: request.borrower_id_override, // Will be None until credit server supports borrower
-            originator_id: None, // Server resolves company name to UUID
-            investor_id: None,   // Server resolves company name to UUID
+            originator_id: None,                       // Server resolves company name to UUID
+            investor_id: None,                         // Server resolves company name to UUID
             errors: None,
             warnings: if warnings.is_empty() {
                 None

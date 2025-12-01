@@ -33,7 +33,10 @@ use crate::{
             apply_field_mappings, confirm_document_mappings, export_training_data,
             list_field_mappings, preview_field_mappings,
         },
-        status::{get_batch_document_status, get_document_status, list_documents, list_documents_by_status},
+        status::{
+            get_batch_document_status, get_document_status, list_documents,
+            list_documents_by_status,
+        },
         upload::{upload_document, upload_documents_batch},
     },
     services::{

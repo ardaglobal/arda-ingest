@@ -44,13 +44,10 @@ impl DealTransformer {
 
         // Extract investor name (required by new API)
         // Server will resolve name to UUID and create company if needed
-        let investor_name = extraction
-            .investor_name
-            .clone()
-            .unwrap_or_else(|| {
-                warnings.push("Investor name not provided, using placeholder".to_string());
-                "Unknown Investor".to_string()
-            });
+        let investor_name = extraction.investor_name.clone().unwrap_or_else(|| {
+            warnings.push("Investor name not provided, using placeholder".to_string());
+            "Unknown Investor".to_string()
+        });
 
         // Extract borrower name (optional)
         let borrower_name = extraction.borrower_name.clone();

@@ -18,7 +18,7 @@ use crate::{
 ///
 /// Analyzes the CSV headers and sample data, returns AI-suggested mappings
 /// for user review and confirmation.
-/// 
+///
 /// Request: multipart/form-data with "file" field containing CSV
 #[utoipa::path(
     post,
@@ -434,7 +434,10 @@ pub async fn confirm_document_mappings(
     let state_clone = state.clone();
     let doc_id = request.document_id;
     tokio::spawn(async move {
-        info!("Processing CSV document {} with confirmed field mappings for user {}", doc_id, user_id);
+        info!(
+            "Processing CSV document {} with confirmed field mappings for user {}",
+            doc_id, user_id
+        );
 
         // Process through orchestrator (process_deal_tape handles errors internally)
         state_clone

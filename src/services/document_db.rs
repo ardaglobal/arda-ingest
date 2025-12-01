@@ -10,7 +10,6 @@ use crate::{
 
 /// Parameters for creating a new document
 pub struct CreateDocumentParams {
-    pub id: String,
     pub s3_key: String,
     pub s3_url: String,
     pub filename: String,
@@ -20,11 +19,7 @@ pub struct CreateDocumentParams {
 }
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use surrealdb::{
-    engine::any::Any,
-    opt::auth::Root,
-    Surreal,
-};
+use surrealdb::{engine::any::Any, opt::auth::Root, Surreal};
 use tracing::{debug, error, info, warn};
 use uuid::Uuid;
 
@@ -163,17 +158,12 @@ impl DocumentDbService {
         user_id: String,
         user_email: String,
         company_id: Option<Uuid>,
-        s3_key: String,
-        s3_url: String,
-        filename: String,
-        size_bytes: u64,
-        content_type: String,
-        document_type: Option<String>,
+        params: CreateDocumentParams,
     ) -> Result<(), AppError> {
         let now = Utc::now();
 
         info!("Creating document record in database: {}", id);
-        info!("S3 URL: {}", s3_url);
+        info!("S3 URL: {}", params.s3_url);
         info!("Document uploaded by user: {} ({})", user_email, user_id);
 
         // Create as JSON object - json! macro handles enum serialization correctly
@@ -181,13 +171,13 @@ impl DocumentDbService {
             "user_id": user_id,
             "user_email": user_email,
             "company_id": company_id.map(|id| id.to_string()),
-            "s3_key": s3_key,
-            "s3_url": s3_url,
-            "filename": filename,
+            "s3_key": params.s3_key,
+            "s3_url": params.s3_url,
+            "filename": params.filename,
             "status": "uploaded",  // Store as string directly
-            "size_bytes": size_bytes,
-            "content_type": content_type,
-            "document_type": document_type,
+            "size_bytes": params.size_bytes,
+            "content_type": params.content_type,
+            "document_type": params.document_type,
             "ocr_text": null,
             "ocr_metadata": null,
             "extraction_results": null,
@@ -402,14 +392,16 @@ impl DocumentDbService {
         // Use query with explicit field selection to handle backward compatibility
         let mut result = self
             .db
-            .query("SELECT
+            .query(
+                "SELECT
                 <string>meta::id(id) as doc_id,
                 user_id, user_email, company_id,
                 s3_key, s3_url, filename, status, size_bytes, content_type,
                 ocr_text, ocr_metadata, extraction_results,
                 deal_tape_data, deal_extraction, loan_tape_id, progress,
                 error_message, retry_count, created_at, updated_at
-            FROM type::thing('documents', $id)")
+            FROM type::thing('documents', $id)",
+            )
             .bind(("id", id.to_string()))
             .await
             .map_err(|e| {
@@ -455,17 +447,26 @@ impl DocumentDbService {
 
         // Skip documents without user_id - they should be cleaned up
         if r.user_id.is_none() || r.user_id.as_ref().map(|s| s.is_empty()).unwrap_or(true) {
-            warn!("Document {} is missing user_id - skipping (will be cleaned up)", id);
+            warn!(
+                "Document {} is missing user_id - skipping (will be cleaned up)",
+                id
+            );
             return Ok(None);
         }
 
         let record = DocumentRecord {
             id: r.doc_id.clone(),
             user_id: r.user_id.clone().unwrap_or_else(|| "unknown".to_string()),
-            user_email: r.user_email.clone().unwrap_or_else(|| "unknown@legacy".to_string()),
+            user_email: r
+                .user_email
+                .clone()
+                .unwrap_or_else(|| "unknown@legacy".to_string()),
             company_id: r.company_id.as_ref().and_then(|s| Uuid::parse_str(s).ok()),
             s3_key: r.s3_key.clone(),
-            s3_url: r.s3_url.clone().unwrap_or_else(|| format!("s3://{}/{}", "arda-idr-local", r.s3_key)),
+            s3_url: r
+                .s3_url
+                .clone()
+                .unwrap_or_else(|| format!("s3://{}/{}", "arda-idr-local", r.s3_key)),
             filename: r.filename.clone(),
             status: r.status.clone(),
             size_bytes: r.size_bytes,
@@ -534,7 +535,7 @@ impl DocumentDbService {
         #[derive(Debug, serde::Deserialize)]
         struct QueryRecord {
             doc_id: String,
-            user_id: Option<String>, // Optional for backward compatibility
+            user_id: Option<String>,    // Optional for backward compatibility
             user_email: Option<String>, // Optional for backward compatibility
             company_id: Option<String>, // Optional for backward compatibility
             s3_key: String,
@@ -593,7 +594,10 @@ impl DocumentDbService {
             .filter(|r| {
                 // Skip documents without user_id
                 if r.user_id.is_none() || r.user_id.as_ref().map(|s| s.is_empty()).unwrap_or(true) {
-                    warn!("Skipping document {} - missing user_id (will be cleaned up)", r.doc_id);
+                    warn!(
+                        "Skipping document {} - missing user_id (will be cleaned up)",
+                        r.doc_id
+                    );
                     false
                 } else {
                     true
@@ -958,19 +962,25 @@ impl DocumentDbService {
             AppError::InternalError(format!("Database result parsing failed: {}", e))
         })?;
 
-        let query_records: Vec<QueryRecord> = raw_json.into_iter().map(|v| {
-            serde_json::from_value(v.clone()).map_err(|e| {
-                error!("Failed to deserialize record: {}", e);
-                AppError::InternalError(format!("Failed to deserialize: {}", e))
+        let query_records: Vec<QueryRecord> = raw_json
+            .into_iter()
+            .map(|v| {
+                serde_json::from_value(v.clone()).map_err(|e| {
+                    error!("Failed to deserialize record: {}", e);
+                    AppError::InternalError(format!("Failed to deserialize: {}", e))
+                })
             })
-        }).collect::<Result<Vec<_>, _>>()?;
+            .collect::<Result<Vec<_>, _>>()?;
 
         let documents: Vec<DocumentRecord> = query_records
             .into_iter()
             .filter(|r| {
                 // Skip documents without user_id
                 if r.user_id.is_none() || r.user_id.as_ref().map(|s| s.is_empty()).unwrap_or(true) {
-                    warn!("Skipping document {} - missing user_id (will be cleaned up)", r.doc_id);
+                    warn!(
+                        "Skipping document {} - missing user_id (will be cleaned up)",
+                        r.doc_id
+                    );
                     false
                 } else {
                     true
@@ -982,7 +992,9 @@ impl DocumentDbService {
                 user_email: r.user_email.unwrap_or_else(|| "unknown@legacy".to_string()),
                 company_id: r.company_id.and_then(|s| Uuid::parse_str(&s).ok()),
                 s3_key: r.s3_key.clone(),
-                s3_url: r.s3_url.unwrap_or_else(|| format!("s3://{}/{}", "arda-idr-local", r.s3_key)),
+                s3_url: r
+                    .s3_url
+                    .unwrap_or_else(|| format!("s3://{}/{}", "arda-idr-local", r.s3_key)),
                 filename: r.filename,
                 status: r.status,
                 size_bytes: r.size_bytes,

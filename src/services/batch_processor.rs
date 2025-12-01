@@ -4,7 +4,7 @@ use crate::{
 };
 use std::sync::Arc;
 use tokio::sync::Semaphore;
-use tracing::{debug, error, info, warn};
+use tracing::{debug, error, info};
 use uuid::Uuid;
 
 /// Batch processor manages concurrent document processing with bounded parallelism
@@ -113,7 +113,12 @@ impl BatchProcessor {
                 if is_deal_tape {
                     // Process as deal tape (user_id required for company validation)
                     orchestrator
-                        .process_deal_tape(document_id, doc.file_bytes, filename.clone(), doc.user_id)
+                        .process_deal_tape(
+                            document_id,
+                            doc.file_bytes,
+                            filename.clone(),
+                            doc.user_id,
+                        )
                         .await;
                 } else {
                     // Process document through OCR pipeline

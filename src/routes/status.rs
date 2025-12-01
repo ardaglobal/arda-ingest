@@ -283,9 +283,6 @@ pub async fn get_batch_document_status(
     Ok(Json(responses))
 }
 
-    Ok(Json(responses))
-}
-
 /// Query parameters for listing documents
 #[derive(Debug, Deserialize)]
 pub struct ListDocumentsQuery {
@@ -339,10 +336,12 @@ pub async fn list_documents(
 
     // Parse status if provided
     let status = if let Some(status_str) = &query.status {
-        Some(serde_json::from_value(serde_json::json!(status_str)).map_err(|e| {
-            error!("Invalid status string: {}", e);
-            AppError::ValidationError(format!("Invalid status: {}", status_str))
-        })?)
+        Some(
+            serde_json::from_value(serde_json::json!(status_str)).map_err(|e| {
+                error!("Invalid status string: {}", e);
+                AppError::ValidationError(format!("Invalid status: {}", status_str))
+            })?,
+        )
     } else {
         None
     };

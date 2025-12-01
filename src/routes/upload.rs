@@ -34,11 +34,15 @@ fn extract_user_headers(headers: &HeaderMap) -> Result<(String, String), AppErro
 
     // Basic validation
     if user_id.trim().is_empty() {
-        return Err(AppError::ValidationError("X-User-Id cannot be empty".to_string()));
+        return Err(AppError::ValidationError(
+            "X-User-Id cannot be empty".to_string(),
+        ));
     }
 
     if user_email.trim().is_empty() || !user_email.contains('@') {
-        return Err(AppError::ValidationError("X-User-Email must be a valid email address".to_string()));
+        return Err(AppError::ValidationError(
+            "X-User-Email must be a valid email address".to_string(),
+        ));
     }
 
     Ok((user_id, user_email))
@@ -153,12 +157,14 @@ pub async fn upload_document(
             user_id.clone(),
             user_email.clone(),
             None, // company_id is optional for now
-            s3_key.clone(),
-            placeholder_url.clone(),
-            doc_metadata.filename.clone(),
-            doc_metadata.size_bytes,
-            doc_metadata.content_type.clone(),
-            None,
+            CreateDocumentParams {
+                s3_key: s3_key.clone(),
+                s3_url: placeholder_url.clone(),
+                filename: doc_metadata.filename.clone(),
+                size_bytes: doc_metadata.size_bytes,
+                content_type: doc_metadata.content_type.clone(),
+                document_type: None,
+            },
         )
         .await
         .map_err(|e| {
@@ -272,7 +278,10 @@ pub async fn upload_documents_batch(
 
     // Extract user information from headers
     let (user_id, user_email) = extract_user_headers(&headers)?;
-    info!("Batch upload request from user: {} ({})", user_email, user_id);
+    info!(
+        "Batch upload request from user: {} ({})",
+        user_email, user_id
+    );
 
     let mut documents: Vec<DocumentMetadata> = Vec::new();
     let mut file_index = 0;
@@ -536,12 +545,14 @@ pub async fn upload_documents_batch(
                         user_id_clone,
                         user_email_clone,
                         None, // company_id is optional for now
-                        s3_key.clone(),
-                        s3_url.clone(),
-                        filename.clone(),
-                        size_bytes,
-                        content_type.clone(),
-                        None, // Document type will be inferred
+                        CreateDocumentParams {
+                            s3_key: s3_key.clone(),
+                            s3_url: s3_url.clone(),
+                            filename: filename.clone(),
+                            size_bytes,
+                            content_type: content_type.clone(),
+                            document_type: None, // Document type will be inferred
+                        },
                     )
                     .await
                 {
@@ -602,30 +613,38 @@ pub async fn upload_documents_batch(
                 batch_documents.len()
             );
 
-        // Parallelize S3 uploads and database operations
-        let upload_tasks: Vec<_> = batch_documents
-            .into_iter()
-            .map(|(doc_id, s3_key, filename, size_bytes, content_type, data_bytes)| {
-                let state = state_clone.clone();
-                let uid = user_id_clone.clone();
-                let uemail = user_email_clone.clone();
-                let user_id_for_doc = user_id_clone.clone();
-                async move {
-                    // Upload to S3 (parallel)
-                    let s3_uploaded = match state
-                        .s3_service
-                        .upload_file(&s3_key, Bytes::from(data_bytes.clone()), &content_type)
-                        .await
-                    {
-                        Ok(_) => {
-                            info!("Successfully uploaded document to S3: {}", doc_id);
-                            true
-                        }
-                        Err(e) => {
-                            warn!("S3 upload failed for {} (continuing anyway): {}", doc_id, e);
-                            false
-                        }
-                    };
+            // Parallelize S3 uploads and database operations
+            let upload_tasks: Vec<_> = batch_documents
+                .into_iter()
+                .map(
+                    |(doc_id, s3_key, filename, size_bytes, content_type, data_bytes)| {
+                        let state = state_clone.clone();
+                        let uid = user_id_clone.clone();
+                        let uemail = user_email_clone.clone();
+                        let user_id_for_doc = user_id_clone.clone();
+                        async move {
+                            // Upload to S3 (parallel)
+                            let s3_uploaded = match state
+                                .s3_service
+                                .upload_file(
+                                    &s3_key,
+                                    Bytes::from(data_bytes.clone()),
+                                    &content_type,
+                                )
+                                .await
+                            {
+                                Ok(_) => {
+                                    info!("Successfully uploaded document to S3: {}", doc_id);
+                                    true
+                                }
+                                Err(e) => {
+                                    warn!(
+                                        "S3 upload failed for {} (continuing anyway): {}",
+                                        doc_id, e
+                                    );
+                                    false
+                                }
+                            };
 
                             // Generate presigned URL (parallel)
                             let s3_url = if s3_uploaded {
@@ -641,69 +660,72 @@ pub async fn upload_documents_batch(
                                 state.s3_service.get_object_url(&s3_key)
                             };
 
-                    // Create document record in database (parallel)
-                    // Document type will be inferred during extraction
-                    match state
-                        .document_db
-                        .create_document(
-                            doc_id,
-                            uid,
-                            uemail,
-                            None, // company_id is optional for now
-                            s3_key.clone(),
-                            s3_url.clone(),
-                            filename.clone(),
-                            size_bytes,
-                            content_type.clone(),
-                            None, // Document type will be inferred during extraction
-                        )
-                        .await
-                    {
-                        Ok(_) => {
-                            info!("Created document record in database: {}", doc_id);
-                        }
-                        Err(e) => {
-                            error!("Failed to create document record in database: {}", e);
-                        }
-                    }
+                            // Create document record in database (parallel)
+                            // Document type will be inferred during extraction
+                            match state
+                                .document_db
+                                .create_document(
+                                    doc_id,
+                                    uid,
+                                    uemail,
+                                    None, // company_id is optional for now
+                                    CreateDocumentParams {
+                                        s3_key: s3_key.clone(),
+                                        s3_url: s3_url.clone(),
+                                        filename: filename.clone(),
+                                        size_bytes,
+                                        content_type: content_type.clone(),
+                                        document_type: None, // Document type will be inferred during extraction
+                                    },
+                                )
+                                .await
+                            {
+                                Ok(_) => {
+                                    info!("Created document record in database: {}", doc_id);
+                                }
+                                Err(e) => {
+                                    error!("Failed to create document record in database: {}", e);
+                                }
+                            }
 
-                    // Return BatchDocument for pipeline processing
-                    BatchDocument {
-                        document_id: doc_id,
-                        file_bytes: data_bytes,
-                        document_type: None, // Document type will be inferred during extraction
-                        filename,
-                        user_id: user_id_for_doc,
-                    }
-                }
-            })
+                            // Return BatchDocument for pipeline processing
+                            BatchDocument {
+                                document_id: doc_id,
+                                file_bytes: data_bytes,
+                                document_type: None, // Document type will be inferred during extraction
+                                filename,
+                                user_id: user_id_for_doc,
+                            }
+                        }
+                    },
+                )
                 .collect();
 
-        // Execute all uploads and DB operations in parallel
-        let processed_docs = futures::future::join_all(upload_tasks).await;
+            // Execute all uploads and DB operations in parallel
+            let processed_docs = futures::future::join_all(upload_tasks).await;
 
-        info!(
-            "Completed parallel S3 uploads and DB inserts for {} documents",
-            processed_docs.len()
-        );
+            info!(
+                "Completed parallel S3 uploads and DB inserts for {} documents",
+                processed_docs.len()
+            );
 
-        // Process documents through pipeline with bounded concurrency
-        match state_clone
-            .batch_processor
-            .process_batch(processed_docs)
-            .await
-        {
-            Ok(spawned) => {
-                info!(
-                    "Successfully spawned {} document pipelines for batch processing",
-                    spawned
-                );
+            // Process documents through pipeline with bounded concurrency
+            match state_clone
+                .batch_processor
+                .process_batch(processed_docs)
+                .await
+            {
+                Ok(spawned) => {
+                    info!(
+                        "Successfully spawned {} document pipelines for batch processing",
+                        spawned
+                    );
+                }
+                Err(e) => {
+                    error!("Failed to start batch processing: {}", e);
+                }
             }
-            Err(e) => {
-                error!("Failed to start batch processing: {}", e);
-            }
-        }
-    });
+        });
     } else {
         info!(
             "No documents to process in background (all require confirmation or failed validation)"
