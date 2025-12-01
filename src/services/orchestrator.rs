@@ -1690,60 +1690,62 @@ impl PipelineOrchestrator {
         }
     }
 
-    /// Confirm deal extraction and create loan tape record
+    /// Confirm deal review and mark document as complete
     ///
-    /// This method:
-    /// 1. Transforms the extraction to CreateLoanTapeRequest
-    /// 2. Resolves company names to UUIDs (creating if needed)
-    /// 3. Calls ARDA API to create the loan tape
-    /// 4. Updates the document with the loan_tape_id
-    pub async fn confirm_and_create_loan_tape(
+    /// This method is called when the user confirms a deal after review.
+    /// Since the frontend creates deals directly with the ARDA Credit Server,
+    /// this endpoint only needs to:
+    /// 1. Mark the document as complete
+    /// 2. Clean up the deal extraction data
+    pub async fn confirm_deal(
         &self,
         document_id: &Uuid,
-        request: crate::models::deal_extraction::ConfirmDealRequest,
-    ) -> Result<crate::models::deal_extraction::ConfirmDealResponse, AppError> {
-        info!("Confirming deal and creating loan tape for document {}", document_id);
+    ) -> Result<(), AppError> {
+        info!("Confirming deal review for document {} (marking as complete)", document_id);
 
-        // Transform the deal extraction to CreateLoanTapeRequest
-        let (loan_tape_request, warnings) = self
-            .deal_transformer
-            .transform(
-                &request.deal,
-                request.originator_id_override,
-                request.investor_id_override,
-                request.auto_create_companies,
-            )
-            .await?;
+        // Get document record to verify it exists
+        let record = self.document_db.get_document(document_id).await?.ok_or_else(|| {
+            error!("Document not found: {}", document_id);
+            AppError::InvalidFile(format!("Document not found: {}", document_id))
+        })?;
 
-        info!("Transformed deal extraction to loan tape request");
-        if !warnings.is_empty() {
-            info!("Transformation warnings: {:?}", warnings);
+        // Check if document is in PendingUserReview or Failed status (allow retry from failed)
+        if record.status != "pending_user_review" && record.status != "failed" {
+            error!(
+                "Document {} is not in pending_user_review or failed status (current: {})",
+                document_id,
+                record.status
+            );
+            return Err(AppError::ValidationError(format!(
+                "Document must be in pending_user_review or failed status to confirm. Current status: {}",
+                record.status
+            )));
         }
 
-        // Create the loan tape via ARDA API
-        let loan_tape_response = self.arda_api.create_loan_tape(loan_tape_request.clone()).await?;
+        // Clear deal extraction data from database
+        if let Err(e) = self.document_db.clear_deal_extraction(document_id).await {
+            warn!("Failed to clear deal extraction data (continuing anyway): {}", e);
+        }
 
-        let loan_tape_id = loan_tape_response.record.loan_id;
+        // Update status to Complete
+        if let Err(e) = self.document_db
+            .update_status(document_id, PipelineStatus::Complete)
+            .await {
+            error!("Failed to update document status to Complete: {}", e);
+            return Err(e);
+        }
 
-        info!("Successfully created loan tape: {}", loan_tape_id);
+        // Mark progress as 100% complete
+        if let Some(progress_json) = record.progress {
+            if let Ok(mut progress) = serde_json::from_value::<crate::models::progress::ProcessingProgress>(progress_json) {
+                progress.mark_complete();
+                let _ = self.document_db.update_progress(document_id, &progress).await;
+            }
+        }
 
-        // Update the document with the loan_tape_id
-        self.document_db
-            .update_loan_tape_id(document_id, &loan_tape_id)
-            .await?;
+        info!("✅ Deal confirmed and document {} marked as complete", document_id);
 
-        info!("Updated document {} with loan_tape_id {}", document_id, loan_tape_id);
-
-        // Return success response
-        Ok(crate::models::deal_extraction::ConfirmDealResponse {
-            success: true,
-            loan_tape_id: Some(loan_tape_id),
-            borrower_id: request.borrower_id_override, // Will be None until credit server supports borrower
-            originator_id: None, // Server resolves company name to UUID
-            investor_id: None,   // Server resolves company name to UUID
-            errors: None,
-            warnings: if warnings.is_empty() { None } else { Some(warnings) },
-        })
+        Ok(())
     }
 }
 
