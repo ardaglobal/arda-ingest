@@ -1,3 +1,4 @@
+pub mod correlation;
 pub mod covenant;
 pub mod deal_extraction;
 pub mod document;

@@ -160,6 +160,7 @@ dependencies = [
  "scopeguard",
  "serde",
  "serde_json",
+ "strsim",
  "surrealdb",
  "thiserror 1.0.69",
  "tokio",

@@ -82,6 +82,16 @@ pub async fn upload_document(
     let (user_id, user_email) = extract_user_headers(&headers)?;
     info!("Upload request from user: {} ({})", user_email, user_id);
 
+    // Extract optional loan tape reference
+    let source_loan_tape_document_id = headers
+        .get("X-Loan-Tape-Id")
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.to_string());
+
+    if let Some(ref loan_tape_id) = source_loan_tape_document_id {
+        info!("Document will be matched against loan tape: {}", loan_tape_id);
+    }
+
     let mut file_data: Option<Vec<u8>> = None;
     let mut filename: Option<String> = None;
     let mut content_type: Option<String> = None;
@@ -163,6 +173,7 @@ pub async fn upload_document(
             doc_metadata.size_bytes,
             doc_metadata.content_type.clone(),
             None,
+            source_loan_tape_document_id.clone(),
         )
         .await
         .map_err(|e| {
@@ -512,6 +523,7 @@ pub async fn upload_documents_batch(
                         size_bytes,
                         content_type.clone(),
                         None, // Document type will be inferred
+                        None, // No loan tape reference for batch CSV
                     )
                     .await
                 {
@@ -617,6 +629,7 @@ pub async fn upload_documents_batch(
                             size_bytes,
                             content_type.clone(),
                             None, // Document type will be inferred during extraction
+                            None, // No loan tape reference in batch
                         )
                         .await
                     {

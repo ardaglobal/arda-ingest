@@ -285,3 +285,210 @@ pub struct ListLoanTapeQuery {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub offset: Option<i64>,
 }
+
+/// Correlation status tracking the lifecycle of a loan tape entry
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CorrelationStatus {
+    /// Entry uploaded but not yet correlated with documents
+    Pending,
+    /// Matching suggestions have been generated
+    PendingSuggestions,
+    /// At least one document has been confirmed for this entry
+    Confirmed,
+    /// Manually associated by user
+    ManuallyAssociated,
+}
+
+impl Default for CorrelationStatus {
+    fn default() -> Self {
+        Self::Pending
+    }
+}
+
+/// Data extracted from a single row in a loan tape CSV/Excel file
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct LoanTapeEntryData {
+    /// Custom deal/loan identifier from CSV
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub deal_id: Option<String>,
+
+    /// Borrower company name
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub borrower_name: Option<String>,
+
+    /// Lender/originator company name
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lender_name: Option<String>,
+
+    /// Investor company name
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub investor_name: Option<String>,
+
+    /// Principal amount (as string from CSV)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub principal_amount: Option<String>,
+
+    /// Outstanding balance (as string from CSV)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub outstanding_balance: Option<String>,
+
+    /// Interest rate (as string from CSV, may be in various formats)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub interest_rate: Option<String>,
+
+    /// Origination date (as string from CSV)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub origination_date: Option<String>,
+
+    /// Maturity date (as string from CSV)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub maturity_date: Option<String>,
+
+    /// Deal status
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub deal_status: Option<String>,
+
+    /// All raw CSV data for this row (field name -> value)
+    pub raw_data: serde_json::Value,
+}
+
+/// Individual loan tape entry representing a single row from uploaded loan tape
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct LoanTapeEntry {
+    /// Unique entry ID
+    pub id: Uuid,
+
+    /// Source CSV/Excel document ID
+    pub source_document_id: Uuid,
+
+    /// Row number in the source file (1-indexed)
+    pub row_number: usize,
+
+    /// User ID who uploaded this loan tape
+    pub user_id: String,
+
+    /// Loan tape record ID after creation in ARDA Credit Server
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub loan_tape_record_id: Option<Uuid>,
+
+    /// Extracted and normalized data from this row
+    pub data: LoanTapeEntryData,
+
+    /// Current correlation status
+    #[serde(default)]
+    pub correlation_status: CorrelationStatus,
+
+    /// List of document IDs associated with this entry
+    #[serde(default)]
+    pub associated_document_ids: Vec<Uuid>,
+
+    /// Number of confirmed associations
+    #[serde(default)]
+    pub confirmed_association_count: usize,
+
+    /// Timestamp when entry was created
+    pub created_at: DateTime<Utc>,
+
+    /// Timestamp when entry was last updated
+    pub updated_at: DateTime<Utc>,
+}
+
+impl LoanTapeEntry {
+    /// Create a new loan tape entry from CSV row data
+    pub fn new(
+        source_document_id: Uuid,
+        row_number: usize,
+        user_id: impl Into<String>,
+        data: LoanTapeEntryData,
+    ) -> Self {
+        let now = Utc::now();
+
+        Self {
+            id: Uuid::new_v4(),
+            source_document_id,
+            row_number,
+            user_id: user_id.into(),
+            loan_tape_record_id: None,
+            data,
+            correlation_status: CorrelationStatus::default(),
+            associated_document_ids: Vec::new(),
+            confirmed_association_count: 0,
+            created_at: now,
+            updated_at: now,
+        }
+    }
+
+    /// Associate a document with this entry
+    pub fn add_associated_document(&mut self, document_id: Uuid) {
+        if !self.associated_document_ids.contains(&document_id) {
+            self.associated_document_ids.push(document_id);
+            self.updated_at = Utc::now();
+        }
+    }
+
+    /// Remove a document association
+    pub fn remove_associated_document(&mut self, document_id: &Uuid) {
+        if let Some(pos) = self.associated_document_ids.iter().position(|id| id == document_id) {
+            self.associated_document_ids.remove(pos);
+            self.updated_at = Utc::now();
+        }
+    }
+
+    /// Update correlation status
+    pub fn update_status(&mut self, status: CorrelationStatus) {
+        self.correlation_status = status;
+        self.updated_at = Utc::now();
+    }
+
+    /// Set loan tape record ID after creation in ARDA Credit Server
+    pub fn set_loan_tape_record_id(&mut self, record_id: Uuid) {
+        self.loan_tape_record_id = Some(record_id);
+        self.updated_at = Utc::now();
+    }
+
+    /// Check if this entry has any confirmed associations
+    pub fn has_confirmed_associations(&self) -> bool {
+        self.confirmed_association_count > 0
+    }
+}
+
+/// Response containing loan tape entries
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct LoanTapeEntriesResponse {
+    /// List of entries
+    pub entries: Vec<LoanTapeEntry>,
+
+    /// Total count (before pagination)
+    pub total: usize,
+
+    /// Limit used
+    pub limit: usize,
+
+    /// Offset used
+    pub offset: usize,
+}
+
+/// Query parameters for listing loan tape entries
+#[derive(Debug, Clone, Serialize, Deserialize, Default, utoipa::IntoParams)]
+pub struct ListLoanTapeEntriesQuery {
+    /// Filter by source document ID
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_document_id: Option<Uuid>,
+
+    /// Filter by correlation status
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub correlation_status: Option<CorrelationStatus>,
+
+    /// Maximum number of entries to return
+    #[serde(default = "default_entries_limit")]
+    pub limit: usize,
+
+    /// Number of entries to skip for pagination
+    #[serde(default)]
+    pub offset: usize,
+}
+
+fn default_entries_limit() -> usize {
+    50
+}

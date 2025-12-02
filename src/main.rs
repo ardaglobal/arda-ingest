@@ -27,6 +27,10 @@ use crate::{
     routes::{
         admin::update_document_status,
         chat::{chat_with_document, generate_priority_tasks, get_embeddings, get_extraction},
+        correlation::{
+            confirm_association, create_manual_association, get_document_associations,
+            get_entry_associations, list_associations, reject_association, suggest_matches,
+        },
         deal::{confirm_deal, get_deal_preview},
         document::cancel_document,
         extraction::{confirm_extraction, skip_insertion},
@@ -34,6 +38,7 @@ use crate::{
             apply_field_mappings, confirm_document_mappings, export_training_data,
             list_field_mappings, preview_field_mappings,
         },
+        loan_tape::{get_entries_by_source, get_loan_tape_entry, list_loan_tape_entries},
         status::{get_batch_document_status, get_document_status, list_documents, list_documents_by_status},
         upload::{upload_document, upload_documents_batch},
     },
@@ -74,6 +79,16 @@ use crate::{
         routes::deal::get_extraction,
         routes::field_mapping::preview_field_mappings,
         routes::field_mapping::confirm_document_mappings,
+        routes::correlation::suggest_matches,
+        routes::correlation::confirm_association,
+        routes::correlation::reject_association,
+        routes::correlation::create_manual_association,
+        routes::correlation::list_associations,
+        routes::correlation::get_document_associations,
+        routes::correlation::get_entry_associations,
+        routes::loan_tape::get_loan_tape_entry,
+        routes::loan_tape::list_loan_tape_entries,
+        routes::loan_tape::get_entries_by_source,
         health_check,
     ),
     components(
@@ -85,6 +100,23 @@ use crate::{
             PipelineStatus,
             crate::models::progress::ProcessingProgress,
             crate::models::progress::ProcessingStep,
+            crate::models::correlation::DocumentLoanTapeAssociation,
+            crate::models::correlation::MatchingSignal,
+            crate::models::correlation::DataDifference,
+            crate::models::correlation::AssociationStatus,
+            crate::models::correlation::AssociationType,
+            crate::models::correlation::DifferenceSeverity,
+            crate::models::correlation::MatchConfidence,
+            crate::models::correlation::CreateManualAssociationRequest,
+            crate::models::correlation::GetMatchSuggestionsRequest,
+            crate::models::correlation::MatchSuggestionsResponse,
+            crate::models::correlation::DocumentMatchSuggestions,
+            crate::models::correlation::AssociationActionResponse,
+            crate::models::correlation::ListAssociationsResponse,
+            crate::models::loan_tape::LoanTapeEntry,
+            crate::models::loan_tape::LoanTapeEntryData,
+            crate::models::loan_tape::LoanTapeEntriesResponse,
+            crate::models::loan_tape::CorrelationStatus,
             crate::routes::document::CancelResponse,
             crate::routes::field_mapping::ConfirmDocumentMappingsRequest,
         )
@@ -93,6 +125,8 @@ use crate::{
         (name = "documents", description = "Document upload and status tracking"),
         (name = "deals", description = "Deal extraction and loan tape creation"),
         (name = "field-mappings", description = "Intelligent CSV field mapping for loan tapes"),
+        (name = "correlation", description = "Document-to-loan-tape correlation and matching"),
+        (name = "loan-tapes", description = "Loan tape entry management"),
         (name = "health", description = "Health check endpoints")
     ),
     info(
@@ -260,6 +294,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     .await?;
     info!("Field mapper service initialized");
 
+    // Initialize correlation service for document-to-loan-tape matching
+    let correlation_service = crate::services::correlation_service::CorrelationService::new(
+        Arc::new(document_db.clone())
+    );
+    info!("Correlation service initialized");
+
     // Create task registry for tracking background tasks
     let task_registry = crate::services::task_registry::TaskRegistry::new();
     info!("Task registry initialized");
@@ -280,6 +320,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         openrouter,
         semantic_search,
         field_mapper,
+        correlation_service,
         task_registry,
     ));
     info!("Application state initialized");
@@ -314,6 +355,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/v1/documents/confirm-mappings", post(confirm_document_mappings))
         .route("/api/v1/field-mappings", get(list_field_mappings))
         .route("/api/v1/field-mappings/export-training", get(export_training_data))
+        // Correlation routes
+        .route("/api/v1/correlations/suggest", post(suggest_matches))
+        .route("/api/v1/correlations/:id/confirm", post(confirm_association))
+        .route("/api/v1/correlations/:id/reject", post(reject_association))
+        .route("/api/v1/correlations/manual", post(create_manual_association))
+        .route("/api/v1/correlations", get(list_associations))
+        .route("/api/v1/correlations/document/:id", get(get_document_associations))
+        .route("/api/v1/correlations/loan-tape-entry/:id", get(get_entry_associations))
+        // Loan tape routes
+        .route("/api/v1/loan-tapes/entries/:id", get(get_loan_tape_entry))
+        .route("/api/v1/loan-tapes/entries", get(list_loan_tape_entries))
+        .route("/api/v1/loan-tapes/:source_document_id/entries", get(get_entries_by_source))
         .route("/health", get(health_check))
         .route("/metrics", get(metrics))
         // Swagger UI
