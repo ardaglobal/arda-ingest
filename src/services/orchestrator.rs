@@ -1,6 +1,11 @@
 use crate::{
     error::AppError,
-    models::{document_types::DocumentType, extraction::ExtractionTemplate, loan_tape::BulkCreateLoanTapeRequest, pipeline::PipelineStatus},
+    models::{
+        document_types::DocumentType,
+        extraction::ExtractionTemplate,
+        loan_tape::{BulkCreateLoanTapeRequest, LoanTapeEntry, LoanTapeEntryData},
+        pipeline::PipelineStatus,
+    },
     services::{
         arda_api::ArdaApiClient, deal_tape_parser::DealTapeParser,
         deal_tape_validator::DealTapeValidator, document_db::DocumentDbService,
@@ -364,6 +369,108 @@ impl PipelineOrchestrator {
             return;
         }
 
+        // Step 4.5: Create individual loan tape entries for correlation
+        info!("Creating loan tape entries for document {}", document_id);
+        let mut loan_tape_entries = Vec::new();
+
+        for sheet in &parsed.sheets {
+            for (row_idx, row) in sheet.rows.iter().enumerate() {
+                // Create entry data from the CSV row
+                let entry_data = LoanTapeEntryData {
+                    deal_id: row.get("Deal ID")
+                        .or_else(|| row.get("Loan ID"))
+                        .or_else(|| row.get("deal_id"))
+                        .or_else(|| row.get("loan_id"))
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty()),
+
+                    borrower_name: row.get("Borrower")
+                        .or_else(|| row.get("Borrower Name"))
+                        .or_else(|| row.get("borrower"))
+                        .or_else(|| row.get("borrower_name"))
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty()),
+
+                    lender_name: row.get("Originator")
+                        .or_else(|| row.get("Originator Name"))
+                        .or_else(|| row.get("Lender"))
+                        .or_else(|| row.get("Lender Name"))
+                        .or_else(|| row.get("originator_name"))
+                        .or_else(|| row.get("lender_name"))
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty()),
+
+                    investor_name: row.get("Investor")
+                        .or_else(|| row.get("Investor Name"))
+                        .or_else(|| row.get("investor_name"))
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty()),
+
+                    principal_amount: row.get("Principal Amount")
+                        .or_else(|| row.get("Loan Amount"))
+                        .or_else(|| row.get("Amount"))
+                        .or_else(|| row.get("principal_amount"))
+                        .or_else(|| row.get("loan_amount"))
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty()),
+
+                    outstanding_balance: row.get("Outstanding Balance")
+                        .or_else(|| row.get("Current Balance"))
+                        .or_else(|| row.get("outstanding_balance"))
+                        .or_else(|| row.get("current_balance"))
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty()),
+
+                    interest_rate: row.get("Interest Rate")
+                        .or_else(|| row.get("Rate"))
+                        .or_else(|| row.get("interest_rate"))
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty()),
+
+                    origination_date: row.get("Origination Date")
+                        .or_else(|| row.get("Date Originated"))
+                        .or_else(|| row.get("originated_at"))
+                        .or_else(|| row.get("origination_date"))
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty()),
+
+                    maturity_date: row.get("Maturity Date")
+                        .or_else(|| row.get("Due Date"))
+                        .or_else(|| row.get("maturity_date"))
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty()),
+
+                    deal_status: row.get("Deal Status")
+                        .or_else(|| row.get("Status"))
+                        .or_else(|| row.get("deal_status"))
+                        .or_else(|| row.get("loan_status"))
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty()),
+
+                    raw_data: serde_json::to_value(row).unwrap_or(serde_json::Value::Object(serde_json::Map::new())),
+                };
+
+                // Create the entry (row_number is 1-indexed)
+                let entry = LoanTapeEntry::new(
+                    document_id,
+                    row_idx + 1,
+                    &user_id,
+                    entry_data,
+                );
+
+                // Store in database
+                if let Err(e) = self.document_db.create_loan_tape_entry(&entry).await {
+                    error!("Failed to create loan tape entry {}: {}", entry.id, e);
+                    // Continue processing other entries even if one fails
+                } else {
+                    debug!("Created loan tape entry: {}", entry.id);
+                    loan_tape_entries.push(entry);
+                }
+            }
+        }
+
+        info!("Successfully created {} loan tape entries for document {}", loan_tape_entries.len(), document_id);
+
         // Step 5: Transform parsed data to loan tape requests (company names extracted from CSV)
         let loan_tape_requests = match LoanTapeTransformer::transform(&parsed) {
             Ok(requests) => {
@@ -404,6 +511,25 @@ impl PipelineOrchestrator {
                     response.created_count,
                     document_id
                 );
+
+                // Update loan tape entries with record IDs from ARDA response
+                if response.records.len() == loan_tape_entries.len() {
+                    info!("Updating {} loan tape entries with record IDs", loan_tape_entries.len());
+                    for (mut entry, record) in loan_tape_entries.into_iter().zip(response.records.iter()) {
+                        entry.set_loan_tape_record_id(record.loan_id);
+                        if let Err(e) = self.document_db.update_loan_tape_entry(&entry).await {
+                            error!("Failed to update loan tape entry {} with record ID: {}", entry.id, e);
+                        } else {
+                            debug!("Updated entry {} with loan_tape_record_id {}", entry.id, record.loan_id);
+                        }
+                    }
+                } else {
+                    warn!(
+                        "Mismatch in loan tape entry count: created {} entries but got {} records from API",
+                        loan_tape_entries.len(),
+                        response.records.len()
+                    );
+                }
 
                 // Update document status to completed
                 if let Err(db_err) = self

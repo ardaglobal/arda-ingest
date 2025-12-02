@@ -2,8 +2,10 @@ use crate::{
     config::SurrealDbConfig,
     error::AppError,
     models::{
+        correlation::{AssociationStatus, DocumentLoanTapeAssociation, ListAssociationsQuery},
         embedding::EmbeddingChunk,
         extraction::ExtractionResult,
+        loan_tape::{CorrelationStatus, ListLoanTapeEntriesQuery, LoanTapeEntry},
         pipeline::{OcrMetadata, OcrResult, PipelineStatus},
     },
 };
@@ -77,6 +79,11 @@ pub struct DocumentRecord {
 
     /// Loan tape ID (if deal was confirmed and created)
     pub loan_tape_id: Option<String>,
+
+    /// Source loan tape document ID (for correlation matching)
+    /// This references the CSV/Excel document that contains the loan tape entries
+    /// that this document should be matched against
+    pub source_loan_tape_document_id: Option<String>,
 
     /// Detailed processing progress information
     pub progress: Option<serde_json::Value>,
@@ -160,12 +167,16 @@ impl DocumentDbService {
         size_bytes: u64,
         content_type: String,
         document_type: Option<String>,
+        source_loan_tape_document_id: Option<String>,
     ) -> Result<(), AppError> {
         let now = Utc::now();
 
         info!("Creating document record in database: {}", id);
         info!("S3 URL: {}", s3_url);
         info!("Document uploaded by user: {} ({})", user_email, user_id);
+        if let Some(ref loan_tape_id) = source_loan_tape_document_id {
+            info!("Document will be matched against loan tape: {}", loan_tape_id);
+        }
 
         // Create as JSON object - json! macro handles enum serialization correctly
         let record_json = serde_json::json!({
@@ -182,6 +193,7 @@ impl DocumentDbService {
             "ocr_text": null,
             "ocr_metadata": null,
             "extraction_results": null,
+            "source_loan_tape_document_id": source_loan_tape_document_id,
             "error_message": null,
             "retry_count": 0,
             "created_at": now.to_rfc3339(),
@@ -430,6 +442,7 @@ impl DocumentDbService {
             deal_tape_data: Option<serde_json::Value>,
             deal_extraction: Option<serde_json::Value>,
             loan_tape_id: Option<String>,
+            source_loan_tape_document_id: Option<String>,
             progress: Option<serde_json::Value>,
             error_message: Option<String>,
             retry_count: u32,
@@ -471,6 +484,7 @@ impl DocumentDbService {
             deal_tape_data: r.deal_tape_data.clone(),
             deal_extraction: r.deal_extraction.clone(),
             loan_tape_id: r.loan_tape_id.clone(),
+            source_loan_tape_document_id: r.source_loan_tape_document_id.clone(),
             progress: r.progress.clone(),
             error_message: r.error_message.clone(),
             retry_count: r.retry_count,
@@ -542,6 +556,7 @@ impl DocumentDbService {
             deal_tape_data: Option<serde_json::Value>,
             deal_extraction: Option<serde_json::Value>,
             loan_tape_id: Option<String>,
+            source_loan_tape_document_id: Option<String>,
             progress: Option<serde_json::Value>,
             error_message: Option<String>,
             retry_count: u32,
@@ -599,6 +614,7 @@ impl DocumentDbService {
                 deal_tape_data: r.deal_tape_data,
                 deal_extraction: r.deal_extraction,
                 loan_tape_id: r.loan_tape_id,
+                source_loan_tape_document_id: r.source_loan_tape_document_id,
                 progress: r.progress,
                 error_message: r.error_message,
                 retry_count: r.retry_count,
@@ -937,6 +953,7 @@ impl DocumentDbService {
             deal_tape_data: Option<serde_json::Value>,
             deal_extraction: Option<serde_json::Value>,
             loan_tape_id: Option<String>,
+            source_loan_tape_document_id: Option<String>,
             progress: Option<serde_json::Value>,
             error_message: Option<String>,
             retry_count: u32,
@@ -984,6 +1001,7 @@ impl DocumentDbService {
                 deal_tape_data: r.deal_tape_data,
                 deal_extraction: r.deal_extraction,
                 loan_tape_id: r.loan_tape_id,
+                source_loan_tape_document_id: r.source_loan_tape_document_id,
                 progress: r.progress,
                 error_message: r.error_message,
                 retry_count: r.retry_count,
@@ -1068,6 +1086,333 @@ impl DocumentDbService {
             })?;
 
         info!("Successfully deleted document record: {}", id);
+        Ok(())
+    }
+
+    // ========================================
+    // Loan Tape Entry Methods
+    // ========================================
+
+    /// Create a loan tape entry in the database
+    pub async fn create_loan_tape_entry(&self, entry: &LoanTapeEntry) -> Result<(), AppError> {
+        debug!("Creating loan tape entry: {}", entry.id);
+
+        let entry_json = serde_json::to_value(entry).map_err(|e| {
+            error!("Failed to serialize loan tape entry: {}", e);
+            AppError::InternalError(format!("Failed to serialize loan tape entry: {}", e))
+        })?;
+
+        self.db
+            .query("CREATE type::thing('loan_tape_entries', $id) CONTENT $entry")
+            .bind(("id", entry.id.to_string()))
+            .bind(("entry", entry_json))
+            .await
+            .map_err(|e| {
+                error!("Failed to create loan tape entry: {}", e);
+                AppError::InternalError(format!("Database insert failed: {}", e))
+            })?;
+
+        info!("Created loan tape entry: {}", entry.id);
+        Ok(())
+    }
+
+    /// Get a loan tape entry by ID
+    pub async fn get_loan_tape_entry(&self, id: &Uuid) -> Result<Option<LoanTapeEntry>, AppError> {
+        debug!("Fetching loan tape entry: {}", id);
+
+        let mut result = self
+            .db
+            .query("SELECT * FROM type::thing('loan_tape_entries', $id)")
+            .bind(("id", id.to_string()))
+            .await
+            .map_err(|e| {
+                error!("Failed to fetch loan tape entry: {}", e);
+                AppError::InternalError(format!("Database query failed: {}", e))
+            })?;
+
+        let entry: Option<LoanTapeEntry> = result.take(0).map_err(|e| {
+            error!("Failed to deserialize loan tape entry: {}", e);
+            AppError::InternalError(format!("Failed to deserialize loan tape entry: {}", e))
+        })?;
+        Ok(entry)
+    }
+
+    /// List loan tape entries with filters and pagination
+    pub async fn list_loan_tape_entries(
+        &self,
+        user_id: &str,
+        query: &ListLoanTapeEntriesQuery,
+    ) -> Result<(Vec<LoanTapeEntry>, usize), AppError> {
+        debug!("Listing loan tape entries for user {} with filters: {:?}", user_id, query);
+
+        let mut sql = String::from("SELECT * FROM loan_tape_entries WHERE user_id = $user_id");
+        let mut bindings = vec![("user_id", user_id.to_string())];
+
+        if let Some(source_doc_id) = &query.source_document_id {
+            sql.push_str(" AND source_document_id = $source_document_id");
+            bindings.push(("source_document_id", source_doc_id.to_string()));
+        }
+
+        if let Some(status) = &query.correlation_status {
+            let status_str = match status {
+                CorrelationStatus::Pending => "pending",
+                CorrelationStatus::PendingSuggestions => "pending_suggestions",
+                CorrelationStatus::Confirmed => "confirmed",
+                CorrelationStatus::ManuallyAssociated => "manually_associated",
+            };
+            sql.push_str(" AND correlation_status = $status");
+            bindings.push(("status", status_str.to_string()));
+        }
+
+        sql.push_str(" ORDER BY created_at DESC");
+        sql.push_str(&format!(" LIMIT {} START {}", query.limit, query.offset));
+
+        let mut query_builder = self.db.query(&sql);
+        for (key, value) in bindings {
+            query_builder = query_builder.bind((key, value));
+        }
+
+        let mut result = query_builder.await.map_err(|e| {
+            error!("Failed to list loan tape entries: {}", e);
+            AppError::InternalError(format!("Database query failed: {}", e))
+        })?;
+
+        let entries: Vec<LoanTapeEntry> = result.take(0).unwrap_or_default();
+        let total = entries.len(); // For now, return count of results
+
+        info!("Found {} loan tape entries for user {}", entries.len(), user_id);
+        Ok((entries, total))
+    }
+
+    /// Update a loan tape entry
+    pub async fn update_loan_tape_entry(&self, entry: &LoanTapeEntry) -> Result<(), AppError> {
+        debug!("Updating loan tape entry: {}", entry.id);
+
+        let entry_json = serde_json::to_value(entry).map_err(|e| {
+            error!("Failed to serialize loan tape entry: {}", e);
+            AppError::InternalError(format!("Failed to serialize loan tape entry: {}", e))
+        })?;
+
+        self.db
+            .query("UPDATE type::thing('loan_tape_entries', $id) CONTENT $entry")
+            .bind(("id", entry.id.to_string()))
+            .bind(("entry", entry_json))
+            .await
+            .map_err(|e| {
+                error!("Failed to update loan tape entry: {}", e);
+                AppError::InternalError(format!("Database update failed: {}", e))
+            })?;
+
+        info!("Updated loan tape entry: {}", entry.id);
+        Ok(())
+    }
+
+    /// Get all loan tape entries for a source document
+    pub async fn get_loan_tape_entries_by_source(
+        &self,
+        source_document_id: &Uuid,
+    ) -> Result<Vec<LoanTapeEntry>, AppError> {
+        debug!("Fetching loan tape entries for source document: {}", source_document_id);
+
+        let mut result = self
+            .db
+            .query("SELECT * FROM loan_tape_entries WHERE source_document_id = $source_document_id ORDER BY row_number ASC")
+            .bind(("source_document_id", source_document_id.to_string()))
+            .await
+            .map_err(|e| {
+                error!("Failed to fetch loan tape entries by source: {}", e);
+                AppError::InternalError(format!("Database query failed: {}", e))
+            })?;
+
+        let entries: Vec<LoanTapeEntry> = result.take(0).unwrap_or_default();
+        info!("Found {} entries for source document {}", entries.len(), source_document_id);
+        Ok(entries)
+    }
+
+    // ========================================
+    // Document-Loan Tape Association Methods
+    // ========================================
+
+    /// Create a document-loan tape association
+    pub async fn create_association(&self, association: &DocumentLoanTapeAssociation) -> Result<(), AppError> {
+        debug!("Creating association: {}", association.id);
+
+        let association_json = serde_json::to_value(association).map_err(|e| {
+            error!("Failed to serialize association: {}", e);
+            AppError::InternalError(format!("Failed to serialize association: {}", e))
+        })?;
+
+        self.db
+            .query("CREATE type::thing('document_loan_tape_associations', $id) CONTENT $association")
+            .bind(("id", association.id.to_string()))
+            .bind(("association", association_json))
+            .await
+            .map_err(|e| {
+                error!("Failed to create association: {}", e);
+                AppError::InternalError(format!("Database insert failed: {}", e))
+            })?;
+
+        info!("Created association: {}", association.id);
+        Ok(())
+    }
+
+    /// Get an association by ID
+    pub async fn get_association(
+        &self,
+        id: &Uuid,
+    ) -> Result<Option<DocumentLoanTapeAssociation>, AppError> {
+        debug!("Fetching association: {}", id);
+
+        let mut result = self
+            .db
+            .query("SELECT * FROM type::thing('document_loan_tape_associations', $id)")
+            .bind(("id", id.to_string()))
+            .await
+            .map_err(|e| {
+                error!("Failed to fetch association: {}", e);
+                AppError::InternalError(format!("Database query failed: {}", e))
+            })?;
+
+        let association: Option<DocumentLoanTapeAssociation> = result.take(0).map_err(|e| {
+            error!("Failed to deserialize association: {}", e);
+            AppError::InternalError(format!("Failed to deserialize association: {}", e))
+        })?;
+        Ok(association)
+    }
+
+    /// Update an association
+    pub async fn update_association(&self, association: &DocumentLoanTapeAssociation) -> Result<(), AppError> {
+        debug!("Updating association: {}", association.id);
+
+        let association_json = serde_json::to_value(association).map_err(|e| {
+            error!("Failed to serialize association: {}", e);
+            AppError::InternalError(format!("Failed to serialize association: {}", e))
+        })?;
+
+        self.db
+            .query("UPDATE type::thing('document_loan_tape_associations', $id) CONTENT $association")
+            .bind(("id", association.id.to_string()))
+            .bind(("association", association_json))
+            .await
+            .map_err(|e| {
+                error!("Failed to update association: {}", e);
+                AppError::InternalError(format!("Database update failed: {}", e))
+            })?;
+
+        info!("Updated association: {}", association.id);
+        Ok(())
+    }
+
+    /// List associations with filters and pagination
+    pub async fn list_associations(
+        &self,
+        user_id: &str,
+        query: &ListAssociationsQuery,
+    ) -> Result<(Vec<DocumentLoanTapeAssociation>, usize), AppError> {
+        debug!("Listing associations for user {} with filters: {:?}", user_id, query);
+
+        let mut sql = String::from("SELECT * FROM document_loan_tape_associations WHERE user_id = $user_id");
+        let mut bindings = vec![("user_id", user_id.to_string())];
+
+        if let Some(doc_id) = &query.document_id {
+            sql.push_str(" AND document_id = $document_id");
+            bindings.push(("document_id", doc_id.to_string()));
+        }
+
+        if let Some(entry_id) = &query.loan_tape_entry_id {
+            sql.push_str(" AND loan_tape_entry_id = $loan_tape_entry_id");
+            bindings.push(("loan_tape_entry_id", entry_id.to_string()));
+        }
+
+        if let Some(status) = &query.status {
+            let status_str = match status {
+                AssociationStatus::Suggested => "suggested",
+                AssociationStatus::Confirmed => "confirmed",
+                AssociationStatus::Rejected => "rejected",
+                AssociationStatus::ManuallyCreated => "manually_created",
+            };
+            sql.push_str(" AND status = $status");
+            bindings.push(("status", status_str.to_string()));
+        }
+
+        sql.push_str(" ORDER BY created_at DESC");
+        sql.push_str(&format!(" LIMIT {} START {}", query.limit, query.offset));
+
+        let mut query_builder = self.db.query(&sql);
+        for (key, value) in bindings {
+            query_builder = query_builder.bind((key, value));
+        }
+
+        let mut result = query_builder.await.map_err(|e| {
+            error!("Failed to list associations: {}", e);
+            AppError::InternalError(format!("Database query failed: {}", e))
+        })?;
+
+        let associations: Vec<DocumentLoanTapeAssociation> = result.take(0).unwrap_or_default();
+        let total = associations.len(); // For now, return count of results
+
+        info!("Found {} associations for user {}", associations.len(), user_id);
+        Ok((associations, total))
+    }
+
+    /// Get all associations for a document
+    pub async fn get_associations_by_document(
+        &self,
+        document_id: &Uuid,
+    ) -> Result<Vec<DocumentLoanTapeAssociation>, AppError> {
+        debug!("Fetching associations for document: {}", document_id);
+
+        let mut result = self
+            .db
+            .query("SELECT * FROM document_loan_tape_associations WHERE document_id = $document_id ORDER BY confidence_score DESC")
+            .bind(("document_id", document_id.to_string()))
+            .await
+            .map_err(|e| {
+                error!("Failed to fetch associations by document: {}", e);
+                AppError::InternalError(format!("Database query failed: {}", e))
+            })?;
+
+        let associations: Vec<DocumentLoanTapeAssociation> = result.take(0).unwrap_or_default();
+        info!("Found {} associations for document {}", associations.len(), document_id);
+        Ok(associations)
+    }
+
+    /// Get all associations for a loan tape entry
+    pub async fn get_associations_by_entry(
+        &self,
+        loan_tape_entry_id: &Uuid,
+    ) -> Result<Vec<DocumentLoanTapeAssociation>, AppError> {
+        debug!("Fetching associations for loan tape entry: {}", loan_tape_entry_id);
+
+        let mut result = self
+            .db
+            .query("SELECT * FROM document_loan_tape_associations WHERE loan_tape_entry_id = $loan_tape_entry_id ORDER BY confidence_score DESC")
+            .bind(("loan_tape_entry_id", loan_tape_entry_id.to_string()))
+            .await
+            .map_err(|e| {
+                error!("Failed to fetch associations by entry: {}", e);
+                AppError::InternalError(format!("Database query failed: {}", e))
+            })?;
+
+        let associations: Vec<DocumentLoanTapeAssociation> = result.take(0).unwrap_or_default();
+        info!("Found {} associations for entry {}", associations.len(), loan_tape_entry_id);
+        Ok(associations)
+    }
+
+    /// Delete an association
+    pub async fn delete_association(&self, id: &Uuid) -> Result<(), AppError> {
+        debug!("Deleting association: {}", id);
+
+        self.db
+            .query("DELETE type::thing('document_loan_tape_associations', $id)")
+            .bind(("id", id.to_string()))
+            .await
+            .map_err(|e| {
+                error!("Failed to delete association: {}", e);
+                AppError::InternalError(format!("Database delete failed: {}", e))
+            })?;
+
+        info!("Deleted association: {}", id);
         Ok(())
     }
 }

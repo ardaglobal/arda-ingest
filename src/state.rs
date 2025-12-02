@@ -2,9 +2,10 @@ use crate::{
     config::Config,
     services::{
         arda_api::ArdaApiClient, batch_processor::BatchProcessor, company_service::CompanyService,
-        deal_transformer::DealTransformer, document_db::DocumentDbService,
-        field_mapper::FieldMapperService, modal_embedding::ModalEmbeddingClient,
-        modal_extract::ModalExtractClient, modal_ocr::ModalOcrClient, openrouter::OpenRouterClient,
+        correlation_service::CorrelationService, deal_transformer::DealTransformer,
+        document_db::DocumentDbService, field_mapper::FieldMapperService,
+        modal_embedding::ModalEmbeddingClient, modal_extract::ModalExtractClient,
+        modal_ocr::ModalOcrClient, openrouter::OpenRouterClient,
         orchestrator::PipelineOrchestrator, s3::S3Service, semantic_search::SemanticSearchService,
         task_registry::TaskRegistry,
     },
@@ -58,6 +59,9 @@ pub struct AppState {
     /// Field mapping service for intelligent CSV column mapping
     pub field_mapper: FieldMapperService,
 
+    /// Correlation service for matching documents to loan tape entries
+    pub correlation_service: CorrelationService,
+
     /// Task registry for tracking and canceling background processing tasks
     pub task_registry: TaskRegistry,
 }
@@ -79,6 +83,7 @@ impl AppState {
         openrouter: OpenRouterClient,
         semantic_search: SemanticSearchService,
         field_mapper: FieldMapperService,
+        correlation_service: CorrelationService,
         task_registry: TaskRegistry,
     ) -> Self {
         Self {
@@ -96,6 +101,7 @@ impl AppState {
             openrouter,
             semantic_search,
             field_mapper,
+            correlation_service,
             task_registry,
         }
     }
