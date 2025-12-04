@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use crate::{
     config::Config,
     services::{
@@ -7,7 +9,7 @@ use crate::{
         modal_embedding::ModalEmbeddingClient, modal_extract::ModalExtractClient,
         modal_ocr::ModalOcrClient, openrouter::OpenRouterClient,
         orchestrator::PipelineOrchestrator, s3::S3Service, semantic_search::SemanticSearchService,
-        task_registry::TaskRegistry,
+        surrealdb_taxonomy::SurrealDbTaxonomyService, task_registry::TaskRegistry,
     },
 };
 
@@ -64,6 +66,9 @@ pub struct AppState {
 
     /// Task registry for tracking and canceling background processing tasks
     pub task_registry: TaskRegistry,
+
+    /// SurrealDB taxonomy service for querying covenant and taxonomy data
+    pub taxonomy_service: Arc<SurrealDbTaxonomyService>,
 }
 
 impl AppState {
@@ -85,6 +90,7 @@ impl AppState {
         field_mapper: FieldMapperService,
         correlation_service: CorrelationService,
         task_registry: TaskRegistry,
+        taxonomy_service: Arc<SurrealDbTaxonomyService>,
     ) -> Self {
         Self {
             config,
@@ -103,6 +109,7 @@ impl AppState {
             field_mapper,
             correlation_service,
             task_registry,
+            taxonomy_service,
         }
     }
 }

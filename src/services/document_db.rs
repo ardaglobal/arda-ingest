@@ -1415,4 +1415,187 @@ impl DocumentDbService {
         info!("Deleted association: {}", id);
         Ok(())
     }
+
+    /// Query covenants from documents with filtering and pagination
+    ///
+    /// Extracts covenants from the extraction_results field of documents in the documents table.
+    /// Supports filtering by document_id, covenant_type, subtype, test_frequency, and full-text search.
+    ///
+    /// # Arguments
+    /// * `query` - CovenantQuery struct with all filter parameters
+    ///
+    /// # Returns
+    /// Tuple of (filtered covenant Vec, total count before pagination)
+    pub async fn query_covenants_filtered(
+        &self,
+        query: &crate::models::covenant_query::CovenantQuery,
+    ) -> Result<(Vec<serde_json::Value>, usize), AppError> {
+        info!("Querying covenants from documents table with filters: {:?}", query);
+
+        // Build the SurrealDB query - use meta::id() to get just the string ID
+        let query_str = if let Some(ref _doc_id) = query.document_id {
+            "SELECT meta::id(id) as doc_id, extraction_results FROM documents WHERE id = type::thing('documents', $doc_id) AND extraction_results IS NOT NONE"
+        } else {
+            "SELECT meta::id(id) as doc_id, extraction_results FROM documents WHERE extraction_results IS NOT NONE"
+        };
+
+        let mut result = if let Some(ref doc_id) = query.document_id {
+            self.db
+                .query(query_str)
+                .bind(("doc_id", doc_id.clone()))
+                .await
+        } else {
+            self.db.query(query_str).await
+        }
+        .map_err(|e| {
+            error!("Failed to query documents for covenants: {}", e);
+            AppError::InternalError(format!("Covenant query failed: {}", e))
+        })?;
+
+        #[derive(Deserialize)]
+        struct DocumentCovenantResult {
+            doc_id: String,
+            extraction_results: Option<Vec<ExtractionResult>>,
+        }
+
+        let documents: Vec<DocumentCovenantResult> = result.take(0).map_err(|e| {
+            error!("Failed to parse covenant query results: {}", e);
+            AppError::InternalError(format!("SurrealDB result parsing failed: {}", e))
+        })?;
+
+        // Extract and flatten covenants from all documents and extraction results
+        let mut all_covenants = Vec::new();
+
+        for doc in documents {
+            let document_id = doc.doc_id;
+
+            if let Some(extraction_results) = doc.extraction_results {
+                for extraction_result in extraction_results {
+                    // Check covenants in the main extraction object
+                    for covenant in &extraction_result.extraction.covenants {
+                        let mut covenant_json = serde_json::to_value(covenant).map_err(|e| {
+                            error!("Failed to serialize covenant: {}", e);
+                            AppError::InternalError(format!("Covenant serialization failed: {}", e))
+                        })?;
+
+                        if let Some(obj) = covenant_json.as_object_mut() {
+                            obj.insert("source_document_id".to_string(), serde_json::json!(document_id.clone()));
+                        }
+
+                        all_covenants.push(covenant_json);
+                    }
+
+                    // Also check covenants in additional_fields
+                    if let Some(additional_fields_covenants) = extraction_result.extraction.additional_fields
+                        .get("covenants")
+                        .and_then(|v| v.as_array())
+                    {
+                        for covenant in additional_fields_covenants {
+                            let mut covenant_json = covenant.clone();
+
+                            if let Some(obj) = covenant_json.as_object_mut() {
+                                obj.insert("source_document_id".to_string(), serde_json::json!(document_id.clone()));
+                            }
+
+                            all_covenants.push(covenant_json);
+                        }
+                    }
+                }
+            }
+        }
+
+        info!("Extracted {} total covenants from documents", all_covenants.len());
+
+        // Apply filters
+        let mut filtered = all_covenants;
+
+        // Filter by covenant_type (case-insensitive)
+        if let Some(ref type_filter) = query.covenant_type {
+            let type_lower = type_filter.to_lowercase();
+            filtered.retain(|covenant| {
+                if let Some(cov_type) = covenant.get("covenant_type").and_then(|v| v.as_str()) {
+                    cov_type.to_lowercase() == type_lower
+                } else {
+                    false
+                }
+            });
+        }
+
+        // Filter by subtype (case-insensitive exact match)
+        if let Some(ref subtype_filter) = query.subtype {
+            let subtype_lower = subtype_filter.to_lowercase();
+            filtered.retain(|covenant| {
+                if let Some(subtype) = covenant.get("subtype").and_then(|v| v.as_str()) {
+                    subtype.to_lowercase() == subtype_lower
+                } else {
+                    false
+                }
+            });
+        }
+
+        // Filter by test_frequency (case-insensitive exact match)
+        if let Some(ref frequency_filter) = query.test_frequency {
+            let frequency_lower = frequency_filter.to_lowercase();
+            filtered.retain(|covenant| {
+                if let Some(frequency) = covenant.get("test_frequency").and_then(|v| v.as_str()) {
+                    frequency.to_lowercase() == frequency_lower
+                } else {
+                    false
+                }
+            });
+        }
+
+        // Full-text search (case-insensitive substring match in definition, subtype, requirements)
+        if let Some(ref search_term) = query.search {
+            let search_lower = search_term.to_lowercase();
+            filtered.retain(|covenant| {
+                // Search in definition
+                if let Some(definition) = covenant.get("definition").and_then(|v| v.as_str()) {
+                    if definition.to_lowercase().contains(&search_lower) {
+                        return true;
+                    }
+                }
+
+                // Search in subtype
+                if let Some(subtype) = covenant.get("subtype").and_then(|v| v.as_str()) {
+                    if subtype.to_lowercase().contains(&search_lower) {
+                        return true;
+                    }
+                }
+
+                // Search in requirements (serialize JSON to string)
+                if let Some(requirements) = covenant.get("requirements") {
+                    let req_str = requirements.to_string().to_lowercase();
+                    if req_str.contains(&search_lower) {
+                        return true;
+                    }
+                }
+
+                false
+            });
+        }
+
+        // Calculate total count before pagination
+        let total_count = filtered.len();
+
+        // Apply pagination
+        let paginated = filtered
+            .into_iter()
+            .skip(query.offset)
+            .take(query.limit)
+            .collect::<Vec<_>>();
+
+        info!(
+            "Retrieved {} covenants (total: {}) with filters: document_id={:?}, type={:?}, subtype={:?}, frequency={:?}, search={:?}",
+            paginated.len(),
+            total_count,
+            query.document_id,
+            query.covenant_type,
+            query.subtype,
+            query.test_frequency,
+            query.search
+        );
+
+        Ok((paginated, total_count))
+    }
 }
