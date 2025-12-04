@@ -4,7 +4,7 @@ use uuid::Uuid;
 
 /// Request to create a single loan tape record
 /// Updated to use company names instead of UUIDs (server-side resolution)
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct CreateLoanTapeRequest {
     /// Originating company name (server will resolve to UUID or create company)
     pub originator_name: String,
@@ -233,8 +233,12 @@ pub struct LoanTapeResponse {
 
 /// Request to create multiple loan tape records in bulk
 /// Updated to include user_id for company validation and auto-creation
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct BulkCreateLoanTapeRequest {
+    /// Document ID from ingestion service (references the uploaded loan tape CSV/Excel)
+    /// This allows ARDA Credit Server to link all records back to the original uploaded file
+    pub document_id: Uuid,
+
     /// User ID for validation and company association
     /// The user must be a member of the consistent company (originator or investor)
     pub user_id: String,
@@ -244,7 +248,7 @@ pub struct BulkCreateLoanTapeRequest {
 }
 
 /// Bulk create response
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct BulkLoanTapeResponse {
     pub success: bool,
     pub created_count: usize,

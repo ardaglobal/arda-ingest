@@ -336,7 +336,12 @@ impl ArdaApiClient {
         &self,
         request: BulkCreateLoanTapeRequest,
     ) -> Result<BulkLoanTapeResponse, AppError> {
-        info!("Creating {} loan tape records in bulk", request.records.len());
+        info!("Creating {} loan tape records in bulk for document {}", request.records.len(), request.document_id);
+
+        // Debug: Log the complete bulk request JSON
+        if let Ok(json_str) = serde_json::to_string_pretty(&request) {
+            debug!("Complete bulk request JSON:\n{}", json_str);
+        }
 
         let url = self.build_loan_tape_url("/bulk");
         let response = self

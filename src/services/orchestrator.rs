@@ -475,8 +475,9 @@ impl PipelineOrchestrator {
         let loan_tape_requests = match LoanTapeTransformer::transform(&parsed) {
             Ok(requests) => {
                 info!(
-                    "Successfully transformed {} loan tape records",
-                    requests.len()
+                    "Successfully transformed {} loan tape records for document ID {}",
+                    requests.len(),
+                    document_id
                 );
                 requests
             }
@@ -499,7 +500,9 @@ impl PipelineOrchestrator {
 
         // Step 6: Send to ARDA Credit Server loan tape endpoint
         // The server will auto-detect the consistent party and validate user membership
+        // document_id is at the bulk request level (not per-record) since all records come from the same document
         let bulk_request = BulkCreateLoanTapeRequest {
+            document_id,
             user_id,
             records: loan_tape_requests,
         };

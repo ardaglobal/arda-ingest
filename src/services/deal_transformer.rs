@@ -26,6 +26,7 @@ impl DealTransformer {
     pub async fn transform(
         &self,
         extraction: &DealExtractionResult,
+        document_id: Uuid,
         _originator_id_override: Option<Uuid>,
         _investor_id_override: Option<Uuid>,
         _auto_create_companies: bool,
