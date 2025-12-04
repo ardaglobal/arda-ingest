@@ -1,6 +1,7 @@
 pub mod admin;
 pub mod chat;
 pub mod correlation;
+pub mod covenant;
 pub mod deal;
 pub mod document;
 pub mod extraction;

@@ -177,6 +177,7 @@ impl DealTransformer {
             credit_score,
             proof_included: None,
             state_transition_hash: None,
+            document_id: Some(document_id),
         };
 
         Ok((request, warnings))

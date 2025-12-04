@@ -94,6 +94,11 @@ pub struct CreateLoanTapeRequest {
     /// Blockchain transaction hash for state transitions
     #[serde(skip_serializing_if = "Option::is_none")]
     pub state_transition_hash: Option<String>,
+
+    /// Source document ID from ingestion service (links deal to original document)
+    /// This allows ARDA Credit Server to track which document the deal was extracted from
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub document_id: Option<Uuid>,
 }
 
 /// Complete loan tape record response with all computed and joined data

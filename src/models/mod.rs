@@ -1,5 +1,6 @@
 pub mod correlation;
 pub mod covenant;
+pub mod covenant_query;
 pub mod deal_extraction;
 pub mod document;
 pub mod document_types;

@@ -89,6 +89,8 @@ use crate::{
         routes::loan_tape::get_loan_tape_entry,
         routes::loan_tape::list_loan_tape_entries,
         routes::loan_tape::get_entries_by_source,
+        routes::covenant::list_covenants,
+        routes::covenant::list_document_covenants,
         health_check,
     ),
     components(
@@ -117,6 +119,7 @@ use crate::{
             crate::models::loan_tape::LoanTapeEntryData,
             crate::models::loan_tape::LoanTapeEntriesResponse,
             crate::models::loan_tape::CorrelationStatus,
+            crate::models::covenant_query::CovenantQueryResponse,
             crate::routes::document::CancelResponse,
             crate::routes::field_mapping::ConfirmDocumentMappingsRequest,
         )
@@ -127,6 +130,7 @@ use crate::{
         (name = "field-mappings", description = "Intelligent CSV field mapping for loan tapes"),
         (name = "correlation", description = "Document-to-loan-tape correlation and matching"),
         (name = "loan-tapes", description = "Loan tape entry management"),
+        (name = "covenants", description = "Covenant query and filtering"),
         (name = "health", description = "Health check endpoints")
     ),
     info(
@@ -182,6 +186,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Initialize document database service
     let document_db = DocumentDbService::new(config.surrealdb_docs.clone()).await?;
     info!("Document database service initialized");
+
+    // Initialize SurrealDB taxonomy service for covenant queries
+    let taxonomy_service = Arc::new(
+        crate::services::surrealdb_taxonomy::SurrealDbTaxonomyService::new(
+            config.surrealdb.clone(),
+        )
+        .await?,
+    );
+    info!("SurrealDB taxonomy service initialized");
 
     // Initialize Modal OCR client
     let modal_ocr = ModalOcrClient::new(config.modal.clone());
@@ -322,6 +335,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         field_mapper,
         correlation_service,
         task_registry,
+        taxonomy_service,
     ));
     info!("Application state initialized");
 
@@ -367,6 +381,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/v1/loan-tapes/entries/:id", get(get_loan_tape_entry))
         .route("/api/v1/loan-tapes/entries", get(list_loan_tape_entries))
         .route("/api/v1/loan-tapes/:source_document_id/entries", get(get_entries_by_source))
+        // Covenant routes
+        .route("/api/v1/covenants", get(routes::covenant::list_covenants))
+        .route("/api/v1/documents/:id/covenants", get(routes::covenant::list_document_covenants))
         .route("/health", get(health_check))
         .route("/metrics", get(metrics))
         // Swagger UI

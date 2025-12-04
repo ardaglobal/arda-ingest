@@ -349,6 +349,7 @@ impl LoanTapeTransformer {
             credit_score,
             proof_included,
             state_transition_hash,
+            document_id: None, // Set at bulk request level for CSV uploads
         })
     }
 }

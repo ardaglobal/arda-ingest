@@ -424,6 +424,111 @@ impl SurrealDbTaxonomyService {
         info!("Retrieved {} covenants from SurrealDB", all_covenants.len());
         Ok(all_covenants)
     }
+
+    /// Query covenants with advanced filtering and pagination
+    ///
+    /// This method extends the basic covenant query with additional filters and pagination support.
+    /// It uses the existing `query_covenants()` method as a base and applies additional filters in-memory.
+    ///
+    /// # Arguments
+    /// * `query` - CovenantQuery struct with all filter parameters
+    ///
+    /// # Returns
+    /// Tuple of (filtered covenant Vec, total count before pagination)
+    pub async fn query_covenants_filtered(
+        &self,
+        query: &crate::models::covenant_query::CovenantQuery,
+    ) -> Result<(Vec<Value>, usize), AppError> {
+        info!("Querying covenants with filters: {:?}", query);
+
+        // Step 1: Use existing query_covenants for document_id and covenant_type filtering
+        let base_covenants = self
+            .query_covenants(
+                query.document_id.as_deref(),
+                query.covenant_type.as_deref(),
+            )
+            .await?;
+
+        // Step 2: Apply additional in-memory filters
+        let mut filtered = base_covenants;
+
+        // Filter by subtype (case-insensitive exact match)
+        if let Some(subtype_filter) = &query.subtype {
+            let subtype_lower = subtype_filter.to_lowercase();
+            filtered.retain(|covenant| {
+                if let Some(subtype) = covenant.get("subtype").and_then(|v| v.as_str()) {
+                    subtype.to_lowercase() == subtype_lower
+                } else {
+                    false
+                }
+            });
+        }
+
+        // Filter by test_frequency (case-insensitive exact match)
+        if let Some(frequency_filter) = &query.test_frequency {
+            let frequency_lower = frequency_filter.to_lowercase();
+            filtered.retain(|covenant| {
+                if let Some(frequency) = covenant.get("test_frequency").and_then(|v| v.as_str()) {
+                    frequency.to_lowercase() == frequency_lower
+                } else {
+                    false
+                }
+            });
+        }
+
+        // Full-text search (case-insensitive substring match in definition, subtype, requirements)
+        if let Some(search_term) = &query.search {
+            let search_lower = search_term.to_lowercase();
+            filtered.retain(|covenant| {
+                // Search in definition
+                if let Some(definition) = covenant.get("definition").and_then(|v| v.as_str()) {
+                    if definition.to_lowercase().contains(&search_lower) {
+                        return true;
+                    }
+                }
+
+                // Search in subtype
+                if let Some(subtype) = covenant.get("subtype").and_then(|v| v.as_str()) {
+                    if subtype.to_lowercase().contains(&search_lower) {
+                        return true;
+                    }
+                }
+
+                // Search in requirements (serialize JSON to string)
+                if let Some(requirements) = covenant.get("requirements") {
+                    let req_str = requirements.to_string().to_lowercase();
+                    if req_str.contains(&search_lower) {
+                        return true;
+                    }
+                }
+
+                false
+            });
+        }
+
+        // Step 3: Calculate total count before pagination
+        let total_count = filtered.len();
+
+        // Step 4: Apply pagination
+        let paginated = filtered
+            .into_iter()
+            .skip(query.offset)
+            .take(query.limit)
+            .collect::<Vec<_>>();
+
+        info!(
+            "Retrieved {} covenants (total: {}) with filters: document_id={:?}, type={:?}, subtype={:?}, frequency={:?}, search={:?}",
+            paginated.len(),
+            total_count,
+            query.document_id,
+            query.covenant_type,
+            query.subtype,
+            query.test_frequency,
+            query.search
+        );
+
+        Ok((paginated, total_count))
+    }
 }
 
 #[cfg(test)]
