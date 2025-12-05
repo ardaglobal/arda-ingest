@@ -100,11 +100,8 @@ impl ProcessingProgress {
     pub fn complete_step(&mut self, success: bool, error: Option<String>) {
         if let Some(last_step) = self.step_history.last_mut() {
             last_step.completed_at = Some(Utc::now());
-            last_step.duration_seconds = Some(
-                (Utc::now() - last_step.started_at)
-                    .num_milliseconds() as f64
-                    / 1000.0,
-            );
+            last_step.duration_seconds =
+                Some((Utc::now() - last_step.started_at).num_milliseconds() as f64 / 1000.0);
             last_step.success = success;
             last_step.error = error;
         }

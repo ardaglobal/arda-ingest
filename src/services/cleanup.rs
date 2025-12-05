@@ -70,7 +70,9 @@ impl CleanupService {
     pub fn new(db: Arc<DocumentDbService>, s3: Arc<S3Service>, config: CleanupConfig) -> Self {
         info!(
             "Initializing CleanupService: stuck_threshold={}h, failed_retention={}d, interval={}m",
-            config.stuck_threshold_hours, config.failed_retention_days, config.cleanup_interval_minutes
+            config.stuck_threshold_hours,
+            config.failed_retention_days,
+            config.cleanup_interval_minutes
         );
         Self { db, s3, config }
     }
@@ -174,9 +176,8 @@ impl CleanupService {
 
     /// Mark a stuck document as failed
     async fn cleanup_stuck_document(&self, doc: &DocumentRecord) -> Result<(), AppError> {
-        let _doc_id = Uuid::parse_str(&doc.id).map_err(|e| {
-            AppError::InternalError(format!("Invalid document ID: {}", e))
-        })?;
+        let _doc_id = Uuid::parse_str(&doc.id)
+            .map_err(|e| AppError::InternalError(format!("Invalid document ID: {}", e)))?;
 
         let error_msg = format!(
             "Document stuck in '{}' status for more than {} hours. Last updated: {}",
@@ -215,9 +216,8 @@ impl CleanupService {
 
         for doc in failed_docs {
             if doc.updated_at < threshold {
-                let _doc_id = Uuid::parse_str(&doc.id).map_err(|e| {
-                    AppError::InternalError(format!("Invalid document ID: {}", e))
-                })?;
+                let _doc_id = Uuid::parse_str(&doc.id)
+                    .map_err(|e| AppError::InternalError(format!("Invalid document ID: {}", e)))?;
 
                 info!(
                     "Archiving failed document {} (failed {} days ago, user: {})",
@@ -274,10 +274,7 @@ impl CleanupService {
             let doc_id = match Uuid::parse_str(&doc_id_str) {
                 Ok(id) => id,
                 Err(_) => {
-                    warn!(
-                        "Invalid document ID in embeddings: {}",
-                        doc_id_str
-                    );
+                    warn!("Invalid document ID in embeddings: {}", doc_id_str);
                     continue;
                 }
             };
@@ -343,7 +340,10 @@ impl CleanupService {
                     debug!("Deleted S3 object: {}", s3_key);
                 }
                 Err(e) => {
-                    warn!("Failed to delete S3 object '{}': {} (continuing with DB deletion)", s3_key, e);
+                    warn!(
+                        "Failed to delete S3 object '{}': {} (continuing with DB deletion)",
+                        s3_key, e
+                    );
                     // Continue even if S3 deletion fails - we still want to clean up the DB
                 }
             }
@@ -372,7 +372,10 @@ impl CleanupService {
             }
         }
 
-        info!("Cleanup complete: deleted {} invalid documents", deleted_count);
+        info!(
+            "Cleanup complete: deleted {} invalid documents",
+            deleted_count
+        );
         Ok(deleted_count)
     }
 }

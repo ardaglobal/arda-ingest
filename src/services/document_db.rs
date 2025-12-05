@@ -11,11 +11,7 @@ use crate::{
 };
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use surrealdb::{
-    engine::any::Any,
-    opt::auth::Root,
-    Surreal,
-};
+use surrealdb::{engine::any::Any, opt::auth::Root, Surreal};
 use tracing::{debug, error, info, warn};
 use uuid::Uuid;
 
@@ -104,7 +100,10 @@ pub struct DocumentRecord {
 impl DocumentDbService {
     /// Create a new document database service
     pub async fn new(config: SurrealDbConfig) -> Result<Self, AppError> {
-        info!("Connecting to SurrealDB documents database at {}", config.url);
+        info!(
+            "Connecting to SurrealDB documents database at {}",
+            config.url
+        );
 
         // Connect to SurrealDB using engine::any for flexible connection strings
         let db = surrealdb::engine::any::connect(&config.url)
@@ -125,12 +124,7 @@ impl DocumentDbService {
 
         // Authenticate if credentials provided
         if let (Some(username), Some(password)) = (&config.username, &config.password) {
-            db.signin(Root {
-                username,
-                password,
-            })
-            .await
-            .map_err(|e| {
+            db.signin(Root { username, password }).await.map_err(|e| {
                 error!("Failed to authenticate with SurrealDB: {}", e);
                 AppError::InternalError(format!("SurrealDB authentication failed: {}", e))
             })?;
@@ -175,7 +169,10 @@ impl DocumentDbService {
         info!("S3 URL: {}", s3_url);
         info!("Document uploaded by user: {} ({})", user_email, user_id);
         if let Some(ref loan_tape_id) = source_loan_tape_document_id {
-            info!("Document will be matched against loan tape: {}", loan_tape_id);
+            info!(
+                "Document will be matched against loan tape: {}",
+                loan_tape_id
+            );
         }
 
         // Create as JSON object - json! macro handles enum serialization correctly
@@ -215,11 +212,7 @@ impl DocumentDbService {
     }
 
     /// Update document status
-    pub async fn update_status(
-        &self,
-        id: &Uuid,
-        status: PipelineStatus,
-    ) -> Result<(), AppError> {
+    pub async fn update_status(&self, id: &Uuid, status: PipelineStatus) -> Result<(), AppError> {
         debug!("Updating document {} status to {:?}", id, status);
 
         // Convert enum to string representation for storage
@@ -409,14 +402,16 @@ impl DocumentDbService {
         // Use query with explicit field selection to handle backward compatibility
         let mut result = self
             .db
-            .query("SELECT
+            .query(
+                "SELECT
                 <string>meta::id(id) as doc_id,
                 user_id, user_email, company_id,
                 s3_key, s3_url, filename, status, size_bytes, content_type,
                 ocr_text, ocr_metadata, extraction_results,
                 deal_tape_data, deal_extraction, loan_tape_id, progress,
                 error_message, retry_count, created_at, updated_at
-            FROM type::thing('documents', $id)")
+            FROM type::thing('documents', $id)",
+            )
             .bind(("id", id.to_string()))
             .await
             .map_err(|e| {
@@ -463,17 +458,26 @@ impl DocumentDbService {
 
         // Skip documents without user_id - they should be cleaned up
         if r.user_id.is_none() || r.user_id.as_ref().map(|s| s.is_empty()).unwrap_or(true) {
-            warn!("Document {} is missing user_id - skipping (will be cleaned up)", id);
+            warn!(
+                "Document {} is missing user_id - skipping (will be cleaned up)",
+                id
+            );
             return Ok(None);
         }
 
         let record = DocumentRecord {
             id: r.doc_id.clone(),
             user_id: r.user_id.clone().unwrap_or_else(|| "unknown".to_string()),
-            user_email: r.user_email.clone().unwrap_or_else(|| "unknown@legacy".to_string()),
+            user_email: r
+                .user_email
+                .clone()
+                .unwrap_or_else(|| "unknown@legacy".to_string()),
             company_id: r.company_id.as_ref().and_then(|s| Uuid::parse_str(s).ok()),
             s3_key: r.s3_key.clone(),
-            s3_url: r.s3_url.clone().unwrap_or_else(|| format!("s3://{}/{}", "arda-idr-local", r.s3_key)),
+            s3_url: r
+                .s3_url
+                .clone()
+                .unwrap_or_else(|| format!("s3://{}/{}", "arda-idr-local", r.s3_key)),
             filename: r.filename.clone(),
             status: r.status.clone(),
             size_bytes: r.size_bytes,
@@ -522,14 +526,16 @@ impl DocumentDbService {
         // Cast meta::id(id) to string to avoid enum serialization issues
         let mut result = self
             .db
-            .query("SELECT
+            .query(
+                "SELECT
                 <string>meta::id(id) as doc_id,
                 user_id, user_email, company_id,
                 s3_key, s3_url, filename, status, size_bytes, content_type,
                 ocr_text, ocr_metadata, extraction_results,
                 deal_tape_data, deal_extraction, loan_tape_id, progress,
                 error_message, retry_count, created_at, updated_at
-            FROM documents WHERE status = $status")
+            FROM documents WHERE status = $status",
+            )
             .bind(("status", status_str))
             .await
             .map_err(|e| {
@@ -541,7 +547,7 @@ impl DocumentDbService {
         #[derive(Debug, serde::Deserialize)]
         struct QueryRecord {
             doc_id: String,
-            user_id: Option<String>, // Optional for backward compatibility
+            user_id: Option<String>,    // Optional for backward compatibility
             user_email: Option<String>, // Optional for backward compatibility
             company_id: Option<String>, // Optional for backward compatibility
             s3_key: String,
@@ -572,17 +578,28 @@ impl DocumentDbService {
 
         debug!("Query returned {} results", raw_json.len());
         if !raw_json.is_empty() {
-            debug!("First result keys: {:?}", raw_json[0].as_object().map(|o| o.keys().collect::<Vec<_>>()));
+            debug!(
+                "First result keys: {:?}",
+                raw_json[0]
+                    .as_object()
+                    .map(|o| o.keys().collect::<Vec<_>>())
+            );
         }
 
         // Convert to QueryRecord
-        let query_records: Vec<QueryRecord> = raw_json.into_iter().map(|v| {
-            serde_json::from_value(v.clone()).map_err(|e| {
-                error!("Failed to deserialize record: {}", e);
-                error!("Problematic record: {}", serde_json::to_string_pretty(&v).unwrap_or_default());
-                AppError::InternalError(format!("Failed to deserialize: {}", e))
+        let query_records: Vec<QueryRecord> = raw_json
+            .into_iter()
+            .map(|v| {
+                serde_json::from_value(v.clone()).map_err(|e| {
+                    error!("Failed to deserialize record: {}", e);
+                    error!(
+                        "Problematic record: {}",
+                        serde_json::to_string_pretty(&v).unwrap_or_default()
+                    );
+                    AppError::InternalError(format!("Failed to deserialize: {}", e))
+                })
             })
-        }).collect::<Result<Vec<_>, _>>()?;
+            .collect::<Result<Vec<_>, _>>()?;
 
         // Convert to DocumentRecord, filtering out documents without user_id
         let documents: Vec<DocumentRecord> = query_records
@@ -590,7 +607,10 @@ impl DocumentDbService {
             .filter(|r| {
                 // Skip documents without user_id
                 if r.user_id.is_none() || r.user_id.as_ref().map(|s| s.is_empty()).unwrap_or(true) {
-                    warn!("Skipping document {} - missing user_id (will be cleaned up)", r.doc_id);
+                    warn!(
+                        "Skipping document {} - missing user_id (will be cleaned up)",
+                        r.doc_id
+                    );
                     false
                 } else {
                     true
@@ -603,7 +623,9 @@ impl DocumentDbService {
                 company_id: r.company_id.and_then(|s| Uuid::parse_str(&s).ok()),
                 s3_key: r.s3_key.clone(),
                 // Generate presigned URL if missing (for old records)
-                s3_url: r.s3_url.unwrap_or_else(|| format!("s3://{}/{}", "arda-idr-local", r.s3_key)),
+                s3_url: r
+                    .s3_url
+                    .unwrap_or_else(|| format!("s3://{}/{}", "arda-idr-local", r.s3_key)),
                 filename: r.filename,
                 status: r.status,
                 size_bytes: r.size_bytes,
@@ -630,10 +652,7 @@ impl DocumentDbService {
     ///
     /// Stores embedding chunks in the `documents_embeddings` table.
     /// Each chunk includes the text, vector, and metadata.
-    pub async fn store_embeddings(
-        &self,
-        chunks: Vec<EmbeddingChunk>,
-    ) -> Result<(), AppError> {
+    pub async fn store_embeddings(&self, chunks: Vec<EmbeddingChunk>) -> Result<(), AppError> {
         if chunks.is_empty() {
             info!("No embeddings to store");
             return Ok(());
@@ -644,8 +663,7 @@ impl DocumentDbService {
 
         info!(
             "Storing {} embedding chunks for document {}",
-            chunks_count,
-            document_id
+            chunks_count, document_id
         );
 
         // Store each chunk in the documents_embeddings table
@@ -666,13 +684,15 @@ impl DocumentDbService {
                     AppError::InternalError(format!("Embedding storage failed: {}", e))
                 })?;
 
-            debug!("Stored embedding chunk {} (index {})", chunk.id, chunk.chunk_index);
+            debug!(
+                "Stored embedding chunk {} (index {})",
+                chunk.id, chunk.chunk_index
+            );
         }
 
         info!(
             "Successfully stored {} embedding chunks for document {}",
-            chunks_count,
-            document_id
+            chunks_count, document_id
         );
 
         Ok(())
@@ -682,10 +702,7 @@ impl DocumentDbService {
     ///
     /// Returns all embedding chunks for a given document ID, ordered by chunk_index.
     #[allow(dead_code)]
-    pub async fn get_embeddings(
-        &self,
-        document_id: &str,
-    ) -> Result<Vec<EmbeddingChunk>, AppError> {
+    pub async fn get_embeddings(&self, document_id: &str) -> Result<Vec<EmbeddingChunk>, AppError> {
         debug!("Retrieving embeddings for document {}", document_id);
 
         let doc_id_owned = document_id.to_string();
@@ -705,7 +722,11 @@ impl DocumentDbService {
             AppError::InternalError(format!("Embedding parsing failed: {}", e))
         })?;
 
-        info!("Retrieved {} embedding chunks for document {}", chunks.len(), document_id);
+        info!(
+            "Retrieved {} embedding chunks for document {}",
+            chunks.len(),
+            document_id
+        );
 
         Ok(chunks)
     }
@@ -731,7 +752,10 @@ impl DocumentDbService {
         let deleted: Vec<EmbeddingChunk> = result.take(0).unwrap_or_default();
         let count = deleted.len();
 
-        info!("Deleted {} embedding chunks for document {}", count, document_id);
+        info!(
+            "Deleted {} embedding chunks for document {}",
+            count, document_id
+        );
 
         Ok(count)
     }
@@ -764,11 +788,13 @@ impl DocumentDbService {
         info!("Clearing deal extraction for document {}", id);
 
         self.db
-            .query("UPDATE type::thing('documents', $id) MERGE {
+            .query(
+                "UPDATE type::thing('documents', $id) MERGE {
                 deal_extraction: NONE,
                 loan_tape_id: NONE,
                 updated_at: $updated_at
-            }")
+            }",
+            )
             .bind(("id", id.to_string()))
             .bind(("updated_at", Utc::now().to_rfc3339()))
             .await
@@ -788,7 +814,10 @@ impl DocumentDbService {
         id: &Uuid,
         loan_tape_id: &Uuid,
     ) -> Result<(), AppError> {
-        info!("Updating loan_tape_id for document {}: {}", id, loan_tape_id);
+        info!(
+            "Updating loan_tape_id for document {}: {}",
+            id, loan_tape_id
+        );
 
         self.db
             .query("UPDATE type::thing('documents', $id) MERGE { loan_tape_id: $loan_tape_id, updated_at: $updated_at }")
@@ -839,7 +868,10 @@ impl DocumentDbService {
         id: &Uuid,
         progress: &crate::models::progress::ProcessingProgress,
     ) -> Result<(), AppError> {
-        debug!("Updating progress for document {}: {}%", id, progress.progress_percentage);
+        debug!(
+            "Updating progress for document {}: {}%",
+            id, progress.progress_percentage
+        );
 
         let progress_json = serde_json::to_value(progress).map_err(|e| {
             error!("Failed to serialize progress: {}", e);
@@ -968,19 +1000,25 @@ impl DocumentDbService {
             AppError::InternalError(format!("Database result parsing failed: {}", e))
         })?;
 
-        let query_records: Vec<QueryRecord> = raw_json.into_iter().map(|v| {
-            serde_json::from_value(v.clone()).map_err(|e| {
-                error!("Failed to deserialize record: {}", e);
-                AppError::InternalError(format!("Failed to deserialize: {}", e))
+        let query_records: Vec<QueryRecord> = raw_json
+            .into_iter()
+            .map(|v| {
+                serde_json::from_value(v.clone()).map_err(|e| {
+                    error!("Failed to deserialize record: {}", e);
+                    AppError::InternalError(format!("Failed to deserialize: {}", e))
+                })
             })
-        }).collect::<Result<Vec<_>, _>>()?;
+            .collect::<Result<Vec<_>, _>>()?;
 
         let documents: Vec<DocumentRecord> = query_records
             .into_iter()
             .filter(|r| {
                 // Skip documents without user_id
                 if r.user_id.is_none() || r.user_id.as_ref().map(|s| s.is_empty()).unwrap_or(true) {
-                    warn!("Skipping document {} - missing user_id (will be cleaned up)", r.doc_id);
+                    warn!(
+                        "Skipping document {} - missing user_id (will be cleaned up)",
+                        r.doc_id
+                    );
                     false
                 } else {
                     true
@@ -992,7 +1030,9 @@ impl DocumentDbService {
                 user_email: r.user_email.unwrap_or_else(|| "unknown@legacy".to_string()),
                 company_id: r.company_id.and_then(|s| Uuid::parse_str(&s).ok()),
                 s3_key: r.s3_key.clone(),
-                s3_url: r.s3_url.unwrap_or_else(|| format!("s3://{}/{}", "arda-idr-local", r.s3_key)),
+                s3_url: r
+                    .s3_url
+                    .unwrap_or_else(|| format!("s3://{}/{}", "arda-idr-local", r.s3_key)),
                 filename: r.filename,
                 status: r.status,
                 size_bytes: r.size_bytes,
@@ -1146,7 +1186,10 @@ impl DocumentDbService {
         user_id: &str,
         query: &ListLoanTapeEntriesQuery,
     ) -> Result<(Vec<LoanTapeEntry>, usize), AppError> {
-        debug!("Listing loan tape entries for user {} with filters: {:?}", user_id, query);
+        debug!(
+            "Listing loan tape entries for user {} with filters: {:?}",
+            user_id, query
+        );
 
         let mut sql = String::from("SELECT * FROM loan_tape_entries WHERE user_id = $user_id");
         let mut bindings = vec![("user_id", user_id.to_string())];
@@ -1183,7 +1226,11 @@ impl DocumentDbService {
         let entries: Vec<LoanTapeEntry> = result.take(0).unwrap_or_default();
         let total = entries.len(); // For now, return count of results
 
-        info!("Found {} loan tape entries for user {}", entries.len(), user_id);
+        info!(
+            "Found {} loan tape entries for user {}",
+            entries.len(),
+            user_id
+        );
         Ok((entries, total))
     }
 
@@ -1215,7 +1262,10 @@ impl DocumentDbService {
         &self,
         source_document_id: &Uuid,
     ) -> Result<Vec<LoanTapeEntry>, AppError> {
-        debug!("Fetching loan tape entries for source document: {}", source_document_id);
+        debug!(
+            "Fetching loan tape entries for source document: {}",
+            source_document_id
+        );
 
         let mut result = self
             .db
@@ -1228,7 +1278,11 @@ impl DocumentDbService {
             })?;
 
         let entries: Vec<LoanTapeEntry> = result.take(0).unwrap_or_default();
-        info!("Found {} entries for source document {}", entries.len(), source_document_id);
+        info!(
+            "Found {} entries for source document {}",
+            entries.len(),
+            source_document_id
+        );
         Ok(entries)
     }
 
@@ -1237,7 +1291,10 @@ impl DocumentDbService {
     // ========================================
 
     /// Create a document-loan tape association
-    pub async fn create_association(&self, association: &DocumentLoanTapeAssociation) -> Result<(), AppError> {
+    pub async fn create_association(
+        &self,
+        association: &DocumentLoanTapeAssociation,
+    ) -> Result<(), AppError> {
         debug!("Creating association: {}", association.id);
 
         let association_json = serde_json::to_value(association).map_err(|e| {
@@ -1246,7 +1303,9 @@ impl DocumentDbService {
         })?;
 
         self.db
-            .query("CREATE type::thing('document_loan_tape_associations', $id) CONTENT $association")
+            .query(
+                "CREATE type::thing('document_loan_tape_associations', $id) CONTENT $association",
+            )
             .bind(("id", association.id.to_string()))
             .bind(("association", association_json))
             .await
@@ -1284,7 +1343,10 @@ impl DocumentDbService {
     }
 
     /// Update an association
-    pub async fn update_association(&self, association: &DocumentLoanTapeAssociation) -> Result<(), AppError> {
+    pub async fn update_association(
+        &self,
+        association: &DocumentLoanTapeAssociation,
+    ) -> Result<(), AppError> {
         debug!("Updating association: {}", association.id);
 
         let association_json = serde_json::to_value(association).map_err(|e| {
@@ -1293,7 +1355,9 @@ impl DocumentDbService {
         })?;
 
         self.db
-            .query("UPDATE type::thing('document_loan_tape_associations', $id) CONTENT $association")
+            .query(
+                "UPDATE type::thing('document_loan_tape_associations', $id) CONTENT $association",
+            )
             .bind(("id", association.id.to_string()))
             .bind(("association", association_json))
             .await
@@ -1312,9 +1376,13 @@ impl DocumentDbService {
         user_id: &str,
         query: &ListAssociationsQuery,
     ) -> Result<(Vec<DocumentLoanTapeAssociation>, usize), AppError> {
-        debug!("Listing associations for user {} with filters: {:?}", user_id, query);
+        debug!(
+            "Listing associations for user {} with filters: {:?}",
+            user_id, query
+        );
 
-        let mut sql = String::from("SELECT * FROM document_loan_tape_associations WHERE user_id = $user_id");
+        let mut sql =
+            String::from("SELECT * FROM document_loan_tape_associations WHERE user_id = $user_id");
         let mut bindings = vec![("user_id", user_id.to_string())];
 
         if let Some(doc_id) = &query.document_id {
@@ -1354,7 +1422,11 @@ impl DocumentDbService {
         let associations: Vec<DocumentLoanTapeAssociation> = result.take(0).unwrap_or_default();
         let total = associations.len(); // For now, return count of results
 
-        info!("Found {} associations for user {}", associations.len(), user_id);
+        info!(
+            "Found {} associations for user {}",
+            associations.len(),
+            user_id
+        );
         Ok((associations, total))
     }
 
@@ -1376,7 +1448,11 @@ impl DocumentDbService {
             })?;
 
         let associations: Vec<DocumentLoanTapeAssociation> = result.take(0).unwrap_or_default();
-        info!("Found {} associations for document {}", associations.len(), document_id);
+        info!(
+            "Found {} associations for document {}",
+            associations.len(),
+            document_id
+        );
         Ok(associations)
     }
 
@@ -1385,7 +1461,10 @@ impl DocumentDbService {
         &self,
         loan_tape_entry_id: &Uuid,
     ) -> Result<Vec<DocumentLoanTapeAssociation>, AppError> {
-        debug!("Fetching associations for loan tape entry: {}", loan_tape_entry_id);
+        debug!(
+            "Fetching associations for loan tape entry: {}",
+            loan_tape_entry_id
+        );
 
         let mut result = self
             .db
@@ -1398,7 +1477,11 @@ impl DocumentDbService {
             })?;
 
         let associations: Vec<DocumentLoanTapeAssociation> = result.take(0).unwrap_or_default();
-        info!("Found {} associations for entry {}", associations.len(), loan_tape_entry_id);
+        info!(
+            "Found {} associations for entry {}",
+            associations.len(),
+            loan_tape_entry_id
+        );
         Ok(associations)
     }
 
@@ -1434,7 +1517,10 @@ impl DocumentDbService {
         &self,
         query: &crate::models::covenant_query::CovenantQuery,
     ) -> Result<(Vec<serde_json::Value>, usize), AppError> {
-        info!("Querying covenants from documents table with filters: {:?}", query);
+        info!(
+            "Querying covenants from documents table with filters: {:?}",
+            query
+        );
 
         // Build the SurrealDB query - use meta::id() to get just the string ID
         let query_str = if let Some(ref _doc_id) = query.document_id {
@@ -1483,14 +1569,19 @@ impl DocumentDbService {
                         })?;
 
                         if let Some(obj) = covenant_json.as_object_mut() {
-                            obj.insert("source_document_id".to_string(), serde_json::json!(document_id.clone()));
+                            obj.insert(
+                                "source_document_id".to_string(),
+                                serde_json::json!(document_id.clone()),
+                            );
                         }
 
                         all_covenants.push(covenant_json);
                     }
 
                     // Also check covenants in additional_fields
-                    if let Some(additional_fields_covenants) = extraction_result.extraction.additional_fields
+                    if let Some(additional_fields_covenants) = extraction_result
+                        .extraction
+                        .additional_fields
                         .get("covenants")
                         .and_then(|v| v.as_array())
                     {
@@ -1498,7 +1589,10 @@ impl DocumentDbService {
                             let mut covenant_json = covenant.clone();
 
                             if let Some(obj) = covenant_json.as_object_mut() {
-                                obj.insert("source_document_id".to_string(), serde_json::json!(document_id.clone()));
+                                obj.insert(
+                                    "source_document_id".to_string(),
+                                    serde_json::json!(document_id.clone()),
+                                );
                             }
 
                             all_covenants.push(covenant_json);
@@ -1508,7 +1602,10 @@ impl DocumentDbService {
             }
         }
 
-        info!("Extracted {} total covenants from documents", all_covenants.len());
+        info!(
+            "Extracted {} total covenants from documents",
+            all_covenants.len()
+        );
 
         // Apply filters
         let mut filtered = all_covenants;

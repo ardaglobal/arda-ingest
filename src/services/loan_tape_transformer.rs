@@ -1,6 +1,5 @@
 use crate::{
-    error::AppError,
-    models::loan_tape::CreateLoanTapeRequest,
+    error::AppError, models::loan_tape::CreateLoanTapeRequest,
     services::deal_tape_parser::ParsedDealTape,
 };
 use chrono::{DateTime, NaiveDate, Utc};
@@ -22,9 +21,7 @@ impl LoanTapeTransformer {
     /// # Note
     /// Company names are extracted from CSV and sent to server for resolution.
     /// The server will resolve names to UUIDs and create companies if needed.
-    pub fn transform(
-        parsed: &ParsedDealTape,
-    ) -> Result<Vec<CreateLoanTapeRequest>, AppError> {
+    pub fn transform(parsed: &ParsedDealTape) -> Result<Vec<CreateLoanTapeRequest>, AppError> {
         let mut requests = Vec::new();
 
         for sheet in &parsed.sheets {
@@ -69,7 +66,11 @@ impl LoanTapeTransformer {
                     let normalized_key = key.to_lowercase().replace(" ", "").replace("_", "");
                     if normalized_key == normalized_target {
                         let trimmed = value.trim();
-                        if !trimmed.is_empty() && trimmed != "NULL" && trimmed != "N/A" && trimmed != "-" {
+                        if !trimmed.is_empty()
+                            && trimmed != "NULL"
+                            && trimmed != "N/A"
+                            && trimmed != "-"
+                        {
                             return Some(trimmed.to_string());
                         }
                     }
@@ -116,7 +117,9 @@ impl LoanTapeTransformer {
             }
 
             // Try ISO 8601 datetime without timezone (e.g., 2024-01-15T09:30:00)
-            if let Ok(naive_datetime) = chrono::NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S") {
+            if let Ok(naive_datetime) =
+                chrono::NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S")
+            {
                 return Ok(naive_datetime.and_utc());
             }
 
@@ -127,7 +130,7 @@ impl LoanTapeTransformer {
         // Support multiple field name variations (traditional + ARDA format)
         let principal_amount = get_value(&[
             "Loan Amount",
-            "Principal Amount", 
+            "Principal Amount",
             "principal_amount",
             "Principal",
             "Loan Amt",
@@ -208,7 +211,7 @@ impl LoanTapeTransformer {
             "Lender Name",
         ])
         .unwrap_or_else(|| "Unknown Originator".to_string());
-        
+
         let investor_name = get_value(&[
             "investor_name",
             "Investor Name",
@@ -217,7 +220,7 @@ impl LoanTapeTransformer {
             "Buyer",
         ])
         .unwrap_or_else(|| "Unknown Investor".to_string());
-        
+
         let borrower_name = get_value(&[
             "borrower_name",
             "Borrower Name",
@@ -233,7 +236,13 @@ impl LoanTapeTransformer {
         let asset_class = get_value(&["Asset Class", "asset_class", "AssetClass", "Asset"]);
         let industry = get_value(&["Industry", "Sector", "industry", "Ind", "Business"]);
         let region = get_value(&["Region", "Geography", "region", "Location", "Area"]);
-        let risk_level = get_value(&["Risk Level", "Risk Grade", "risk_level", "Risk", "RiskLevel"]);
+        let risk_level = get_value(&[
+            "Risk Level",
+            "Risk Grade",
+            "risk_level",
+            "Risk",
+            "RiskLevel",
+        ]);
 
         let maturity_date = get_value(&[
             "Maturity Date",
@@ -308,12 +317,10 @@ impl LoanTapeTransformer {
             "ProofIncluded",
             "ZK Proof",
         ])
-        .and_then(|v| {
-            match v.to_lowercase().as_str() {
-                "true" | "yes" | "1" => Some(true),
-                "false" | "no" | "0" | "" => Some(false),
-                _ => None,
-            }
+        .and_then(|v| match v.to_lowercase().as_str() {
+            "true" | "yes" | "1" => Some(true),
+            "false" | "no" | "0" | "" => Some(false),
+            _ => None,
         });
 
         let state_transition_hash = get_value(&[

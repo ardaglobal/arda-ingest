@@ -129,8 +129,7 @@ impl Config {
                     .unwrap_or_else(|_| "https://ardaglobal--health.modal.run".to_string()),
             },
             openrouter: OpenRouterConfig {
-                api_key: env::var("OPENROUTER_API_KEY")
-                    .expect("OPENROUTER_API_KEY must be set"),
+                api_key: env::var("OPENROUTER_API_KEY").expect("OPENROUTER_API_KEY must be set"),
                 model: env::var("OPENROUTER_MODEL").ok(),
             },
         })

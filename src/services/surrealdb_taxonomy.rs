@@ -2,11 +2,7 @@ use crate::{config::SurrealDbConfig, error::AppError};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use surrealdb::{
-    engine::any::Any,
-    opt::auth::Root,
-    Surreal,
-};
+use surrealdb::{engine::any::Any, opt::auth::Root, Surreal};
 use tracing::{debug, error, info};
 use uuid::Uuid;
 
@@ -60,7 +56,10 @@ struct RecordId {
 impl SurrealDbTaxonomyService {
     /// Create a new SurrealDB taxonomy service
     pub async fn new(config: SurrealDbConfig) -> Result<Self, AppError> {
-        info!("Connecting to SurrealDB taxonomy database at {}", config.url);
+        info!(
+            "Connecting to SurrealDB taxonomy database at {}",
+            config.url
+        );
 
         // Connect to SurrealDB using engine::any for flexible connection strings
         let db = surrealdb::engine::any::connect(&config.url)
@@ -81,12 +80,7 @@ impl SurrealDbTaxonomyService {
 
         // Authenticate if credentials provided
         if let (Some(username), Some(password)) = (&config.username, &config.password) {
-            db.signin(Root {
-                username,
-                password,
-            })
-            .await
-            .map_err(|e| {
+            db.signin(Root { username, password }).await.map_err(|e| {
                 error!("Failed to authenticate with SurrealDB: {}", e);
                 AppError::InternalError(format!("SurrealDB authentication failed: {}", e))
             })?;
@@ -122,9 +116,7 @@ impl SurrealDbTaxonomyService {
         let document_type = nuextract_json
             .get("document_type")
             .and_then(|v| v.as_str())
-            .ok_or_else(|| {
-                AppError::ValidationError("Missing 'document_type' field".to_string())
-            })?
+            .ok_or_else(|| AppError::ValidationError("Missing 'document_type' field".to_string()))?
             .to_string();
 
         let document_id = nuextract_json
@@ -263,11 +255,7 @@ impl SurrealDbTaxonomyService {
 
     /// Update metadata for a taxonomy document
     #[allow(dead_code)]
-    pub async fn update_metadata(
-        &self,
-        id: &str,
-        metadata: Value,
-    ) -> Result<(), AppError> {
+    pub async fn update_metadata(&self, id: &str, metadata: Value) -> Result<(), AppError> {
         debug!("Updating metadata for document: {}", id);
 
         let _updated: Option<TaxonomyDocument> = self
@@ -406,13 +394,21 @@ impl SurrealDbTaxonomyService {
                 for covenant in covenants {
                     // Filter by covenant_type if specified
                     if let Some(filter_type) = covenant_type {
-                        if let Some(cov_type) = covenant.get("covenant_type").and_then(|v| v.as_str()) {
+                        if let Some(cov_type) =
+                            covenant.get("covenant_type").and_then(|v| v.as_str())
+                        {
                             if cov_type.eq_ignore_ascii_case(filter_type) {
                                 // Add document context to covenant
                                 let mut covenant_with_context = covenant.clone();
                                 if let Some(obj) = covenant_with_context.as_object_mut() {
-                                    obj.insert("source_document_id".to_string(), serde_json::json!(doc_result.document_id));
-                                    obj.insert("source_record_id".to_string(), serde_json::json!(doc_result.id));
+                                    obj.insert(
+                                        "source_document_id".to_string(),
+                                        serde_json::json!(doc_result.document_id),
+                                    );
+                                    obj.insert(
+                                        "source_record_id".to_string(),
+                                        serde_json::json!(doc_result.id),
+                                    );
                                 }
                                 all_covenants.push(covenant_with_context);
                             }
@@ -421,8 +417,14 @@ impl SurrealDbTaxonomyService {
                         // No filter, include all covenants
                         let mut covenant_with_context = covenant.clone();
                         if let Some(obj) = covenant_with_context.as_object_mut() {
-                            obj.insert("source_document_id".to_string(), serde_json::json!(doc_result.document_id));
-                            obj.insert("source_record_id".to_string(), serde_json::json!(doc_result.id));
+                            obj.insert(
+                                "source_document_id".to_string(),
+                                serde_json::json!(doc_result.document_id),
+                            );
+                            obj.insert(
+                                "source_record_id".to_string(),
+                                serde_json::json!(doc_result.id),
+                            );
                         }
                         all_covenants.push(covenant_with_context);
                     }
@@ -453,10 +455,7 @@ impl SurrealDbTaxonomyService {
 
         // Step 1: Use existing query_covenants for document_id and covenant_type filtering
         let base_covenants = self
-            .query_covenants(
-                query.document_id.as_deref(),
-                query.covenant_type.as_deref(),
-            )
+            .query_covenants(query.document_id.as_deref(), query.covenant_type.as_deref())
             .await?;
 
         // Step 2: Apply additional in-memory filters
@@ -567,10 +566,7 @@ mod tests {
             "effective_date": "2025-01-01"
         });
 
-        let id = service
-            .store_taxonomy_json(&test_json, None)
-            .await
-            .unwrap();
+        let id = service.store_taxonomy_json(&test_json, None).await.unwrap();
 
         let retrieved = service.get_taxonomy_document(&id).await.unwrap();
         assert!(retrieved.is_some());

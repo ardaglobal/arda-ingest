@@ -137,7 +137,6 @@ impl CovenantCollection {
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;

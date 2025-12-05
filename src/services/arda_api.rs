@@ -37,11 +37,7 @@ impl ArdaApiClient {
     }
 
     /// Create a request builder with authentication headers
-    fn request_builder(
-        &self,
-        method: reqwest::Method,
-        url: &str,
-    ) -> reqwest::RequestBuilder {
+    fn request_builder(&self, method: reqwest::Method, url: &str) -> reqwest::RequestBuilder {
         let mut builder = self.client.request(method, url);
 
         // Add API key if configured
@@ -129,7 +125,10 @@ impl ArdaApiClient {
         &self,
         request: CreateAccountControlAgreementApiRequest,
     ) -> Result<TaxonomyResponse, AppError> {
-        info!("Creating account control agreement: {}", request.document_id);
+        info!(
+            "Creating account control agreement: {}",
+            request.document_id
+        );
 
         let url = self.build_url("account-control-agreements");
         let response = self
@@ -139,7 +138,8 @@ impl ArdaApiClient {
             .await
             .map_err(|e| AppError::ExternalApiError(format!("Failed to send request: {}", e)))?;
 
-        self.handle_response(response, "account control agreement").await
+        self.handle_response(response, "account control agreement")
+            .await
     }
 
     /// Create a legal opinion
@@ -175,7 +175,8 @@ impl ArdaApiClient {
             .await
             .map_err(|e| AppError::ExternalApiError(format!("Failed to send request: {}", e)))?;
 
-        self.handle_response(response, "UCC financing statement").await
+        self.handle_response(response, "UCC financing statement")
+            .await
     }
 
     /// Create an assignment & assumption agreement
@@ -215,7 +216,8 @@ impl ArdaApiClient {
             .await
             .map_err(|e| AppError::ExternalApiError(format!("Failed to send request: {}", e)))?;
 
-        self.handle_response(response, "participation agreement").await
+        self.handle_response(response, "participation agreement")
+            .await
     }
 
     /// Create an SSI record
@@ -265,15 +267,12 @@ impl ArdaApiClient {
         match status {
             StatusCode::OK | StatusCode::CREATED => {
                 debug!("Successfully created {}", doc_type);
-                let taxonomy_response = response
-                    .json::<TaxonomyResponse>()
-                    .await
-                    .map_err(|e| {
-                        AppError::ExternalApiError(format!(
-                            "Failed to parse response for {}: {}",
-                            doc_type, e
-                        ))
-                    })?;
+                let taxonomy_response = response.json::<TaxonomyResponse>().await.map_err(|e| {
+                    AppError::ExternalApiError(format!(
+                        "Failed to parse response for {}: {}",
+                        doc_type, e
+                    ))
+                })?;
                 Ok(taxonomy_response)
             }
             StatusCode::BAD_REQUEST => {
@@ -300,7 +299,10 @@ impl ArdaApiClient {
             }
             _ => {
                 let error_text = response.text().await.unwrap_or_default();
-                error!("Unexpected status {} for {}: {}", status, doc_type, error_text);
+                error!(
+                    "Unexpected status {} for {}: {}",
+                    status, doc_type, error_text
+                );
                 Err(AppError::ExternalApiError(format!(
                     "Unexpected response status {}: {}",
                     status, error_text
@@ -338,7 +340,11 @@ impl ArdaApiClient {
         &self,
         request: BulkCreateLoanTapeRequest,
     ) -> Result<BulkLoanTapeResponse, AppError> {
-        info!("Creating {} loan tape records in bulk for document {}", request.records.len(), request.document_id);
+        info!(
+            "Creating {} loan tape records in bulk for document {}",
+            request.records.len(),
+            request.document_id
+        );
 
         // Debug: Log the complete bulk request JSON
         if let Ok(json_str) = serde_json::to_string_pretty(&request) {
@@ -358,15 +364,9 @@ impl ArdaApiClient {
         match status {
             StatusCode::OK | StatusCode::CREATED => {
                 debug!("Successfully created bulk loan tape records");
-                let bulk_response = response
-                    .json::<BulkLoanTapeResponse>()
-                    .await
-                    .map_err(|e| {
-                        AppError::ExternalApiError(format!(
-                            "Failed to parse bulk response: {}",
-                            e
-                        ))
-                    })?;
+                let bulk_response = response.json::<BulkLoanTapeResponse>().await.map_err(|e| {
+                    AppError::ExternalApiError(format!("Failed to parse bulk response: {}", e))
+                })?;
                 Ok(bulk_response)
             }
             StatusCode::BAD_REQUEST => {
@@ -408,10 +408,7 @@ impl ArdaApiClient {
     /// Get a single loan tape record by ID
     ///
     /// Retrieves a complete loan tape record with all joined and computed fields.
-    pub async fn get_loan_tape(
-        &self,
-        loan_id: &uuid::Uuid,
-    ) -> Result<LoanTapeResponse, AppError> {
+    pub async fn get_loan_tape(&self, loan_id: &uuid::Uuid) -> Result<LoanTapeResponse, AppError> {
         info!("Fetching loan tape record: {}", loan_id);
 
         let url = self.build_loan_tape_url(&format!("/{}", loan_id));
@@ -461,15 +458,9 @@ impl ArdaApiClient {
         match status {
             StatusCode::OK => {
                 debug!("Successfully listed loan tape records");
-                let list_response = response
-                    .json::<LoanTapeListResponse>()
-                    .await
-                    .map_err(|e| {
-                        AppError::ExternalApiError(format!(
-                            "Failed to parse list response: {}",
-                            e
-                        ))
-                    })?;
+                let list_response = response.json::<LoanTapeListResponse>().await.map_err(|e| {
+                    AppError::ExternalApiError(format!("Failed to parse list response: {}", e))
+                })?;
                 Ok(list_response)
             }
             StatusCode::BAD_REQUEST => {
@@ -518,10 +509,8 @@ impl ArdaApiClient {
         match status {
             StatusCode::OK | StatusCode::CREATED => {
                 debug!("Successfully processed loan tape request");
-                let loan_tape_response = response
-                    .json::<LoanTapeResponse>()
-                    .await
-                    .map_err(|e| {
+                let loan_tape_response =
+                    response.json::<LoanTapeResponse>().await.map_err(|e| {
                         AppError::ExternalApiError(format!(
                             "Failed to parse loan tape response: {}",
                             e

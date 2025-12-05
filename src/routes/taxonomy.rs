@@ -10,10 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tracing::info;
 
-use crate::{
-    error::AppError,
-    services::taxonomy_insertion::TaxonomyInsertionService,
-};
+use crate::{error::AppError, services::taxonomy_insertion::TaxonomyInsertionService};
 
 /// Request payload for taxonomy insertion
 ///
@@ -134,7 +131,10 @@ pub async fn batch_insert_taxonomy_records(
     State(service): State<TaxonomyInsertionService>,
     Json(request): Json<BatchInsertionRequest>,
 ) -> Result<Json<BatchInsertionResponse>, AppError> {
-    info!("Received batch taxonomy insertion request with {} records", request.records.len());
+    info!(
+        "Received batch taxonomy insertion request with {} records",
+        request.records.len()
+    );
 
     let result = service.process_nuextract_batch(request.records).await?;
 
@@ -153,7 +153,10 @@ pub async fn batch_insert_taxonomy_records(
             .collect(),
     };
 
-    info!("Batch processing completed: {} successful, {} failed", response.successful, response.failed);
+    info!(
+        "Batch processing completed: {} successful, {} failed",
+        response.successful, response.failed
+    );
 
     Ok(Json(response))
 }

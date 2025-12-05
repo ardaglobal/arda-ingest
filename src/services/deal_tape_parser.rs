@@ -36,17 +36,20 @@ impl DealTapeParser {
     ///
     /// Processes all sheets in the workbook and returns structured data
     pub fn parse_excel(file_bytes: &[u8], filename: &str) -> Result<ParsedDealTape, AppError> {
-        info!("Parsing Excel file: {} ({} bytes)", filename, file_bytes.len());
+        info!(
+            "Parsing Excel file: {} ({} bytes)",
+            filename,
+            file_bytes.len()
+        );
 
         // Create cursor from bytes
         let cursor = Cursor::new(file_bytes);
 
         // Open workbook
-        let mut workbook: Xlsx<_> = open_workbook_from_rs(cursor)
-            .map_err(|e| {
-                error!("Failed to open Excel workbook: {}", e);
-                AppError::ValidationError(format!("Invalid Excel file: {}", e))
-            })?;
+        let mut workbook: Xlsx<_> = open_workbook_from_rs(cursor).map_err(|e| {
+            error!("Failed to open Excel workbook: {}", e);
+            AppError::ValidationError(format!("Invalid Excel file: {}", e))
+        })?;
 
         let sheet_names = workbook.sheet_names().to_vec();
         info!("Found {} sheets: {:?}", sheet_names.len(), sheet_names);
@@ -62,7 +65,10 @@ impl DealTapeParser {
                 Ok(range) => range,
                 Err(e) => {
                     error!("Failed to read sheet {}: {}", sheet_name, e);
-                    return Err(AppError::ValidationError(format!("Failed to read sheet: {}", e)));
+                    return Err(AppError::ValidationError(format!(
+                        "Failed to read sheet: {}",
+                        e
+                    )));
                 }
             };
 
@@ -94,9 +100,7 @@ impl DealTapeParser {
 
                 for (col, header) in headers.iter().enumerate() {
                     let cell = range.get_value((row as u32, col as u32));
-                    let value = cell
-                        .map(|v| v.to_string())
-                        .unwrap_or_default();
+                    let value = cell.map(|v| v.to_string()).unwrap_or_default();
 
                     row_data.insert(header.clone(), value);
                 }
@@ -136,7 +140,11 @@ impl DealTapeParser {
     ///
     /// Returns a single sheet containing the CSV data
     pub fn parse_csv(file_bytes: &[u8], filename: &str) -> Result<ParsedDealTape, AppError> {
-        info!("Parsing CSV file: {} ({} bytes)", filename, file_bytes.len());
+        info!(
+            "Parsing CSV file: {} ({} bytes)",
+            filename,
+            file_bytes.len()
+        );
 
         let mut reader = ReaderBuilder::new()
             .has_headers(true)
@@ -165,10 +173,7 @@ impl DealTapeParser {
 
             let mut row_data = HashMap::new();
             for (col_idx, header) in headers.iter().enumerate() {
-                let value = record
-                    .get(col_idx)
-                    .unwrap_or_default()
-                    .to_string();
+                let value = record.get(col_idx).unwrap_or_default().to_string();
 
                 row_data.insert(header.clone(), value);
             }
@@ -194,11 +199,7 @@ impl DealTapeParser {
     ///
     /// Detects whether the file is Excel or CSV based on filename extension
     pub fn parse(file_bytes: &[u8], filename: &str) -> Result<ParsedDealTape, AppError> {
-        let extension = filename
-            .rsplit('.')
-            .next()
-            .unwrap_or("")
-            .to_lowercase();
+        let extension = filename.rsplit('.').next().unwrap_or("").to_lowercase();
 
         match extension.as_str() {
             "xlsx" | "xls" => Self::parse_excel(file_bytes, filename),
@@ -227,6 +228,9 @@ mod tests {
         let parsed = result.unwrap();
         assert_eq!(parsed.sheets.len(), 1);
         assert_eq!(parsed.total_rows, 2);
-        assert_eq!(parsed.sheets[0].headers, vec!["Loan ID", "Interest Rate", "State"]);
+        assert_eq!(
+            parsed.sheets[0].headers,
+            vec!["Loan ID", "Interest Rate", "State"]
+        );
     }
 }

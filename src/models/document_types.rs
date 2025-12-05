@@ -30,11 +30,15 @@ impl DocumentType {
     pub fn from_str(s: &str) -> Option<Self> {
         let normalized = s.to_lowercase().replace(" ", "_");
         match normalized.as_str() {
-            "credit_agreement" | "creditagreement" | "loan_agreement" => Some(Self::CreditAgreement),
+            "credit_agreement" | "creditagreement" | "loan_agreement" => {
+                Some(Self::CreditAgreement)
+            }
             "fee_letter" | "feeletter" => Some(Self::FeeLetter),
             "security_agreement" | "securityagreement" => Some(Self::SecurityAgreement),
             "guaranty" => Some(Self::Guaranty),
-            "assignment" | "assignment_agreement" | "assignment_&_assumption_agreement" => Some(Self::Assignment),
+            "assignment" | "assignment_agreement" | "assignment_&_assumption_agreement" => {
+                Some(Self::Assignment)
+            }
             "participation" | "participation_agreement" => Some(Self::Participation),
             "legal_opinion" | "legalopinion" => Some(Self::LegalOpinion),
             "generic" | "" => Some(Self::Generic),
@@ -43,7 +47,6 @@ impl DocumentType {
             _ => None,
         }
     }
-
 }
 
 // Document schema definitions below are planned for future use

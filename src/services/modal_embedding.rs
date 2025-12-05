@@ -89,14 +89,15 @@ impl ModalEmbeddingClient {
                 info!("{}", "=".repeat(80));
 
                 // Try to parse the response
-                let embedding_response: EmbeddingResponse = serde_json::from_str(&response_text).map_err(|e| {
-                    error!("Failed to parse embedding response: {}", e);
-                    error!("Response text was: {}", response_text);
-                    AppError::ExternalApiError(format!(
-                        "Failed to parse Modal embedding response: {}",
-                        e
-                    ))
-                })?;
+                let embedding_response: EmbeddingResponse = serde_json::from_str(&response_text)
+                    .map_err(|e| {
+                        error!("Failed to parse embedding response: {}", e);
+                        error!("Response text was: {}", response_text);
+                        AppError::ExternalApiError(format!(
+                            "Failed to parse Modal embedding response: {}",
+                            e
+                        ))
+                    })?;
 
                 // Check for error in response
                 if let Some(error_msg) = embedding_response.error {
@@ -192,7 +193,10 @@ impl ModalEmbeddingClient {
         chunks: Vec<String>,
     ) -> Result<BatchEmbeddingResult, AppError> {
         let total_chunks = chunks.len();
-        info!("Batch embedding {} chunks for document {}", total_chunks, document_id);
+        info!(
+            "Batch embedding {} chunks for document {}",
+            total_chunks, document_id
+        );
 
         if chunks.is_empty() {
             return Ok(BatchEmbeddingResult {
@@ -369,7 +373,10 @@ impl ModalEmbeddingClient {
             }
             _ => {
                 let error_text = response.text().await.unwrap_or_default();
-                error!("Batch embedding failed with status {}: {}", status, error_text);
+                error!(
+                    "Batch embedding failed with status {}: {}",
+                    status, error_text
+                );
                 Err(AppError::ExternalApiError(format!(
                     "Batch embedding failed: {}",
                     error_text

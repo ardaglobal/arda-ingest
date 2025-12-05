@@ -10,9 +10,7 @@ use uuid::Uuid;
 
 use crate::{
     error::AppError,
-    models::deal_extraction::{
-        ConfirmDealRequest, ConfirmDealResponse, DealPreviewResponse,
-    },
+    models::deal_extraction::{ConfirmDealRequest, ConfirmDealResponse, DealPreviewResponse},
     state::AppState,
 };
 
@@ -156,14 +154,10 @@ pub async fn get_extraction(
     info!("Fetching extraction results for document: {}", id);
 
     // Get extraction from database
-    let extraction = state
-        .document_db
-        .get_extraction(&id)
-        .await
-        .map_err(|e| {
-            error!("Failed to get extraction for document {}: {}", id, e);
-            AppError::InternalError(format!("Failed to get extraction: {}", e))
-        })?;
+    let extraction = state.document_db.get_extraction(&id).await.map_err(|e| {
+        error!("Failed to get extraction for document {}: {}", id, e);
+        AppError::InternalError(format!("Failed to get extraction: {}", e))
+    })?;
 
     if let Some(extraction_data) = extraction {
         debug!("Found extraction for document: {}", id);

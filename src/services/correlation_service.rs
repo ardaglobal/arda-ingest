@@ -2,8 +2,7 @@ use crate::{
     error::AppError,
     models::{
         correlation::{
-            DataDifference, DifferenceSeverity, DocumentLoanTapeAssociation,
-            MatchingSignal,
+            DataDifference, DifferenceSeverity, DocumentLoanTapeAssociation, MatchingSignal,
         },
         deal_extraction::DealExtractionResult,
         loan_tape::LoanTapeEntry,
@@ -87,7 +86,9 @@ impl CorrelationService {
         suggestions.sort_by(|a, b| {
             let score_a = a.confidence_score.unwrap_or(0.0);
             let score_b = b.confidence_score.unwrap_or(0.0);
-            score_b.partial_cmp(&score_a).unwrap_or(std::cmp::Ordering::Equal)
+            score_b
+                .partial_cmp(&score_a)
+                .unwrap_or(std::cmp::Ordering::Equal)
         });
 
         info!(
@@ -137,7 +138,10 @@ impl CorrelationService {
                     similarity,
                     WEIGHT_BORROWER_NAME,
                 )
-                .with_explanation(format!("Borrower name similarity: {:.1}%", similarity * 100.0));
+                .with_explanation(format!(
+                    "Borrower name similarity: {:.1}%",
+                    similarity * 100.0
+                ));
                 signals.push(signal);
                 total_weight_used += WEIGHT_BORROWER_NAME;
             }
@@ -154,7 +158,10 @@ impl CorrelationService {
                     similarity,
                     WEIGHT_LENDER_NAME,
                 )
-                .with_explanation(format!("Lender name similarity: {:.1}%", similarity * 100.0));
+                .with_explanation(format!(
+                    "Lender name similarity: {:.1}%",
+                    similarity * 100.0
+                ));
                 signals.push(signal);
                 total_weight_used += WEIGHT_LENDER_NAME;
             }
@@ -343,9 +350,10 @@ impl CorrelationService {
         if let (Some(doc_amount), Some(entry_amount)) =
             (&doc.principal_amount, &entry.data.principal_amount)
         {
-            if let (Some(doc_val), Some(entry_val)) =
-                (self.parse_amount(doc_amount), self.parse_amount(entry_amount))
-            {
+            if let (Some(doc_val), Some(entry_val)) = (
+                self.parse_amount(doc_amount),
+                self.parse_amount(entry_amount),
+            ) {
                 if doc_val != entry_val {
                     let percent_diff = ((doc_val - entry_val).abs() / entry_val * 100.0).round();
                     let severity = if percent_diff > 10.0 {
@@ -429,8 +437,7 @@ impl CorrelationService {
         }
 
         // Compare interest rates
-        if let (Some(doc_rate), Some(entry_rate)) =
-            (&doc.interest_rate, &entry.data.interest_rate)
+        if let (Some(doc_rate), Some(entry_rate)) = (&doc.interest_rate, &entry.data.interest_rate)
         {
             if doc_rate.trim().to_lowercase() != entry_rate.trim().to_lowercase() {
                 differences.push(DataDifference::new(
@@ -460,7 +467,9 @@ impl CorrelationService {
             .document_db
             .get_association(association_id)
             .await?
-            .ok_or_else(|| AppError::NotFound(format!("Association {} not found", association_id)))?;
+            .ok_or_else(|| {
+                AppError::NotFound(format!("Association {} not found", association_id))
+            })?;
 
         // Confirm it
         association.confirm(user_id);
@@ -495,7 +504,9 @@ impl CorrelationService {
             .document_db
             .get_association(association_id)
             .await?
-            .ok_or_else(|| AppError::NotFound(format!("Association {} not found", association_id)))?;
+            .ok_or_else(|| {
+                AppError::NotFound(format!("Association {} not found", association_id))
+            })?;
 
         // Reject it
         association.reject(user_id);
@@ -527,14 +538,21 @@ impl CorrelationService {
         self.document_db.create_association(&association).await?;
 
         // Update loan tape entry
-        if let Ok(Some(mut entry)) = self.document_db.get_loan_tape_entry(loan_tape_entry_id).await {
+        if let Ok(Some(mut entry)) = self
+            .document_db
+            .get_loan_tape_entry(loan_tape_entry_id)
+            .await
+        {
             entry.add_associated_document(*document_id);
             entry.confirmed_association_count += 1;
             entry.update_status(crate::models::loan_tape::CorrelationStatus::ManuallyAssociated);
             let _ = self.document_db.update_loan_tape_entry(&entry).await;
         }
 
-        info!("Created manual association: {} <-> {}", document_id, loan_tape_entry_id);
+        info!(
+            "Created manual association: {} <-> {}",
+            document_id, loan_tape_entry_id
+        );
         Ok(association)
     }
 }

@@ -88,11 +88,7 @@ impl CompanyService {
     }
 
     /// Create a request builder with authentication headers
-    fn request_builder(
-        &self,
-        method: reqwest::Method,
-        url: &str,
-    ) -> reqwest::RequestBuilder {
+    fn request_builder(&self, method: reqwest::Method, url: &str) -> reqwest::RequestBuilder {
         let mut builder = self.client.request(method, url);
 
         // Add API key if configured
@@ -172,7 +168,10 @@ impl CompanyService {
         company_type: String,
         industry: Option<String>,
     ) -> Result<Uuid, AppError> {
-        info!("Registering new company: {} (type: {})", company_name, company_type);
+        info!(
+            "Registering new company: {} (type: {})",
+            company_name, company_type
+        );
 
         // Generate a placeholder email for auto-created companies
         // In production, you might want to use a real email validation service
@@ -204,12 +203,9 @@ impl CompanyService {
 
         match status {
             StatusCode::OK | StatusCode::CREATED => {
-                let company_response = response
-                    .json::<CompanyResponse>()
-                    .await
-                    .map_err(|e| {
-                        AppError::ExternalApiError(format!("Failed to parse response: {}", e))
-                    })?;
+                let company_response = response.json::<CompanyResponse>().await.map_err(|e| {
+                    AppError::ExternalApiError(format!("Failed to parse response: {}", e))
+                })?;
 
                 info!(
                     "Successfully registered company: {} -> {}",
@@ -217,12 +213,8 @@ impl CompanyService {
                 );
 
                 // Cache the result
-                self.cache_company(
-                    &company_name,
-                    company_response.id,
-                    &company_type,
-                )
-                .await?;
+                self.cache_company(&company_name, company_response.id, &company_type)
+                    .await?;
 
                 Ok(company_response.id)
             }
@@ -253,7 +245,10 @@ impl CompanyService {
             }
             _ => {
                 let error_text = response.text().await.unwrap_or_default();
-                error!("Unexpected status {} for company registration: {}", status, error_text);
+                error!(
+                    "Unexpected status {} for company registration: {}",
+                    status, error_text
+                );
                 Err(AppError::ExternalApiError(format!(
                     "Unexpected response status {}: {}",
                     status, error_text
@@ -313,12 +308,8 @@ impl CompanyService {
 
         // Not in cache, register new company
         info!("Company not in cache, registering: {}", company_name);
-        self.register_company(
-            company_name.to_string(),
-            company_type.to_string(),
-            industry,
-        )
-        .await
+        self.register_company(company_name.to_string(), company_type.to_string(), industry)
+            .await
     }
 
     /// Get company details by UUID from ARDA API
@@ -336,12 +327,9 @@ impl CompanyService {
 
         match status {
             StatusCode::OK => {
-                let company_response = response
-                    .json::<CompanyResponse>()
-                    .await
-                    .map_err(|e| {
-                        AppError::ExternalApiError(format!("Failed to parse response: {}", e))
-                    })?;
+                let company_response = response.json::<CompanyResponse>().await.map_err(|e| {
+                    AppError::ExternalApiError(format!("Failed to parse response: {}", e))
+                })?;
                 Ok(company_response)
             }
             StatusCode::NOT_FOUND => {
@@ -359,7 +347,10 @@ impl CompanyService {
             }
             _ => {
                 let error_text = response.text().await.unwrap_or_default();
-                error!("Unexpected status {} for get company: {}", status, error_text);
+                error!(
+                    "Unexpected status {} for get company: {}",
+                    status, error_text
+                );
                 Err(AppError::ExternalApiError(format!(
                     "Unexpected response status {}: {}",
                     status, error_text
@@ -386,17 +377,14 @@ impl CompanyService {
         debug!("Fetching cache statistics");
 
         let query = "SELECT * FROM company_cache ORDER BY usage_count DESC";
-        let mut result = self
-            .db
-            .query(query)
-            .await
-            .map_err(|e| AppError::InternalError(format!("Failed to fetch cache stats: {}", e)))?;
+        let mut result =
+            self.db.query(query).await.map_err(|e| {
+                AppError::InternalError(format!("Failed to fetch cache stats: {}", e))
+            })?;
 
         let stats: Vec<CompanyCache> = result
             .take(0)
-            .map_err(|e| {
-                AppError::InternalError(format!("Failed to parse cache stats: {}", e))
-            })?;
+            .map_err(|e| AppError::InternalError(format!("Failed to parse cache stats: {}", e)))?;
 
         Ok(stats)
     }

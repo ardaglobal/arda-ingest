@@ -86,7 +86,14 @@ impl S3Service {
                 format!("{}/{}/{}", endpoint, self.bucket_name, key)
             } else {
                 // Virtual-hosted style for custom endpoint
-                format!("https://{}.{}/{}", self.bucket_name, endpoint.trim_start_matches("https://").trim_start_matches("http://"), key)
+                format!(
+                    "https://{}.{}/{}",
+                    self.bucket_name,
+                    endpoint
+                        .trim_start_matches("https://")
+                        .trim_start_matches("http://"),
+                    key
+                )
             }
         } else {
             // Standard AWS S3 URL format (virtual-hosted style)
@@ -101,16 +108,25 @@ impl S3Service {
     /// Generate a presigned URL for accessing an S3 object
     ///
     /// Returns a temporary URL that allows access to the object for a limited time (default 1 hour).
-    pub async fn get_presigned_url(&self, key: &str, expires_in_secs: u64) -> Result<String, AppError> {
+    pub async fn get_presigned_url(
+        &self,
+        key: &str,
+        expires_in_secs: u64,
+    ) -> Result<String, AppError> {
         use aws_sdk_s3::presigning::PresigningConfig;
         use std::time::Duration;
 
-        info!("Generating presigned URL for key: {} (expires in {} seconds)", key, expires_in_secs);
+        info!(
+            "Generating presigned URL for key: {} (expires in {} seconds)",
+            key, expires_in_secs
+        );
 
         let presigning_config = PresigningConfig::builder()
             .expires_in(Duration::from_secs(expires_in_secs))
             .build()
-            .map_err(|e| AppError::InternalError(format!("Failed to build presigning config: {}", e)))?;
+            .map_err(|e| {
+                AppError::InternalError(format!("Failed to build presigning config: {}", e))
+            })?;
 
         let presigned_request = self
             .client
@@ -119,7 +135,9 @@ impl S3Service {
             .key(key)
             .presigned(presigning_config)
             .await
-            .map_err(|e| AppError::InternalError(format!("Failed to generate presigned URL: {}", e)))?;
+            .map_err(|e| {
+                AppError::InternalError(format!("Failed to generate presigned URL: {}", e))
+            })?;
 
         let url = presigned_request.uri().to_string();
         info!("Generated presigned URL: {}", url);
@@ -151,10 +169,7 @@ impl S3Service {
                 bucket_name
             );
         } else {
-            info!(
-                "✅ S3 ARN validated: {} matches bucket name",
-                arn
-            );
+            info!("✅ S3 ARN validated: {} matches bucket name", arn);
         }
     }
 
@@ -221,7 +236,13 @@ impl S3Service {
 
     /// Check if bucket exists (useful for health checks)
     pub async fn check_bucket_exists(&self) -> Result<bool, AppError> {
-        match self.client.head_bucket().bucket(&self.bucket_name).send().await {
+        match self
+            .client
+            .head_bucket()
+            .bucket(&self.bucket_name)
+            .send()
+            .await
+        {
             Ok(_) => Ok(true),
             Err(e) => {
                 error!("Bucket check failed: {}", e);

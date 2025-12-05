@@ -46,7 +46,10 @@ impl TaxonomyInsertionService {
         // Parse the taxonomy document from JSON
         let taxonomy_doc: TaxonomyDocument = serde_json::from_value(nuextract_json.clone())
             .map_err(|e| {
-                error!("Failed to parse NuExtract JSON into taxonomy document: {}", e);
+                error!(
+                    "Failed to parse NuExtract JSON into taxonomy document: {}",
+                    e
+                );
                 AppError::ValidationError(format!(
                     "Invalid taxonomy document structure: {}. Expected a 'document_type' field.",
                     e
@@ -187,9 +190,7 @@ impl TaxonomyInsertionService {
 
         // Check for document_type field
         let doc_type = json.get("document_type").ok_or_else(|| {
-            AppError::ValidationError(
-                "NuExtract output missing 'document_type' field".to_string(),
-            )
+            AppError::ValidationError("NuExtract output missing 'document_type' field".to_string())
         })?;
 
         if !doc_type.is_string() {

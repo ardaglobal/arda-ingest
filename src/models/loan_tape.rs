@@ -443,7 +443,11 @@ impl LoanTapeEntry {
 
     /// Remove a document association
     pub fn remove_associated_document(&mut self, document_id: &Uuid) {
-        if let Some(pos) = self.associated_document_ids.iter().position(|id| id == document_id) {
+        if let Some(pos) = self
+            .associated_document_ids
+            .iter()
+            .position(|id| id == document_id)
+        {
             self.associated_document_ids.remove(pos);
             self.updated_at = Utc::now();
         }

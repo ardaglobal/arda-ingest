@@ -178,9 +178,21 @@ impl DealExtractionResult {
     /// Check if the extraction is empty (no meaningful data extracted)
     pub fn is_empty(&self) -> bool {
         // Check critical fields - if all are None/empty, consider it empty
-        let has_originator = self.originator_name.as_ref().map(|s| !s.trim().is_empty()).unwrap_or(false);
-        let has_borrower = self.borrower_name.as_ref().map(|s| !s.trim().is_empty()).unwrap_or(false);
-        let has_amount = self.principal_amount.as_ref().map(|s| !s.trim().is_empty()).unwrap_or(false);
+        let has_originator = self
+            .originator_name
+            .as_ref()
+            .map(|s| !s.trim().is_empty())
+            .unwrap_or(false);
+        let has_borrower = self
+            .borrower_name
+            .as_ref()
+            .map(|s| !s.trim().is_empty())
+            .unwrap_or(false);
+        let has_amount = self
+            .principal_amount
+            .as_ref()
+            .map(|s| !s.trim().is_empty())
+            .unwrap_or(false);
 
         // If none of the critical fields are populated, it's empty
         !has_originator && !has_borrower && !has_amount
@@ -191,7 +203,13 @@ impl DealExtractionResult {
     pub fn merge_with(&mut self, other: &DealExtractionResult) {
         macro_rules! merge_field {
             ($field:ident) => {
-                if self.$field.is_none() || self.$field.as_ref().map(|s| s.trim().is_empty()).unwrap_or(true) {
+                if self.$field.is_none()
+                    || self
+                        .$field
+                        .as_ref()
+                        .map(|s| s.trim().is_empty())
+                        .unwrap_or(true)
+                {
                     if let Some(value) = &other.$field {
                         if !value.trim().is_empty() {
                             self.$field = Some(value.clone());
@@ -202,7 +220,13 @@ impl DealExtractionResult {
         }
 
         // Merge party names and update confidence levels
-        if self.originator_name.is_none() || self.originator_name.as_ref().map(|s| s.trim().is_empty()).unwrap_or(true) {
+        if self.originator_name.is_none()
+            || self
+                .originator_name
+                .as_ref()
+                .map(|s| s.trim().is_empty())
+                .unwrap_or(true)
+        {
             if let Some(value) = &other.originator_name {
                 if !value.trim().is_empty() {
                     self.originator_name = Some(value.clone());
@@ -211,7 +235,13 @@ impl DealExtractionResult {
             }
         }
 
-        if self.investor_name.is_none() || self.investor_name.as_ref().map(|s| s.trim().is_empty()).unwrap_or(true) {
+        if self.investor_name.is_none()
+            || self
+                .investor_name
+                .as_ref()
+                .map(|s| s.trim().is_empty())
+                .unwrap_or(true)
+        {
             if let Some(value) = &other.investor_name {
                 if !value.trim().is_empty() {
                     self.investor_name = Some(value.clone());
@@ -220,7 +250,13 @@ impl DealExtractionResult {
             }
         }
 
-        if self.borrower_name.is_none() || self.borrower_name.as_ref().map(|s| s.trim().is_empty()).unwrap_or(true) {
+        if self.borrower_name.is_none()
+            || self
+                .borrower_name
+                .as_ref()
+                .map(|s| s.trim().is_empty())
+                .unwrap_or(true)
+        {
             if let Some(value) = &other.borrower_name {
                 if !value.trim().is_empty() {
                     self.borrower_name = Some(value.clone());

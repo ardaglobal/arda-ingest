@@ -91,19 +91,19 @@ impl FormatDetector {
         let format = match (arda_matches, traditional_matches) {
             // Strong ARDA indicators (3+ matches), few or no traditional indicators
             (arda, trad) if arda >= 3 && trad <= 1 => LoanTapeFormat::Arda,
-            
+
             // Strong traditional indicators (3+ matches), few or no ARDA indicators
             (arda, trad) if trad >= 3 && arda <= 1 => LoanTapeFormat::Traditional,
-            
+
             // Both have significant matches - mixed format
             (arda, trad) if arda >= 2 && trad >= 2 => LoanTapeFormat::Mixed,
-            
+
             // Some ARDA indicators present
             (arda, _) if arda >= 2 => LoanTapeFormat::Arda,
-            
+
             // Some traditional indicators present
             (_, trad) if trad >= 2 => LoanTapeFormat::Traditional,
-            
+
             // Not enough matches to determine format
             _ => LoanTapeFormat::Unknown,
         };
@@ -233,4 +233,3 @@ mod tests {
         assert_eq!(FormatDetector::normalize("Loan-to-Value"), "loantovalue");
     }
 }
-

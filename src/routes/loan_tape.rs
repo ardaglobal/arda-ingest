@@ -9,9 +9,7 @@ use uuid::Uuid;
 
 use crate::{
     error::AppError,
-    models::loan_tape::{
-        ListLoanTapeEntriesQuery, LoanTapeEntriesResponse, LoanTapeEntry,
-    },
+    models::loan_tape::{ListLoanTapeEntriesQuery, LoanTapeEntriesResponse, LoanTapeEntry},
     state::AppState,
 };
 
@@ -89,7 +87,11 @@ pub async fn list_loan_tape_entries(
         .list_loan_tape_entries(&user_id, &query)
         .await?;
 
-    info!("Found {} loan tape entries (total: {})", entries.len(), total);
+    info!(
+        "Found {} loan tape entries (total: {})",
+        entries.len(),
+        total
+    );
 
     Ok((
         StatusCode::OK,

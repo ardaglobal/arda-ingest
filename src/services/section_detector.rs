@@ -45,25 +45,20 @@ impl SectionDetector {
     pub fn new() -> Self {
         Self {
             // Matches patterns like "1. Definitions" or "1.01 Definitions"
-            numbered_section: Regex::new(
-                r"(?m)^(\d+(?:\.\d+)*)\.\s+([A-Z][A-Za-z\s,\-&/()]+)$"
-            )
-            .unwrap(),
+            numbered_section: Regex::new(r"(?m)^(\d+(?:\.\d+)*)\.\s+([A-Z][A-Za-z\s,\-&/()]+)$")
+                .unwrap(),
             // Matches "ARTICLE I - DEFINITIONS" or "ARTICLE 1: DEFINITIONS"
             article_header: Regex::new(
-                r"(?mi)^ARTICLE\s+([IVX\d]+)\s*[-:–—]\s*([A-Z][A-Za-z\s,\-&/()]+)$"
+                r"(?mi)^ARTICLE\s+([IVX\d]+)\s*[-:–—]\s*([A-Z][A-Za-z\s,\-&/()]+)$",
             )
             .unwrap(),
             // Matches "SECTION 1.01 - Definitions" or "Section 1.01: Definitions"
             section_header: Regex::new(
-                r"(?mi)^SECTION\s+(\d+(?:\.\d+)*)\s*[-:–—]\s*([A-Za-z][A-Za-z\s,\-&/()]+)$"
+                r"(?mi)^SECTION\s+(\d+(?:\.\d+)*)\s*[-:–—]\s*([A-Za-z][A-Za-z\s,\-&/()]+)$",
             )
             .unwrap(),
             // Matches all caps headers like "DEFINITIONS" or "REPRESENTATIONS AND WARRANTIES"
-            all_caps_header: Regex::new(
-                r"(?m)^([A-Z][A-Z\s,\-&/()]{2,})$"
-            )
-            .unwrap(),
+            all_caps_header: Regex::new(r"(?m)^([A-Z][A-Z\s,\-&/()]{2,})$").unwrap(),
         }
     }
 
@@ -193,9 +188,9 @@ impl SectionDetector {
             .filter(|section| {
                 // Keep section if its title contains any expected keyword
                 let title_lower = section.title.to_lowercase();
-                expected_keywords.iter().any(|keyword| {
-                    title_lower.contains(&keyword.to_lowercase())
-                })
+                expected_keywords
+                    .iter()
+                    .any(|keyword| title_lower.contains(&keyword.to_lowercase()))
             })
             .collect()
     }

@@ -61,26 +61,32 @@ pub async fn cancel_document(
 
     // Step 2: Check if cancellation is allowed
     if document.status == "complete" {
-        warn!(
-            "Cannot cancel document {} - already complete",
-            id
-        );
+        warn!("Cannot cancel document {} - already complete", id);
         return Err(AppError::ValidationError(
             "Cannot cancel a document that has already completed processing".to_string(),
         ));
     }
 
-    info!("Document {} has status '{}' - proceeding with cancellation", id, document.status);
+    info!(
+        "Document {} has status '{}' - proceeding with cancellation",
+        id, document.status
+    );
 
     // Step 3: Request cancellation of active task (if any)
     let task_was_cancelled = state.task_registry.cancel(&id).await;
 
     if task_was_cancelled {
-        info!("Cancellation signal sent to active task for document {}", id);
+        info!(
+            "Cancellation signal sent to active task for document {}",
+            id
+        );
         // Give the task a moment to process the cancellation signal
         tokio::time::sleep(tokio::time::Duration::from_millis(500)).await;
     } else {
-        info!("No active task found for document {} - proceeding with cleanup", id);
+        info!(
+            "No active task found for document {} - proceeding with cleanup",
+            id
+        );
     }
 
     // Step 4: Perform cleanup (best-effort)
