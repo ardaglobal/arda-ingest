@@ -3,16 +3,19 @@ use crate::{
     error::AppError,
     models::pipeline::{OcrMetadata, OcrResult},
 };
+use image::ImageFormat;
+use pdfium_render::prelude::*;
 use reqwest::{Client, StatusCode};
 use serde::{Deserialize, Serialize};
+use std::io::Cursor;
 use std::sync::Arc;
 use tokio::sync::Semaphore;
-use tracing::{debug, error, info, warn};
+use tracing::{debug, error, info};
 
-/// Modal OCR client for DeepSeek multimodal OCR model
+/// Modal OCR client for PaddleOCR-VL model
 ///
-/// Streams PDF bytes to Modal-hosted DeepSeek OCR endpoint
-/// and returns extracted text with metadata.
+/// Sends PDF pages as images to Modal-hosted PaddleOCR-VL endpoint
+/// using OpenAI-compatible chat completions API format.
 ///
 /// Uses a global semaphore to limit total concurrent requests across
 /// all documents, preventing Modal service overload during batch processing.
@@ -25,55 +28,72 @@ pub struct ModalOcrClient {
     global_request_limiter: Arc<Semaphore>,
 }
 
-/// Request payload for OCR endpoint
+/// OpenAI-compatible chat completion request for PaddleOCR
 #[derive(Debug, Serialize)]
-struct OcrRequest {
-    /// Base64-encoded PDF document
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pdf_base64: Option<String>,
-
-    /// Image base64 (if processing image instead of PDF)
-    #[serde(skip_serializing_if = "Option::is_none")]
-    image_base64: Option<String>,
-
-    /// PDF URL (if providing URL instead of base64)
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pdf_url: Option<String>,
-
-    /// Image URL (if providing URL instead of base64)
-    #[serde(skip_serializing_if = "Option::is_none")]
-    image_url: Option<String>,
+struct ChatCompletionRequest {
+    model: String,
+    messages: Vec<ChatMessage>,
+    temperature: f32,
+    max_tokens: u32,
 }
 
-/// Response from OCR endpoint
+#[derive(Debug, Serialize)]
+struct ChatMessage {
+    role: String,
+    content: Vec<MessageContent>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum MessageContent {
+    #[serde(rename = "image_url")]
+    ImageUrl { image_url: ImageUrl },
+    Text { text: String },
+}
+
+#[derive(Debug, Serialize)]
+struct ImageUrl {
+    url: String,
+}
+
+/// OpenAI-compatible chat completion response from PaddleOCR
 #[derive(Debug, Deserialize)]
-struct OcrResponse {
-    /// Extracted text
-    text: String,
-
-    /// Number of pages
+struct ChatCompletionResponse {
+    id: String,
+    object: String,
+    created: u64,
+    model: String,
+    choices: Vec<Choice>,
     #[serde(default)]
-    page_count: Option<usize>,
+    usage: Option<Usage>,
+}
 
-    /// Detected language
+/// Error response from Modal service (can come with HTTP 200)
+#[derive(Debug, Deserialize)]
+struct ErrorResponse {
+    error: String,
     #[serde(default)]
-    language: Option<String>,
+    traceback: Option<String>,
+}
 
-    /// Confidence score
-    #[serde(default)]
-    confidence: Option<f64>,
+#[derive(Debug, Deserialize)]
+struct Choice {
+    index: u32,
+    message: AssistantMessage,
+    finish_reason: String,
+}
 
-    /// Processing time in milliseconds
-    #[serde(default)]
-    processing_time_ms: Option<f64>,
+#[derive(Debug, Deserialize)]
+struct AssistantMessage {
+    role: String,
+    content: String,
+}
 
-    /// Model version
-    #[serde(default)]
-    model_version: Option<String>,
-
-    /// Warnings
-    #[serde(default)]
-    warnings: Vec<String>,
+#[derive(Debug, Deserialize)]
+struct Usage {
+    prompt_tokens: u32,
+    completion_tokens: u32,
+    total_tokens: u32,
 }
 
 impl ModalOcrClient {
@@ -102,7 +122,78 @@ impl ModalOcrClient {
         }
     }
 
-    /// Process a PDF document and extract text via OCR
+    /// Convert PDF pages to PNG images
+    ///
+    /// # Arguments
+    /// * `pdf_bytes` - Raw PDF file bytes
+    ///
+    /// # Returns
+    /// Vector of PNG image bytes (one per page)
+    fn convert_pdf_to_png(pdf_bytes: &[u8]) -> Result<Vec<Vec<u8>>, AppError> {
+        debug!("Converting PDF to PNG images...");
+
+        // Initialize Pdfium
+        let pdfium = Pdfium::new(
+            Pdfium::bind_to_library(Pdfium::pdfium_platform_library_name_at_path("./"))
+                .or_else(|_| Pdfium::bind_to_system_library())
+                .map_err(|e| {
+                    error!("Failed to initialize Pdfium library: {}", e);
+                    AppError::InternalError(format!("PDF library initialization failed: {}", e))
+                })?,
+        );
+
+        // Load PDF document
+        let document = pdfium
+            .load_pdf_from_byte_slice(pdf_bytes, None)
+            .map_err(|e| {
+                error!("Failed to load PDF document: {}", e);
+                AppError::ValidationError(format!("Invalid PDF document: {}", e))
+            })?;
+
+        let page_count = document.pages().len();
+        debug!("PDF has {} pages", page_count);
+
+        let mut png_images = Vec::new();
+
+        // Convert each page to PNG
+        for page_index in 0..page_count {
+            let page = document.pages().get(page_index).map_err(|e| {
+                error!("Failed to get page {}: {}", page_index, e);
+                AppError::InternalError(format!("Failed to get PDF page: {}", e))
+            })?;
+
+            // Render page to bitmap at 300 DPI for good OCR quality
+            let render_config = PdfRenderConfig::new()
+                .set_target_width(2550) // 8.5" at 300 DPI
+                .set_maximum_height(3300) // 11" at 300 DPI
+                .rotate_if_landscape(PdfPageRenderRotation::Degrees90, true);
+
+            let bitmap = page.render_with_config(&render_config).map_err(|e| {
+                error!("Failed to render page {} to bitmap: {}", page_index, e);
+                AppError::InternalError(format!("Failed to render PDF page: {}", e))
+            })?;
+
+            // Convert bitmap to PNG bytes
+            let image = bitmap.as_image();
+            let mut png_bytes = Vec::new();
+            let mut cursor = Cursor::new(&mut png_bytes);
+
+            image
+                .write_to(&mut cursor, ImageFormat::Png)
+                .map_err(|e| {
+                    error!("Failed to encode page {} as PNG: {}", page_index, e);
+                    AppError::InternalError(format!("Failed to encode PNG: {}", e))
+                })?;
+
+            debug!("Page {} converted to PNG ({} bytes)", page_index, png_bytes.len());
+            png_images.push(png_bytes);
+        }
+
+        info!("Successfully converted {} PDF pages to PNG images", page_count);
+        Ok(png_images)
+    }
+
+    /// Process a PDF document and extract text via OCR using PaddleOCR-VL
     ///
     /// # Arguments
     /// * `pdf_bytes` - Raw PDF file bytes
@@ -116,7 +207,7 @@ impl ModalOcrClient {
         filename: &str,
     ) -> Result<OcrResult, AppError> {
         info!(
-            "Processing document via Modal OCR: {} ({} bytes)",
+            "Processing document via PaddleOCR-VL: {} ({} bytes)",
             filename,
             pdf_bytes.len()
         );
@@ -126,19 +217,95 @@ impl ModalOcrClient {
             self.ocr_endpoint, filename
         );
 
-        // Base64 encode the PDF
-        debug!("Encoding PDF to base64...");
-        let pdf_base64 =
-            base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &pdf_bytes);
+        // Convert PDF to PNG images (one per page)
+        let png_images = Self::convert_pdf_to_png(&pdf_bytes)?;
+        let page_count = png_images.len();
 
-        debug!("Base64 encoded size: {} characters", pdf_base64.len());
+        info!("Processing {} pages...", page_count);
 
-        // Create JSON request payload
-        let request_payload = OcrRequest {
-            pdf_base64: Some(pdf_base64),
-            image_base64: None,
-            pdf_url: None,
-            image_url: None,
+        // Process each page and collect results
+        let mut all_text = Vec::new();
+        let mut total_processing_time = 0.0f64;
+
+        for (page_index, png_bytes) in png_images.iter().enumerate() {
+            debug!("Processing page {}/{}...", page_index + 1, page_count);
+
+            let page_result = self.process_single_image(png_bytes, page_index).await?;
+
+            all_text.push(page_result.text);
+
+            // Track processing time if available
+            if let Some(proc_time) = page_result.metadata.processing_time_ms {
+                total_processing_time += proc_time;
+            }
+        }
+
+        // Combine all page text with page separators
+        let combined_text = all_text.join("\n\n--- Page Break ---\n\n");
+
+        info!(
+            "OCR completed for {}: {} pages, {} characters total",
+            filename,
+            page_count,
+            combined_text.len()
+        );
+
+        Ok(OcrResult {
+            text: combined_text,
+            metadata: OcrMetadata {
+                page_count: Some(page_count),
+                language: None,
+                confidence: None,
+                processing_time_ms: Some(total_processing_time),
+                model_version: Some("PaddlePaddle/PaddleOCR-VL".to_string()),
+                warnings: vec![],
+            },
+        })
+    }
+
+    /// Process a single PNG image via OCR
+    ///
+    /// # Arguments
+    /// * `png_bytes` - PNG image bytes
+    /// * `page_index` - Page number (for logging)
+    ///
+    /// # Returns
+    /// OCR result with extracted text
+    async fn process_single_image(
+        &self,
+        png_bytes: &[u8],
+        page_index: usize,
+    ) -> Result<OcrResult, AppError> {
+        // Encode PNG to base64
+        let png_base64 =
+            base64::Engine::encode(&base64::engine::general_purpose::STANDARD, png_bytes);
+
+        debug!(
+            "Page {} - Base64 encoded size: {} characters",
+            page_index,
+            png_base64.len()
+        );
+
+        // Create OpenAI-compatible chat completion request with PNG image
+        let data_url = format!("data:image/png;base64,{}", png_base64);
+
+        let request_payload = ChatCompletionRequest {
+            model: "PaddlePaddle/PaddleOCR-VL".to_string(),
+            messages: vec![ChatMessage {
+                role: "user".to_string(),
+                content: vec![
+                    MessageContent::ImageUrl {
+                        image_url: ImageUrl {
+                            url: data_url,
+                        },
+                    },
+                    MessageContent::Text {
+                        text: "OCR:".to_string(),
+                    },
+                ],
+            }],
+            temperature: 0.0,
+            max_tokens: 16384, // Increased for longer documents
         };
 
         debug!("Waiting for global OCR request permit...");
@@ -149,7 +316,7 @@ impl ModalOcrClient {
             AppError::InternalError(format!("Semaphore error: {}", e))
         })?;
 
-        info!("Acquired global OCR request permit, sending POST request to Modal OCR endpoint");
+        info!("Acquired global OCR request permit, sending POST request to PaddleOCR endpoint");
 
         // Send request to Modal OCR endpoint
         let response = self
@@ -161,55 +328,87 @@ impl ModalOcrClient {
             .await
             .map_err(|e| {
                 error!("Failed to send OCR request to {}: {}", self.ocr_endpoint, e);
-                AppError::ExternalApiError(format!("Modal OCR request failed: {}", e))
+                AppError::ExternalApiError(format!("PaddleOCR request failed: {}", e))
             })?;
 
         // Note: _permit is automatically dropped here, releasing the semaphore
 
         let status = response.status();
-        debug!("Received response from Modal OCR: status={}", status);
+        debug!("Received response from PaddleOCR: status={}", status);
 
         match status {
             StatusCode::OK => {
                 debug!("OCR request successful");
 
-                let ocr_response: OcrResponse = response.json().await.map_err(|e| {
-                    error!("Failed to parse OCR response: {}", e);
-                    AppError::ExternalApiError(format!("Failed to parse Modal OCR response: {}", e))
+                // Get raw response text first for debugging
+                let response_text = response.text().await.map_err(|e| {
+                    error!("Failed to read OCR response body: {}", e);
+                    AppError::ExternalApiError(format!("Failed to read PaddleOCR response: {}", e))
                 })?;
 
-                // Debug: Log OCR response metadata
-                debug!("OCR response metadata: page_count={:?}, language={:?}, confidence={:?}, processing_time_ms={:?}",
-                    ocr_response.page_count,
-                    ocr_response.language,
-                    ocr_response.confidence,
-                    ocr_response.processing_time_ms
+                debug!("Raw OCR response (first 500 chars): {}",
+                    if response_text.len() > 500 { &response_text[..500] } else { &response_text }
                 );
+
+                // Check if this is an error response (Modal can return errors with HTTP 200)
+                if let Ok(error_response) = serde_json::from_str::<ErrorResponse>(&response_text) {
+                    error!("Modal OCR service returned error: {}", error_response.error);
+                    if let Some(traceback) = &error_response.traceback {
+                        debug!("Error traceback: {}", traceback);
+                    }
+                    return Err(AppError::ExternalApiError(format!(
+                        "PaddleOCR processing failed: {}",
+                        error_response.error
+                    )));
+                }
+
+                // Parse as successful response
+                let chat_response: ChatCompletionResponse = serde_json::from_str(&response_text).map_err(|e| {
+                    error!("Failed to parse OCR response: {}", e);
+                    error!("Response was: {}", if response_text.len() > 2000 {
+                        format!("{}... (truncated, total length: {})", &response_text[..2000], response_text.len())
+                    } else {
+                        response_text.clone()
+                    });
+                    AppError::ExternalApiError(format!("Failed to parse PaddleOCR response: {}", e))
+                })?;
+
+                // Extract text from the first choice
+                if chat_response.choices.is_empty() {
+                    return Err(AppError::ExternalApiError(
+                        "PaddleOCR response contains no choices".to_string(),
+                    ));
+                }
+
+                let extracted_text = &chat_response.choices[0].message.content;
 
                 // Clean up the OCR text to remove special tokens
-                let cleaned_text = Self::clean_ocr_text(&ocr_response.text);
+                let cleaned_text = Self::clean_ocr_text(extracted_text);
 
                 info!(
-                    "OCR completed: {} pages, {} characters extracted (cleaned: {})",
-                    ocr_response.page_count.unwrap_or(0),
-                    ocr_response.text.len(),
-                    cleaned_text.len()
+                    "OCR completed: {} characters extracted (cleaned: {}), model: {}",
+                    extracted_text.len(),
+                    cleaned_text.len(),
+                    chat_response.model
                 );
 
-                // Warn if page_count is missing
-                if ocr_response.page_count.is_none() {
-                    warn!("⚠️  Modal OCR response did not include page_count - check Modal service configuration");
+                // Log token usage if available
+                if let Some(usage) = &chat_response.usage {
+                    debug!(
+                        "Token usage: prompt={}, completion={}, total={}",
+                        usage.prompt_tokens, usage.completion_tokens, usage.total_tokens
+                    );
                 }
 
                 Ok(OcrResult {
                     text: cleaned_text,
                     metadata: OcrMetadata {
-                        page_count: ocr_response.page_count,
-                        language: ocr_response.language,
-                        confidence: ocr_response.confidence,
-                        processing_time_ms: ocr_response.processing_time_ms,
-                        model_version: ocr_response.model_version,
-                        warnings: ocr_response.warnings,
+                        page_count: None, // PaddleOCR doesn't provide page count in response
+                        language: None,   // Not provided in OpenAI format
+                        confidence: None, // Not provided in OpenAI format
+                        processing_time_ms: None, // Could calculate from created timestamp if needed
+                        model_version: Some(chat_response.model.clone()),
+                        warnings: vec![],
                     },
                 })
             }
@@ -260,7 +459,7 @@ impl ModalOcrClient {
         }
     }
 
-    /// Clean OCR text by removing special tokens and artifacts from DeepSeek model
+    /// Clean OCR text by removing special tokens and artifacts
     ///
     /// Removes:
     /// - Special tokens like <|ref|>, <|box|>, <|...|>, etc.

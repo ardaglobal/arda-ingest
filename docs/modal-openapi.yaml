@@ -1,0 +1,168 @@
+openapi: 3.0.3
+info:
+  title: ARDA Ingestion Pipeline
+  description: API for the ARDA Ingestion Pipeline
+  version: 1.0.0
+servers:
+  - url: http://localhost:5678
+components:
+  schemas:
+    $ref: "openapi.yaml"
+/v1/chat/completions:
+  post:
+    tags:
+      - OCR
+    summary: PaddleOCR-VL Chat Completions (OpenAI-compatible)
+    description: |
+      Perform OCR on images using PaddleOCR-VL through OpenAI-compatible chat completions API.
+
+      **Model Specifications:**
+      - Model: PaddlePaddle/PaddleOCR-VL
+      - Parameters: 0.9 billion (0.9B)
+      - Architecture: Vision-Language model optimized for OCR
+      - Precision: bfloat16 (BF16)
+      - Backend: vLLM serve with OpenAI-compatible API
+      - Hardware: NVIDIA A100 GPU (40GB)
+
+      **Capabilities:**
+      - OCR (text extraction)
+      - Table recognition
+      - Formula recognition
+      - Chart recognition
+
+      **Performance:**
+      - Throughput: ~1.8 pages/second (with 16 parallel workers)
+      - Latency: 0.6-2.5s per page
+      - Concurrent requests: Up to 100 per container
+      - Accuracy: 99.16% character-level, 98.49% word-level
+
+      **Usage:**
+      Send images as base64-encoded data URLs in OpenAI chat format.
+      Use the prompt "OCR:" to trigger text extraction.
+
+    operationId: paddleOCRChatCompletion
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/PaddleOCRRequest"
+          examples:
+            singleImage:
+              summary: OCR single image
+              value:
+                model: "PaddlePaddle/PaddleOCR-VL"
+                messages:
+                  - role: "user"
+                    content:
+                      - type: "image_url"
+                        image_url:
+                          url: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAA..."
+                      - type: "text"
+                        text: "OCR:"
+                temperature: 0.0
+                max_tokens: 4096
+
+            pdfPage:
+              summary: OCR PDF page (converted to PNG)
+              value:
+                model: "PaddlePaddle/PaddleOCR-VL"
+                messages:
+                  - role: "user"
+                    content:
+                      - type: "image_url"
+                        image_url:
+                          url: "data:image/png;base64,JVBERi0xLjQK..."
+                      - type: "text"
+                        text: "OCR:"
+                temperature: 0.0
+                max_tokens: 4096
+
+    responses:
+      "200":
+        description: OCR processing successful
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PaddleOCRResponse"
+            examples:
+              success:
+                summary: Successful OCR extraction
+                value:
+                  id: "chatcmpl-123"
+                  object: "chat.completion"
+                  created: 1677652288
+                  model: "PaddlePaddle/PaddleOCR-VL"
+                  choices:
+                    - index: 0
+                      message:
+                        role: "assistant"
+                        content: |
+                          # Credit Agreement
+
+                          This agreement is made between XPEL, INC. and Wells Fargo Bank...
+                      finish_reason: "stop"
+                  usage:
+                    prompt_tokens: 512
+                    completion_tokens: 1024
+                    total_tokens: 1536
+
+      "400":
+        description: Invalid request
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ErrorResponse"
+            examples:
+              invalidFormat:
+                summary: Invalid image format
+                value:
+                  error: "cannot identify image file"
+
+      "500":
+        description: Processing failed
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ErrorResponse"
+            examples:
+              processingError:
+                summary: vLLM processing error
+                value:
+                  error: "Model inference failed"
+
+/paddleocr-health:
+  get:
+    tags:
+      - OCR
+    summary: PaddleOCR service health check
+    description: Check if the PaddleOCR-VL service is healthy and ready
+    operationId: paddleOCRHealth
+    responses:
+      "200":
+        description: Service is healthy
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                status:
+                  type: string
+                  example: "healthy"
+                model:
+                  type: string
+                  example: "PaddlePaddle/PaddleOCR-VL"
+                parameters:
+                  type: string
+                  example: "0.9B"
+                capabilities:
+                  type: array
+                  items:
+                    type: string
+                  example: ["ocr", "table", "formula", "chart"]
+                backend:
+                  type: string
+                  example: "vLLM-serve"
+                api:
+                  type: string
+                  example: "OpenAI-compatible"
