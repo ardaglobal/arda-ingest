@@ -255,10 +255,11 @@ pub struct BulkLoanTapeResponse {
 }
 
 /// Correlation status tracking the lifecycle of a loan tape entry
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum CorrelationStatus {
     /// Entry uploaded but not yet correlated with documents
+    #[default]
     Pending,
     /// Matching suggestions have been generated
     PendingSuggestions,
@@ -266,12 +267,6 @@ pub enum CorrelationStatus {
     Confirmed,
     /// Manually associated by user
     ManuallyAssociated,
-}
-
-impl Default for CorrelationStatus {
-    fn default() -> Self {
-        Self::Pending
-    }
 }
 
 /// Data extracted from a single row in a loan tape CSV/Excel file

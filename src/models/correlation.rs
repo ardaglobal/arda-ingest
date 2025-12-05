@@ -3,10 +3,11 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 /// Association status tracking the lifecycle of a document-to-loan-tape match
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum AssociationStatus {
     /// AI-suggested match, awaiting user review
+    #[default]
     Suggested,
     /// User has confirmed this match
     Confirmed,
@@ -16,14 +17,8 @@ pub enum AssociationStatus {
     ManuallyCreated,
 }
 
-impl Default for AssociationStatus {
-    fn default() -> Self {
-        Self::Suggested
-    }
-}
-
 /// Association type categorizing how the document relates to the loan tape entry
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum AssociationType {
     /// Primary loan documentation (Credit Agreement, Loan Agreement)
@@ -39,13 +34,8 @@ pub enum AssociationType {
     /// Supporting or miscellaneous document
     Supporting,
     /// Unknown or unclassified document type
+    #[default]
     Unknown,
-}
-
-impl Default for AssociationType {
-    fn default() -> Self {
-        Self::Unknown
-    }
 }
 
 /// Severity level for data differences between document and loan tape

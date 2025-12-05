@@ -3,23 +3,18 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 /// Confidence level for extracted party roles
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum ConfidenceLevel {
     /// High confidence: Specific role explicitly found (e.g., "Administrative Agent")
     High,
     /// Medium confidence: Generic role found (e.g., "Lender")
+    #[default]
     Medium,
     /// Low confidence: Inferred from context without explicit role
     Low,
     /// Ambiguous: Multiple conflicting roles found, requires human review
     Ambiguous,
-}
-
-impl Default for ConfidenceLevel {
-    fn default() -> Self {
-        Self::Medium
-    }
 }
 
 /// Deal-level information extracted from documents (PDFs, credit agreements, etc.)
