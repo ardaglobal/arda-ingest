@@ -93,6 +93,7 @@ impl SemanticSearchService {
         #[derive(Debug, Deserialize)]
         struct EmbeddingRecord {
             #[serde(skip_deserializing)]
+            #[allow(dead_code)]
             id: String,
             document_id: String,
             chunk_index: usize,
@@ -100,6 +101,7 @@ impl SemanticSearchService {
             embedding_vector: Vec<f64>,
             metadata: ChunkMetadata,
             #[serde(default)]
+            #[allow(dead_code)]
             created_at: Option<chrono::DateTime<chrono::Utc>>,
         }
 
@@ -184,6 +186,7 @@ impl SemanticSearchService {
         #[derive(Debug, Deserialize)]
         struct EmbeddingRecord {
             #[serde(skip_deserializing)]
+            #[allow(dead_code)]
             id: String,
             document_id: String,
             chunk_index: usize,

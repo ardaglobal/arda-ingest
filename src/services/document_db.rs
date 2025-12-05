@@ -681,6 +681,7 @@ impl DocumentDbService {
     /// Retrieve all embeddings for a document
     ///
     /// Returns all embedding chunks for a given document ID, ordered by chunk_index.
+    #[allow(dead_code)]
     pub async fn get_embeddings(
         &self,
         document_id: &str,
@@ -781,6 +782,7 @@ impl DocumentDbService {
     }
 
     /// Update loan tape ID for a document after deal confirmation
+    #[allow(dead_code)]
     pub async fn update_loan_tape_id(
         &self,
         id: &Uuid,
@@ -1015,6 +1017,7 @@ impl DocumentDbService {
     }
 
     /// Count documents by user
+    #[allow(dead_code)]
     pub async fn count_documents_by_user(&self, user_id: &str) -> Result<usize, AppError> {
         debug!("Counting documents for user {}", user_id);
 
@@ -1400,6 +1403,7 @@ impl DocumentDbService {
     }
 
     /// Delete an association
+    #[allow(dead_code)]
     pub async fn delete_association(&self, id: &Uuid) -> Result<(), AppError> {
         debug!("Deleting association: {}", id);
 

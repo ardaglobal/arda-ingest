@@ -269,6 +269,7 @@ impl ModalOcrClient {
     }
 
     /// Health check for OCR endpoint
+    #[allow(dead_code)]
     pub async fn health_check(&self) -> Result<(), AppError> {
         debug!("Performing health check on Modal OCR endpoint");
 

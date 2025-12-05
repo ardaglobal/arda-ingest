@@ -14,6 +14,7 @@ use uuid::Uuid;
 ///
 /// This service stores the BAML-validated JSON from NuExtract in SurrealDB
 /// for AI agents to query and analyze document insights.
+#[allow(dead_code)]
 #[derive(Clone)]
 pub struct SurrealDbTaxonomyService {
     db: Surreal<Any>,
@@ -51,6 +52,7 @@ pub struct TaxonomyDocument {
 
 /// Record ID returned from SurrealDB
 #[derive(Debug, Deserialize)]
+#[allow(dead_code)]
 struct RecordId {
     id: String,
 }
@@ -178,6 +180,7 @@ impl SurrealDbTaxonomyService {
     }
 
     /// Retrieve a taxonomy document by ID
+    #[allow(dead_code)]
     pub async fn get_taxonomy_document(
         &self,
         id: &str,
@@ -197,6 +200,7 @@ impl SurrealDbTaxonomyService {
     }
 
     /// Query taxonomy documents by type
+    #[allow(dead_code)]
     pub async fn query_by_document_type(
         &self,
         document_type: &str,
@@ -232,6 +236,7 @@ impl SurrealDbTaxonomyService {
     }
 
     /// Search taxonomy documents by document_id
+    #[allow(dead_code)]
     pub async fn search_by_document_id(
         &self,
         document_id: &str,
@@ -257,6 +262,7 @@ impl SurrealDbTaxonomyService {
     }
 
     /// Update metadata for a taxonomy document
+    #[allow(dead_code)]
     pub async fn update_metadata(
         &self,
         id: &str,
@@ -283,6 +289,7 @@ impl SurrealDbTaxonomyService {
     }
 
     /// Get all document types
+    #[allow(dead_code)]
     pub async fn get_all_document_types(&self) -> Result<Vec<String>, AppError> {
         debug!("Retrieving all document types");
 
@@ -309,6 +316,7 @@ impl SurrealDbTaxonomyService {
     }
 
     /// Count documents by type
+    #[allow(dead_code)]
     pub async fn count_by_type(&self, document_type: &str) -> Result<usize, AppError> {
         debug!("Counting documents of type: {}", document_type);
 
@@ -346,6 +354,7 @@ impl SurrealDbTaxonomyService {
     ///
     /// # Returns
     /// Vector of covenant objects with their source document information
+    #[allow(dead_code)]
     pub async fn query_covenants(
         &self,
         document_id: Option<&str>,
@@ -354,7 +363,7 @@ impl SurrealDbTaxonomyService {
         info!("Querying covenants from Credit Agreement documents");
 
         // Build query based on filters
-        let query = if let Some(doc_id) = document_id {
+        let query = if let Some(_doc_id) = document_id {
             format!(
                 "SELECT id, document_id, structured_data.covenants FROM taxonomy_documents \
                  WHERE document_type = 'credit_agreement' AND document_id = $doc_id"
@@ -435,6 +444,7 @@ impl SurrealDbTaxonomyService {
     ///
     /// # Returns
     /// Tuple of (filtered covenant Vec, total count before pagination)
+    #[allow(dead_code)]
     pub async fn query_covenants_filtered(
         &self,
         query: &crate::models::covenant_query::CovenantQuery,

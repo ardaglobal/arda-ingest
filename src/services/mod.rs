@@ -8,7 +8,6 @@ pub mod deal_tape_validator;
 pub mod deal_transformer;
 pub mod document_db;
 pub mod extraction_transformer;
-pub mod extraction_validator;
 pub mod field_mapper;
 pub mod format_detector;
 pub mod loan_tape_transformer;

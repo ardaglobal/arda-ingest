@@ -54,6 +54,7 @@ struct ExtractResponse {
 
     /// Success flag
     #[serde(default)]
+    #[allow(dead_code)]
     success: bool,
 
     /// Backend used (e.g., "vLLM")
@@ -62,6 +63,7 @@ struct ExtractResponse {
 
     /// Error message if success=false
     #[serde(default)]
+    #[allow(dead_code)]
     error: Option<String>,
 }
 
@@ -126,6 +128,7 @@ impl ModalExtractClient {
     ///
     /// # Returns
     /// ExtractionResult with structured data matching the template
+    #[allow(dead_code)]
     pub async fn extract(
         &self,
         text: &str,
@@ -445,6 +448,7 @@ impl ModalExtractClient {
     ///
     /// # Returns
     /// Vector of ExtractionResults, one per section
+    #[allow(dead_code)]
     pub async fn extract_batch(
         &self,
         sections: &[String],
@@ -486,6 +490,7 @@ impl ModalExtractClient {
     }
 
     /// Health check for NuExtract endpoint
+    #[allow(dead_code)]
     pub async fn health_check(&self) -> Result<(), AppError> {
         debug!("Performing health check on Modal NuExtract endpoint");
 

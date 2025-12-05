@@ -5,7 +5,7 @@ use crate::{
 };
 use std::sync::Arc;
 use tokio::sync::Semaphore;
-use tracing::{debug, error, info, warn};
+use tracing::{debug, error, info};
 use uuid::Uuid;
 
 /// Batch processor manages concurrent document processing with bounded parallelism
@@ -21,6 +21,7 @@ pub struct BatchProcessor {
     max_concurrency: usize,
 }
 
+#[allow(dead_code)]
 /// Document to be processed in a batch
 #[derive(Debug, Clone)]
 pub struct BatchDocument {
@@ -160,6 +161,7 @@ impl BatchProcessor {
     }
 
     /// Get the configured maximum concurrency
+    #[allow(dead_code)]
     pub fn max_concurrency(&self) -> usize {
         self.max_concurrency
     }

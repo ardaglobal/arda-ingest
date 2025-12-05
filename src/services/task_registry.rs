@@ -8,12 +8,15 @@ use uuid::Uuid;
 /// Handle for a spawned background processing task
 pub struct TaskHandle {
     /// The tokio task handle
+    #[allow(dead_code)]
     pub handle: JoinHandle<()>,
     /// Cancellation token to signal task should stop
     pub cancel_token: CancellationToken,
     /// Document ID this task is processing
+    #[allow(dead_code)]
     pub document_id: Uuid,
     /// When this task was started
+    #[allow(dead_code)]
     pub started_at: chrono::DateTime<chrono::Utc>,
 }
 
@@ -33,40 +36,6 @@ impl TaskRegistry {
     pub fn new() -> Self {
         Self {
             tasks: Arc::new(RwLock::new(HashMap::new())),
-        }
-    }
-
-    /// Register a new task for tracking
-    ///
-    /// This should be called immediately after spawning a background task
-    /// to enable cancellation support.
-    pub async fn register(
-        &self,
-        document_id: Uuid,
-        handle: JoinHandle<()>,
-        cancel_token: CancellationToken,
-    ) {
-        let mut tasks = self.tasks.write().await;
-        tasks.insert(
-            document_id,
-            TaskHandle {
-                handle,
-                cancel_token,
-                document_id,
-                started_at: chrono::Utc::now(),
-            },
-        );
-        tracing::info!("Registered task for document {}", document_id);
-    }
-
-    /// Unregister a task when processing completes
-    ///
-    /// This should be called when a task finishes (successfully or with error).
-    /// Use scopeguard to ensure this is always called even on early returns or panics.
-    pub async fn unregister(&self, document_id: &Uuid) {
-        let mut tasks = self.tasks.write().await;
-        if tasks.remove(document_id).is_some() {
-            tracing::info!("Unregistered task for document {}", document_id);
         }
     }
 
@@ -90,6 +59,7 @@ impl TaskRegistry {
     }
 
     /// Check if a document has an active processing task
+    #[allow(dead_code)]
     pub async fn has_active_task(&self, document_id: &Uuid) -> bool {
         let tasks = self.tasks.read().await;
         tasks.contains_key(document_id)
@@ -98,6 +68,7 @@ impl TaskRegistry {
     /// Get the number of currently active tasks
     ///
     /// Useful for monitoring and metrics.
+    #[allow(dead_code)]
     pub async fn active_count(&self) -> usize {
         let tasks = self.tasks.read().await;
         tasks.len()

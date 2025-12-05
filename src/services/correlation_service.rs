@@ -2,8 +2,8 @@ use crate::{
     error::AppError,
     models::{
         correlation::{
-            AssociationStatus, DataDifference, DifferenceSeverity, DocumentLoanTapeAssociation,
-            MatchConfidence, MatchingSignal,
+            DataDifference, DifferenceSeverity, DocumentLoanTapeAssociation,
+            MatchingSignal,
         },
         deal_extraction::DealExtractionResult,
         loan_tape::LoanTapeEntry,
@@ -11,7 +11,7 @@ use crate::{
     services::document_db::DocumentDbService,
 };
 use std::sync::Arc;
-use tracing::{debug, error, info, warn};
+use tracing::{debug, info};
 use uuid::Uuid;
 
 /// Correlation service for matching documents to loan tape entries
@@ -28,7 +28,6 @@ const WEIGHT_PRINCIPAL_AMOUNT: f32 = 0.15;
 const WEIGHT_ORIGINATION_DATE: f32 = 0.05;
 
 /// Confidence thresholds
-const THRESHOLD_HIGH: f32 = 0.75;
 const THRESHOLD_MEDIUM: f32 = 0.50;
 
 impl CorrelationService {

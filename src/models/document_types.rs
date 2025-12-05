@@ -44,21 +44,10 @@ impl DocumentType {
         }
     }
 
-    /// Get string representation
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            Self::CreditAgreement => "credit_agreement",
-            Self::FeeLetter => "fee_letter",
-            Self::SecurityAgreement => "security_agreement",
-            Self::Guaranty => "guaranty",
-            Self::Assignment => "assignment",
-            Self::Participation => "participation",
-            Self::LegalOpinion => "legal_opinion",
-            Self::Generic => "generic",
-        }
-    }
 }
 
+// Document schema definitions below are planned for future use
+#[allow(dead_code)]
 /// Common escalation structure for all document types
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Escalation {
@@ -73,6 +62,7 @@ pub struct Escalation {
     pub route_to: String,
 }
 
+#[allow(dead_code)]
 /// Common fields present in all document schemas
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CommonFields {
@@ -92,6 +82,7 @@ pub struct CommonFields {
 // Credit Agreement Schema
 // ============================================================================
 
+#[allow(dead_code)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CreditAgreementSchema {
     /// Common fields
@@ -135,6 +126,7 @@ pub struct CreditAgreementSchema {
 // Fee Letter Schema
 // ============================================================================
 
+#[allow(dead_code)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FeeLetterSchema {
     /// Common fields
@@ -185,6 +177,7 @@ pub struct FeeLetterSchema {
 // Security Agreement Schema
 // ============================================================================
 
+#[allow(dead_code)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SecurityAgreementSchema {
     /// Common fields
@@ -241,6 +234,7 @@ pub struct SecurityAgreementSchema {
 // Guaranty Agreement Schema
 // ============================================================================
 
+#[allow(dead_code)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GuarantySchema {
     /// Common fields
@@ -288,6 +282,7 @@ pub struct GuarantySchema {
 // Assignment Agreement Schema
 // ============================================================================
 
+#[allow(dead_code)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AssignmentSchema {
     /// Common fields
@@ -347,6 +342,7 @@ pub struct AssignmentSchema {
 // Participation Agreement Schema
 // ============================================================================
 
+#[allow(dead_code)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ParticipationSchema {
     /// Common fields
@@ -400,6 +396,7 @@ pub struct ParticipationSchema {
 // Legal Opinion Schema
 // ============================================================================
 
+#[allow(dead_code)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LegalOpinionSchema {
     /// Common fields
@@ -444,6 +441,7 @@ pub struct LegalOpinionSchema {
 // Unified Extraction Result Enum
 // ============================================================================
 
+#[allow(dead_code)]
 /// Wrapper for document-specific extraction results
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "document_type", rename_all = "snake_case")]
@@ -457,6 +455,7 @@ pub enum DocumentSpecificSchema {
     LegalOpinion(LegalOpinionSchema),
 }
 
+#[allow(dead_code)]
 impl DocumentSpecificSchema {
     /// Get common fields from any document type
     pub fn common_fields(&self) -> &CommonFields {

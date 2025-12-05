@@ -1,3 +1,5 @@
+#![allow(dead_code)]
+
 use crate::{config::ArdaApiConfig, error::AppError};
 use reqwest::{Client, StatusCode};
 use serde::{Deserialize, Serialize};

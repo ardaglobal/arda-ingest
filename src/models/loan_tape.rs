@@ -1,3 +1,5 @@
+#![allow(dead_code)]
+
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -230,6 +232,7 @@ pub struct LoanTapeRecord {
     pub state_transition_hash: Option<String>,
 }
 
+#[allow(dead_code)]
 /// Single loan tape record response (wrapper for consistency)
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LoanTapeResponse {
@@ -260,6 +263,7 @@ pub struct BulkLoanTapeResponse {
     pub records: Vec<LoanTapeRecord>,
 }
 
+#[allow(dead_code)]
 /// Paginated response for loan tape records
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LoanTapeListResponse {
@@ -279,6 +283,7 @@ pub struct LoanTapeListResponse {
     pub limit: i64,
 }
 
+#[allow(dead_code)]
 /// Query parameters for listing loan tape records
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct ListLoanTapeQuery {

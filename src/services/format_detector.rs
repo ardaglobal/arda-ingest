@@ -120,6 +120,7 @@ impl FormatDetector {
     /// Check if the format supports a specific field (by any name variation)
     ///
     /// This can be used to provide helpful error messages when required fields are missing
+    #[allow(dead_code)]
     pub fn has_field(headers: &[String], field_variations: &[&str]) -> bool {
         let normalized_headers: Vec<String> = headers.iter().map(|h| Self::normalize(h)).collect();
 
@@ -132,6 +133,7 @@ impl FormatDetector {
     /// Get a list of missing fields from a set of expected field variations
     ///
     /// Returns field names that are not present in the headers
+    #[allow(dead_code)]
     pub fn get_missing_fields(
         headers: &[String],
         expected_fields: &[(&str, &[&str])], // (field_name, variations)

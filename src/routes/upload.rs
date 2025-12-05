@@ -691,5 +691,6 @@ pub async fn upload_documents_batch(
 struct MultipartFormData {
     /// The document file to upload
     #[schema(format = "binary")]
+    #[allow(dead_code)]
     file: String,
 }

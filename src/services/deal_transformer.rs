@@ -1,3 +1,5 @@
+#![allow(dead_code)]
+
 use crate::{
     error::AppError,
     models::{deal_extraction::DealExtractionResult, loan_tape::CreateLoanTapeRequest},

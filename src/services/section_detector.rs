@@ -5,6 +5,7 @@ use crate::models::document_types::DocumentType;
 
 /// A detected section in a document
 #[derive(Debug, Clone)]
+#[allow(dead_code)]
 pub struct DetectedSection {
     /// Section title/name
     pub title: String,
@@ -26,6 +27,7 @@ pub struct DetectedSection {
 /// - Section headers (SECTION 1.01, etc.)
 /// - Plain headers with capitalization
 #[derive(Clone)]
+#[allow(dead_code)]
 pub struct SectionDetector {
     /// Matches: "1. Section Title" or "1.01 Section Title"
     numbered_section: Regex,
@@ -39,6 +41,7 @@ pub struct SectionDetector {
 
 impl SectionDetector {
     /// Create a new section detector
+    #[allow(dead_code)]
     pub fn new() -> Self {
         Self {
             // Matches patterns like "1. Definitions" or "1.01 Definitions"
@@ -68,6 +71,7 @@ impl SectionDetector {
     ///
     /// Returns a vector of detected sections with their content.
     /// Sections are detected based on common legal document formatting patterns.
+    #[allow(dead_code)]
     pub fn detect_sections(&self, text: &str, doc_type: DocumentType) -> Vec<DetectedSection> {
         let lines: Vec<&str> = text.lines().collect();
         let mut sections = Vec::new();
@@ -125,6 +129,7 @@ impl SectionDetector {
     }
 
     /// Try to match a line against all header patterns
+    #[allow(dead_code)]
     fn try_match_header(&self, line: &str) -> Option<(String, Option<String>)> {
         // Try numbered section
         if let Some(caps) = self.numbered_section.captures(line) {
@@ -160,6 +165,7 @@ impl SectionDetector {
     }
 
     /// Extract content between section headers
+    #[allow(dead_code)]
     fn extract_content(&self, lines: &[&str], start: usize, end: usize) -> String {
         let content_lines: Vec<String> = lines
             .iter()
@@ -174,6 +180,7 @@ impl SectionDetector {
     }
 
     /// Filter sections to keep only those relevant to the document type
+    #[allow(dead_code)]
     fn filter_relevant_sections(
         &self,
         sections: Vec<DetectedSection>,
@@ -194,6 +201,7 @@ impl SectionDetector {
     }
 
     /// Get expected section keywords for a document type
+    #[allow(dead_code)]
     fn get_expected_section_keywords(&self, doc_type: DocumentType) -> Vec<&'static str> {
         match doc_type {
             DocumentType::CreditAgreement => vec![
@@ -364,6 +372,7 @@ impl SectionDetector {
     }
 
     /// Get human-readable section summary for logging
+    #[allow(dead_code)]
     pub fn summarize_sections(sections: &[DetectedSection]) -> String {
         sections
             .iter()

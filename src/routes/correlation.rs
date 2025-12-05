@@ -3,7 +3,6 @@ use axum::{
     http::StatusCode,
     Json,
 };
-use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use tracing::{error, info, warn};
 use uuid::Uuid;
@@ -12,7 +11,7 @@ use crate::{
     error::AppError,
     models::{
         correlation::{
-            AssociationActionResponse, AssociationType, CreateManualAssociationRequest,
+            AssociationActionResponse, CreateManualAssociationRequest,
             DocumentLoanTapeAssociation, DocumentMatchSuggestions, GetMatchSuggestionsRequest,
             ListAssociationsQuery, ListAssociationsResponse, MatchSuggestionsResponse,
         },
