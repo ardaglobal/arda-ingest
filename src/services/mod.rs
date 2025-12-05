@@ -18,7 +18,6 @@ pub mod modal_ocr;
 pub mod openrouter;
 pub mod orchestrator;
 pub mod s3;
-pub mod section_detector;
 pub mod semantic_search;
 pub mod surrealdb_taxonomy;
 pub mod task_registry;

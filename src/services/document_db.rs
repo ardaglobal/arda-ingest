@@ -698,39 +698,6 @@ impl DocumentDbService {
         Ok(())
     }
 
-    /// Retrieve all embeddings for a document
-    ///
-    /// Returns all embedding chunks for a given document ID, ordered by chunk_index.
-    #[allow(dead_code)]
-    pub async fn get_embeddings(&self, document_id: &str) -> Result<Vec<EmbeddingChunk>, AppError> {
-        debug!("Retrieving embeddings for document {}", document_id);
-
-        let doc_id_owned = document_id.to_string();
-
-        let mut result = self
-            .db
-            .query("SELECT * FROM documents_embeddings WHERE document_id = $doc_id ORDER BY chunk_index ASC")
-            .bind(("doc_id", doc_id_owned))
-            .await
-            .map_err(|e| {
-                error!("Failed to query embeddings: {}", e);
-                AppError::InternalError(format!("Embedding query failed: {}", e))
-            })?;
-
-        let chunks: Vec<EmbeddingChunk> = result.take(0).map_err(|e| {
-            error!("Failed to parse embedding results: {}", e);
-            AppError::InternalError(format!("Embedding parsing failed: {}", e))
-        })?;
-
-        info!(
-            "Retrieved {} embedding chunks for document {}",
-            chunks.len(),
-            document_id
-        );
-
-        Ok(chunks)
-    }
-
     /// Delete all embeddings for a document
     ///
     /// Removes all embedding chunks associated with a document ID.
@@ -805,61 +772,6 @@ impl DocumentDbService {
 
         info!("Successfully cleared deal extraction for document {}", id);
         Ok(())
-    }
-
-    /// Update loan tape ID for a document after deal confirmation
-    #[allow(dead_code)]
-    pub async fn update_loan_tape_id(
-        &self,
-        id: &Uuid,
-        loan_tape_id: &Uuid,
-    ) -> Result<(), AppError> {
-        info!(
-            "Updating loan_tape_id for document {}: {}",
-            id, loan_tape_id
-        );
-
-        self.db
-            .query("UPDATE type::thing('documents', $id) MERGE { loan_tape_id: $loan_tape_id, updated_at: $updated_at }")
-            .bind(("id", id.to_string()))
-            .bind(("loan_tape_id", loan_tape_id.to_string()))
-            .bind(("updated_at", Utc::now().to_rfc3339()))
-            .await
-            .map_err(|e| {
-                error!("Failed to update loan_tape_id: {}", e);
-                AppError::InternalError(format!("Database update failed: {}", e))
-            })?;
-
-        info!("Successfully updated loan_tape_id for document {}", id);
-        Ok(())
-    }
-
-    /// Get extraction results for a document
-    pub async fn get_extraction(&self, id: &Uuid) -> Result<Option<serde_json::Value>, AppError> {
-        debug!("Getting extraction results for document {}", id);
-
-        let query = "SELECT extraction_results FROM type::thing('documents', $id)";
-        let mut result = self
-            .db
-            .query(query)
-            .bind(("id", id.to_string()))
-            .await
-            .map_err(|e| {
-                error!("Failed to query extraction: {}", e);
-                AppError::InternalError(format!("Database query failed: {}", e))
-            })?;
-
-        #[derive(Deserialize)]
-        struct ExtractionQuery {
-            extraction_results: Option<serde_json::Value>,
-        }
-
-        let extraction: Option<ExtractionQuery> = result.take(0).map_err(|e| {
-            error!("Failed to parse extraction query result: {}", e);
-            AppError::InternalError(format!("Failed to parse result: {}", e))
-        })?;
-
-        Ok(extraction.and_then(|e| e.extraction_results))
     }
 
     /// Update processing progress for a document
@@ -1054,35 +966,6 @@ impl DocumentDbService {
 
         info!("Found {} documents matching filters", documents.len());
         Ok(documents)
-    }
-
-    /// Count documents by user
-    #[allow(dead_code)]
-    pub async fn count_documents_by_user(&self, user_id: &str) -> Result<usize, AppError> {
-        debug!("Counting documents for user {}", user_id);
-
-        let user_id_owned = user_id.to_string();
-
-        let mut result = self
-            .db
-            .query("SELECT count() as total FROM documents WHERE user_id = $user_id GROUP ALL")
-            .bind(("user_id", user_id_owned))
-            .await
-            .map_err(|e| {
-                error!("Failed to count documents: {}", e);
-                AppError::InternalError(format!("Database query failed: {}", e))
-            })?;
-
-        #[derive(Debug, serde::Deserialize)]
-        struct CountResult {
-            total: u64,
-        }
-
-        let counts: Vec<CountResult> = result.take(0).unwrap_or_default();
-        let total = counts.first().map(|c| c.total).unwrap_or(0) as usize;
-
-        info!("User {} has {} documents", user_id, total);
-        Ok(total)
     }
 
     /// Find documents without user_id (invalid/legacy documents)
@@ -1483,24 +1366,6 @@ impl DocumentDbService {
             loan_tape_entry_id
         );
         Ok(associations)
-    }
-
-    /// Delete an association
-    #[allow(dead_code)]
-    pub async fn delete_association(&self, id: &Uuid) -> Result<(), AppError> {
-        debug!("Deleting association: {}", id);
-
-        self.db
-            .query("DELETE type::thing('document_loan_tape_associations', $id)")
-            .bind(("id", id.to_string()))
-            .await
-            .map_err(|e| {
-                error!("Failed to delete association: {}", e);
-                AppError::InternalError(format!("Database delete failed: {}", e))
-            })?;
-
-        info!("Deleted association: {}", id);
-        Ok(())
     }
 
     /// Query covenants from documents with filtering and pagination

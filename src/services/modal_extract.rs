@@ -2,8 +2,7 @@ use crate::{
     config::ModalConfig,
     error::AppError,
     models::extraction::{
-        DocumentInfo, ExtractionMetadata, ExtractionResult, ExtractionTemplate,
-        GeneralExtractionSchema,
+        DocumentInfo, ExtractionMetadata, ExtractionResult, GeneralExtractionSchema,
     },
 };
 use reqwest::{Client, StatusCode};
@@ -55,19 +54,9 @@ struct ExtractResponse {
     #[serde(default)]
     processing_time_ms: Option<f64>,
 
-    /// Success flag
-    #[serde(default)]
-    #[allow(dead_code)]
-    success: bool,
-
     /// Backend used (e.g., "vLLM")
     #[serde(default)]
     backend: Option<String>,
-
-    /// Error message if success=false
-    #[serde(default)]
-    #[allow(dead_code)]
-    error: Option<String>,
 }
 
 impl ModalExtractClient {
@@ -118,36 +107,6 @@ impl ModalExtractClient {
 
         // Use the template Value directly
         let schema = template_value.clone();
-
-        self.perform_extraction(text, schema).await
-    }
-
-    /// Extract structured information from text using NuExtract
-    ///
-    /// # Arguments
-    /// * `text` - Preprocessed text to extract from
-    /// * `template` - Extraction schema template (defines what to extract)
-    ///
-    /// # Returns
-    /// ExtractionResult with structured data matching the template
-    #[allow(dead_code)]
-    pub async fn extract(
-        &self,
-        text: &str,
-        template: &ExtractionTemplate,
-    ) -> Result<ExtractionResult, AppError> {
-        info!(
-            "Extracting structured data from text ({} characters)",
-            text.len()
-        );
-
-        debug!("Using extraction template: {:?}", template);
-
-        // Serialize template to JSON
-        let schema = serde_json::to_value(template).map_err(|e| {
-            error!("Failed to serialize extraction template: {}", e);
-            AppError::InternalError(format!("Template serialization failed: {}", e))
-        })?;
 
         self.perform_extraction(text, schema).await
     }
@@ -459,85 +418,6 @@ impl ModalExtractClient {
         Ok(results)
     }
 
-    /// Extract structured information from multiple text sections in batch
-    ///
-    /// Processes each section independently and aggregates results.
-    ///
-    /// # Arguments
-    /// * `sections` - Vector of preprocessed text sections
-    /// * `template` - Extraction schema template
-    ///
-    /// # Returns
-    /// Vector of ExtractionResults, one per section
-    #[allow(dead_code)]
-    pub async fn extract_batch(
-        &self,
-        sections: &[String],
-        template: &ExtractionTemplate,
-    ) -> Result<Vec<ExtractionResult>, AppError> {
-        info!("Batch extracting from {} sections", sections.len());
-
-        let mut results = Vec::new();
-
-        for (i, section) in sections.iter().enumerate() {
-            debug!("Processing section {}/{}", i + 1, sections.len());
-
-            match self.extract(section, template).await {
-                Ok(result) => {
-                    results.push(result);
-                }
-                Err(e) => {
-                    warn!("Failed to extract section {}: {}", i + 1, e);
-                    // Continue with other sections even if one fails
-                    // We could make this configurable (fail fast vs. best effort)
-                }
-            }
-        }
-
-        if results.is_empty() {
-            error!("All extraction attempts failed");
-            return Err(AppError::ExternalApiError(
-                "All extraction attempts failed".to_string(),
-            ));
-        }
-
-        info!(
-            "Batch extraction completed: {}/{} sections successful",
-            results.len(),
-            sections.len()
-        );
-
-        Ok(results)
-    }
-
-    /// Health check for NuExtract endpoint
-    #[allow(dead_code)]
-    pub async fn health_check(&self) -> Result<(), AppError> {
-        debug!("Performing health check on Modal NuExtract endpoint");
-
-        let response = self
-            .client
-            .get(&self.extract_endpoint)
-            .timeout(std::time::Duration::from_secs(10))
-            .send()
-            .await
-            .map_err(|e| {
-                error!("Health check failed: {}", e);
-                AppError::ExternalApiError(format!("NuExtract endpoint unreachable: {}", e))
-            })?;
-
-        if response.status().is_success() || response.status() == StatusCode::METHOD_NOT_ALLOWED {
-            info!("Modal NuExtract endpoint is healthy");
-            Ok(())
-        } else {
-            error!("Health check failed with status: {}", response.status());
-            Err(AppError::ExternalApiError(format!(
-                "NuExtract endpoint unhealthy: {}",
-                response.status()
-            )))
-        }
-    }
-
     /// Extract the first complete JSON object from a string that may contain
     /// multiple JSON objects separated by special tokens
     fn extract_first_json(raw_str: &str) -> Result<String, AppError> {
@@ -750,6 +630,7 @@ impl ModalExtractClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::extraction::ExtractionTemplate;
 
     #[test]
     fn test_extract_client_creation() {

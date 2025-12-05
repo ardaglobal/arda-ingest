@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -127,15 +125,6 @@ impl ProcessingProgress {
         self.is_processing = false;
         self.current_step = "Complete".to_string();
         self.current_operation = Some("Processing completed successfully".to_string());
-        self.estimated_seconds_remaining = Some(0);
-        self.last_updated = Utc::now();
-    }
-
-    /// Mark processing as failed
-    pub fn mark_failed(&mut self, error: String) {
-        self.is_processing = false;
-        self.current_step = "Failed".to_string();
-        self.current_operation = Some(error);
         self.estimated_seconds_remaining = Some(0);
         self.last_updated = Utc::now();
     }

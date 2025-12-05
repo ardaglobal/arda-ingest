@@ -133,32 +133,3 @@ fn test_arda_format_csv_ingestion() {
 
     println!("\n✅ All tests passed! CSV ingestion with company names is working correctly.");
 }
-
-#[test]
-fn test_field_name_variations() {
-    // Test that various field name formats are recognized
-    let test_variations = vec![
-        ("originator_name", true),
-        ("Originator Name", true),
-        ("OriginatorName", true),
-        ("principal_amount", true),
-        ("Principal Amount", true),
-        ("PrincipalAmount", true),
-        ("interest_rate_bps", true),
-        ("InterestRateBps", true),
-    ];
-
-    for (field, should_match) in test_variations {
-        let headers = vec![field.to_string()];
-        let has_field = FormatDetector::has_field(
-            &headers,
-            &["originator_name", "principal_amount", "interest_rate_bps"],
-        );
-
-        if should_match {
-            assert!(has_field, "Should recognize field: {}", field);
-        }
-    }
-
-    println!("✅ Field name variation tests passed!");
-}

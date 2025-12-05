@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -327,29 +325,6 @@ impl DocumentLoanTapeAssociation {
         self.confirmed_by = Some(user_id.into());
         self.confirmed_at = Some(Utc::now());
         self.updated_at = Utc::now();
-    }
-
-    /// Check if this association is confirmed
-    pub fn is_confirmed(&self) -> bool {
-        matches!(
-            self.status,
-            AssociationStatus::Confirmed | AssociationStatus::ManuallyCreated
-        )
-    }
-
-    /// Check if this association has major data differences
-    pub fn has_major_differences(&self) -> bool {
-        self.data_differences
-            .iter()
-            .any(|diff| diff.severity == DifferenceSeverity::Major)
-    }
-
-    /// Get total weighted match score from all signals
-    pub fn calculate_total_score(&self) -> f32 {
-        self.matching_signals
-            .iter()
-            .map(|signal| signal.weighted_score())
-            .sum()
     }
 }
 

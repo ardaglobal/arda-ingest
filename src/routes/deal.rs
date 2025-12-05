@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 use axum::{
     extract::{Path, State},
     Json,
@@ -128,45 +126,4 @@ pub async fn confirm_deal(
         errors: None,
         warnings: None,
     }))
-}
-
-/// Get document extraction results (taxonomy extraction)
-///
-/// Returns the full extraction results including document taxonomy (covenants, terms, parties, etc.).
-/// This is separate from deal-level extraction.
-#[utoipa::path(
-    get,
-    path = "/api/v1/documents/{id}/extraction",
-    params(
-        ("id" = Uuid, Path, description = "Document UUID")
-    ),
-    responses(
-        (status = 200, description = "Extraction results retrieved"),
-        (status = 404, description = "Document not found or no extraction available"),
-        (status = 500, description = "Internal server error")
-    ),
-    tag = "documents"
-)]
-pub async fn get_extraction(
-    State(state): State<Arc<AppState>>,
-    Path(id): Path<Uuid>,
-) -> Result<Json<serde_json::Value>, AppError> {
-    info!("Fetching extraction results for document: {}", id);
-
-    // Get extraction from database
-    let extraction = state.document_db.get_extraction(&id).await.map_err(|e| {
-        error!("Failed to get extraction for document {}: {}", id, e);
-        AppError::InternalError(format!("Failed to get extraction: {}", e))
-    })?;
-
-    if let Some(extraction_data) = extraction {
-        debug!("Found extraction for document: {}", id);
-        Ok(Json(extraction_data))
-    } else {
-        error!("No extraction found for document: {}", id);
-        Err(AppError::NotFound(format!(
-            "No extraction found for document: {}",
-            id
-        )))
-    }
 }

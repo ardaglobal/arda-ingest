@@ -62,7 +62,6 @@ fn is_deal_tape(filename: &str) -> bool {
 #[utoipa::path(
     post,
     path = "/api/v1/documents/upload",
-    request_body(content = inline(MultipartFormData), content_type = "multipart/form-data"),
     responses(
         (status = 200, description = "Document accepted for upload", body = DocumentResponse),
         (status = 400, description = "Invalid request"),
@@ -272,7 +271,6 @@ pub async fn upload_document(
 #[utoipa::path(
     post,
     path = "/api/v1/documents/upload/batch",
-    request_body(content = inline(MultipartFormData), content_type = "multipart/form-data"),
     responses(
         (status = 200, description = "Documents accepted for upload", body = BatchUploadResponse),
         (status = 400, description = "Invalid request"),
@@ -702,7 +700,6 @@ pub async fn upload_documents_batch(
                             BatchDocument {
                                 document_id: doc_id,
                                 file_bytes: data_bytes,
-                                document_type: None, // Document type will be inferred during extraction
                                 filename,
                                 user_id: user_id_for_doc,
                             }
@@ -744,13 +741,4 @@ pub async fn upload_documents_batch(
 
     // Return immediately with 200 status
     Ok((StatusCode::OK, Json(batch_response)))
-}
-
-// Helper struct for OpenAPI documentation
-#[derive(serde::Deserialize, utoipa::ToSchema)]
-struct MultipartFormData {
-    /// The document file to upload
-    #[schema(format = "binary")]
-    #[allow(dead_code)]
-    file: String,
 }

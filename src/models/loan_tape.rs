@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -232,13 +230,6 @@ pub struct LoanTapeRecord {
     pub state_transition_hash: Option<String>,
 }
 
-#[allow(dead_code)]
-/// Single loan tape record response (wrapper for consistency)
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct LoanTapeResponse {
-    pub record: LoanTapeRecord,
-}
-
 /// Request to create multiple loan tape records in bulk
 /// Updated to include user_id for company validation and auto-creation
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
@@ -261,43 +252,6 @@ pub struct BulkLoanTapeResponse {
     pub success: bool,
     pub created_count: usize,
     pub records: Vec<LoanTapeRecord>,
-}
-
-#[allow(dead_code)]
-/// Paginated response for loan tape records
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct LoanTapeListResponse {
-    /// Array of loan tape records
-    pub records: Vec<LoanTapeRecord>,
-
-    /// Total number of records matching the query
-    pub total: i64,
-
-    /// Number of records in this response
-    pub count: usize,
-
-    /// Offset used for pagination
-    pub offset: i64,
-
-    /// Limit used for pagination
-    pub limit: i64,
-}
-
-#[allow(dead_code)]
-/// Query parameters for listing loan tape records
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-pub struct ListLoanTapeQuery {
-    /// Filter by status
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub status: Option<String>,
-
-    /// Maximum number of records to return
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub limit: Option<i64>,
-
-    /// Number of records to skip for pagination
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub offset: Option<i64>,
 }
 
 /// Correlation status tracking the lifecycle of a loan tape entry
@@ -441,18 +395,6 @@ impl LoanTapeEntry {
         }
     }
 
-    /// Remove a document association
-    pub fn remove_associated_document(&mut self, document_id: &Uuid) {
-        if let Some(pos) = self
-            .associated_document_ids
-            .iter()
-            .position(|id| id == document_id)
-        {
-            self.associated_document_ids.remove(pos);
-            self.updated_at = Utc::now();
-        }
-    }
-
     /// Update correlation status
     pub fn update_status(&mut self, status: CorrelationStatus) {
         self.correlation_status = status;
@@ -463,11 +405,6 @@ impl LoanTapeEntry {
     pub fn set_loan_tape_record_id(&mut self, record_id: Uuid) {
         self.loan_tape_record_id = Some(record_id);
         self.updated_at = Utc::now();
-    }
-
-    /// Check if this entry has any confirmed associations
-    pub fn has_confirmed_associations(&self) -> bool {
-        self.confirmed_association_count > 0
     }
 }
 

@@ -92,17 +92,11 @@ impl SemanticSearchService {
 
         #[derive(Debug, Deserialize)]
         struct EmbeddingRecord {
-            #[serde(skip_deserializing)]
-            #[allow(dead_code)]
-            id: String,
             document_id: String,
             chunk_index: usize,
             chunk_text: String,
             embedding_vector: Vec<f64>,
             metadata: ChunkMetadata,
-            #[serde(default)]
-            #[allow(dead_code)]
-            created_at: Option<chrono::DateTime<chrono::Utc>>,
         }
 
         let embeddings: Vec<EmbeddingRecord> = match result.take(0) {
@@ -195,9 +189,6 @@ impl SemanticSearchService {
 
         #[derive(Debug, Deserialize)]
         struct EmbeddingRecord {
-            #[serde(skip_deserializing)]
-            #[allow(dead_code)]
-            id: String,
             document_id: String,
             chunk_index: usize,
             chunk_text: String,

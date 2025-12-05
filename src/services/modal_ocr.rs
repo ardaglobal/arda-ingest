@@ -260,35 +260,6 @@ impl ModalOcrClient {
         }
     }
 
-    /// Health check for OCR endpoint
-    #[allow(dead_code)]
-    pub async fn health_check(&self) -> Result<(), AppError> {
-        debug!("Performing health check on Modal OCR endpoint");
-
-        // Try a simple GET request to check if endpoint is reachable
-        let response = self
-            .client
-            .get(&self.ocr_endpoint)
-            .timeout(std::time::Duration::from_secs(10))
-            .send()
-            .await
-            .map_err(|e| {
-                error!("Health check failed: {}", e);
-                AppError::ExternalApiError(format!("OCR endpoint unreachable: {}", e))
-            })?;
-
-        if response.status().is_success() || response.status() == StatusCode::METHOD_NOT_ALLOWED {
-            info!("Modal OCR endpoint is healthy");
-            Ok(())
-        } else {
-            error!("Health check failed with status: {}", response.status());
-            Err(AppError::ExternalApiError(format!(
-                "OCR endpoint unhealthy: {}",
-                response.status()
-            )))
-        }
-    }
-
     /// Clean OCR text by removing special tokens and artifacts from DeepSeek model
     ///
     /// Removes:

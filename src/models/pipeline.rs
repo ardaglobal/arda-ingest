@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -30,28 +28,6 @@ pub enum PipelineStatus {
     Complete,
     /// Pipeline failed at some stage
     Failed,
-}
-
-impl PipelineStatus {
-    /// Check if the status represents a terminal state (complete or failed)
-    pub fn is_terminal(&self) -> bool {
-        matches!(
-            self,
-            PipelineStatus::Complete | PipelineStatus::Failed | PipelineStatus::OcrFailed
-        )
-    }
-
-    /// Check if the status represents a processing state
-    pub fn is_processing(&self) -> bool {
-        matches!(
-            self,
-            PipelineStatus::OcrProcessing
-                | PipelineStatus::Sectioning
-                | PipelineStatus::Extracting
-                | PipelineStatus::Validating
-                | PipelineStatus::Inserting
-        )
-    }
 }
 
 /// OCR result from DeepSeek model on Modal

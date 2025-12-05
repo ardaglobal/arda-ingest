@@ -116,38 +116,6 @@ impl FormatDetector {
 
         format
     }
-
-    /// Check if the format supports a specific field (by any name variation)
-    ///
-    /// This can be used to provide helpful error messages when required fields are missing
-    #[allow(dead_code)]
-    pub fn has_field(headers: &[String], field_variations: &[&str]) -> bool {
-        let normalized_headers: Vec<String> = headers.iter().map(|h| Self::normalize(h)).collect();
-
-        field_variations.iter().any(|variation| {
-            let normalized_variation = Self::normalize(variation);
-            normalized_headers.contains(&normalized_variation)
-        })
-    }
-
-    /// Get a list of missing fields from a set of expected field variations
-    ///
-    /// Returns field names that are not present in the headers
-    #[allow(dead_code)]
-    pub fn get_missing_fields(
-        headers: &[String],
-        expected_fields: &[(&str, &[&str])], // (field_name, variations)
-    ) -> Vec<String> {
-        let mut missing = Vec::new();
-
-        for (field_name, variations) in expected_fields {
-            if !Self::has_field(headers, variations) {
-                missing.push(field_name.to_string());
-            }
-        }
-
-        missing
-    }
 }
 
 #[cfg(test)]
@@ -198,38 +166,5 @@ mod tests {
 
         let format = FormatDetector::detect_format(&headers);
         assert_eq!(format, LoanTapeFormat::Mixed);
-    }
-
-    #[test]
-    fn test_has_field() {
-        let headers = vec![
-            "originator_name".to_string(),
-            "Principal Amount".to_string(),
-        ];
-
-        assert!(FormatDetector::has_field(
-            &headers,
-            &["originator_name", "Originator Name", "Originator"]
-        ));
-
-        assert!(FormatDetector::has_field(
-            &headers,
-            &["principal_amount", "Principal Amount", "Loan Amount"]
-        ));
-
-        assert!(!FormatDetector::has_field(&headers, &["investor_id"]));
-    }
-
-    #[test]
-    fn test_normalize() {
-        assert_eq!(
-            FormatDetector::normalize("Originator Name"),
-            "originatorname"
-        );
-        assert_eq!(
-            FormatDetector::normalize("interest_rate_bps"),
-            "interestratebps"
-        );
-        assert_eq!(FormatDetector::normalize("Loan-to-Value"), "loantovalue");
     }
 }

@@ -49,8 +49,6 @@ use crate::{
         arda_api::ArdaApiClient,
         batch_processor::BatchProcessor,
         cleanup::{CleanupConfig, CleanupService},
-        company_service::CompanyService,
-        deal_transformer::DealTransformer,
         document_db::DocumentDbService,
         field_mapper::FieldMapperService,
         modal_embedding::ModalEmbeddingClient,
@@ -79,7 +77,6 @@ use crate::{
         routes::extraction::skip_insertion,
         routes::deal::get_deal_preview,
         routes::deal::confirm_deal,
-        routes::deal::get_extraction,
         routes::field_mapping::preview_field_mappings,
         routes::field_mapping::confirm_document_mappings,
         routes::correlation::suggest_matches,
@@ -190,15 +187,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let document_db = DocumentDbService::new(config.surrealdb_docs.clone()).await?;
     info!("Document database service initialized");
 
-    // Initialize SurrealDB taxonomy service for covenant queries
-    let taxonomy_service = Arc::new(
-        crate::services::surrealdb_taxonomy::SurrealDbTaxonomyService::new(
-            config.surrealdb.clone(),
-        )
-        .await?,
-    );
-    info!("SurrealDB taxonomy service initialized");
-
     // Initialize Modal OCR client
     let modal_ocr = ModalOcrClient::new(config.modal.clone());
     info!("Modal OCR client initialized");
@@ -214,14 +202,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Initialize ARDA Credit Server API client
     let arda_api = ArdaApiClient::new(config.arda_api.clone());
     info!("ARDA Credit Server API client initialized");
-
-    // Initialize Company Service for deal extraction
-    let company_service = CompanyService::new(config.arda_api.clone(), document_db.get_db_client());
-    info!("Company service initialized");
-
-    // Initialize Deal Transformer for converting extracted deals to loan tapes
-    let deal_transformer = DealTransformer::new(company_service.clone());
-    info!("Deal transformer initialized");
 
     // Initialize Modal heartbeat service to keep serverless functions warm
     let modal_heartbeat = ModalHeartbeatService::new(config.modal.clone());
@@ -263,14 +243,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Initialize pipeline orchestrator
     let orchestrator = PipelineOrchestrator::new(
-        s3_service.clone(),
         document_db.clone(),
         modal_ocr.clone(),
         modal_extract.clone(),
         modal_embedding.clone(),
         arda_api.clone(),
-        company_service.clone(),
-        deal_transformer.clone(),
     );
     info!("Pipeline orchestrator initialized");
 
@@ -314,15 +291,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Create application state
     let app_state = Arc::new(AppState::new(
-        config.clone(),
         s3_service,
         document_db,
-        modal_ocr,
-        modal_extract,
-        modal_embedding,
-        arda_api,
-        company_service,
-        deal_transformer,
         orchestrator,
         batch_processor,
         openrouter,
@@ -330,7 +300,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         field_mapper,
         correlation_service,
         task_registry,
-        taxonomy_service,
     ));
     info!("Application state initialized");
 

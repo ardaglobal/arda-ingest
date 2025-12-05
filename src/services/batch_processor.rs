@@ -1,7 +1,4 @@
-use crate::{
-    error::AppError, models::document_types::DocumentType,
-    services::orchestrator::PipelineOrchestrator,
-};
+use crate::{error::AppError, services::orchestrator::PipelineOrchestrator};
 use std::sync::Arc;
 use tokio::sync::Semaphore;
 use tracing::{debug, error, info};
@@ -20,13 +17,11 @@ pub struct BatchProcessor {
     max_concurrency: usize,
 }
 
-#[allow(dead_code)]
 /// Document to be processed in a batch
 #[derive(Debug, Clone)]
 pub struct BatchDocument {
     pub document_id: Uuid,
     pub file_bytes: Vec<u8>,
-    pub document_type: Option<DocumentType>,
     pub filename: String,
     pub user_id: String,
 }
@@ -158,12 +153,6 @@ impl BatchProcessor {
         );
 
         Ok(spawned_count)
-    }
-
-    /// Get the configured maximum concurrency
-    #[allow(dead_code)]
-    pub fn max_concurrency(&self) -> usize {
-        self.max_concurrency
     }
 }
 

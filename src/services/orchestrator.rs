@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 use crate::{
     error::AppError,
     models::{
@@ -13,7 +11,7 @@ use crate::{
         deal_tape_validator::DealTapeValidator, document_db::DocumentDbService,
         format_detector::FormatDetector, loan_tape_transformer::LoanTapeTransformer,
         modal_embedding::ModalEmbeddingClient, modal_extract::ModalExtractClient,
-        modal_ocr::ModalOcrClient, s3::S3Service, text_preprocessor::TextPreprocessor,
+        modal_ocr::ModalOcrClient, text_preprocessor::TextPreprocessor,
     },
 };
 use std::time::Duration;
@@ -26,15 +24,12 @@ use uuid::Uuid;
 /// with automatic retry logic and error handling.
 #[derive(Clone)]
 pub struct PipelineOrchestrator {
-    s3_service: S3Service,
     document_db: DocumentDbService,
     modal_ocr: ModalOcrClient,
     modal_extract: ModalExtractClient,
     modal_embedding: ModalEmbeddingClient,
     arda_api: ArdaApiClient,
     text_preprocessor: TextPreprocessor,
-    company_service: crate::services::company_service::CompanyService,
-    deal_transformer: crate::services::deal_transformer::DealTransformer,
 }
 
 /// Retry configuration
@@ -44,26 +39,20 @@ const INITIAL_RETRY_DELAY_MS: u64 = 1000; // 1 second
 impl PipelineOrchestrator {
     /// Create a new pipeline orchestrator
     pub fn new(
-        s3_service: S3Service,
         document_db: DocumentDbService,
         modal_ocr: ModalOcrClient,
         modal_extract: ModalExtractClient,
         modal_embedding: ModalEmbeddingClient,
         arda_api: ArdaApiClient,
-        company_service: crate::services::company_service::CompanyService,
-        deal_transformer: crate::services::deal_transformer::DealTransformer,
     ) -> Self {
         info!("Initialized Pipeline Orchestrator with embedding and deal extraction support");
         Self {
-            s3_service,
             document_db,
             modal_ocr,
             modal_extract,
             modal_embedding,
             arda_api,
             text_preprocessor: TextPreprocessor::new(),
-            company_service,
-            deal_transformer,
         }
     }
 
@@ -118,54 +107,6 @@ impl PipelineOrchestrator {
                             document_id, e
                         );
                     }
-                }
-            }
-        }
-    }
-
-    /// Start the OCR processing pipeline for a document
-    ///
-    /// This is the main entry point that should be spawned as an async task
-    /// after document upload.
-    ///
-    /// # Arguments
-    /// * `document_id` - UUID of the uploaded document
-    /// * `s3_key` - S3 object key where document is stored
-    /// * `filename` - Original filename
-    pub async fn start_ocr_pipeline(&self, document_id: Uuid, s3_key: String, filename: String) {
-        info!(
-            "Starting OCR pipeline for document {}: {}",
-            document_id, filename
-        );
-
-        // Attempt OCR processing with retries
-        match self
-            .process_with_retry(document_id, s3_key.clone(), filename.clone())
-            .await
-        {
-            Ok(_) => {
-                info!(
-                    "OCR pipeline completed successfully for document {}",
-                    document_id
-                );
-            }
-            Err(e) => {
-                error!(
-                    "OCR pipeline failed for document {} after {} retries: {}",
-                    document_id, MAX_RETRIES, e
-                );
-
-                // Record final failure
-                if let Err(db_err) = self
-                    .document_db
-                    .record_error(
-                        &document_id,
-                        format!("OCR failed after {} retries: {}", MAX_RETRIES, e),
-                        PipelineStatus::OcrFailed,
-                    )
-                    .await
-                {
-                    error!("Failed to record error in database: {}", db_err);
                 }
             }
         }
@@ -629,58 +570,6 @@ impl PipelineOrchestrator {
         );
     }
 
-    /// Process document with retry logic (downloads from S3)
-    async fn process_with_retry(
-        &self,
-        document_id: Uuid,
-        s3_key: String,
-        filename: String,
-    ) -> Result<(), AppError> {
-        let mut retry_count = 0;
-
-        loop {
-            // Update status to OCRProcessing
-            self.document_db
-                .update_status(&document_id, PipelineStatus::OcrProcessing)
-                .await?;
-
-            // Attempt OCR processing
-            match self.process_ocr(&document_id, &s3_key, &filename).await {
-                Ok(_) => {
-                    info!("OCR processing successful for document {}", document_id);
-                    return Ok(());
-                }
-                Err(e) => {
-                    retry_count += 1;
-
-                    if retry_count >= MAX_RETRIES {
-                        error!(
-                            "Max retries ({}) reached for document {}: {}",
-                            MAX_RETRIES, document_id, e
-                        );
-                        return Err(e);
-                    }
-
-                    // Calculate exponential backoff delay
-                    let delay_ms = INITIAL_RETRY_DELAY_MS * (4_u64.pow(retry_count - 1));
-                    warn!(
-                        "OCR attempt {} failed for document {}: {}. Retrying in {}ms...",
-                        retry_count, document_id, e, delay_ms
-                    );
-
-                    // Increment retry count in database
-                    if let Err(db_err) = self.document_db.increment_retry_count(&document_id).await
-                    {
-                        error!("Failed to increment retry count: {}", db_err);
-                    }
-
-                    // Wait before retry
-                    tokio::time::sleep(Duration::from_millis(delay_ms)).await;
-                }
-            }
-        }
-    }
-
     /// Process document with retry logic (uses in-memory bytes)
     async fn process_with_retry_from_bytes(
         &self,
@@ -741,33 +630,6 @@ impl PipelineOrchestrator {
                 }
             }
         }
-    }
-
-    /// Perform OCR processing (single attempt) - downloads from S3
-    async fn process_ocr(
-        &self,
-        document_id: &Uuid,
-        s3_key: &str,
-        filename: &str,
-    ) -> Result<(), AppError> {
-        info!("Processing OCR for document {}", document_id);
-
-        // Step 1: Download PDF from S3
-        info!("Downloading document from S3: {}", s3_key);
-        let pdf_bytes = self.s3_service.download_file(s3_key).await.map_err(|e| {
-            error!("Failed to download from S3: {}", e);
-            AppError::S3Error(format!("Failed to download document: {}", e))
-        })?;
-
-        info!(
-            "Downloaded {} bytes from S3 for document {}",
-            pdf_bytes.len(),
-            document_id
-        );
-
-        // Process with downloaded bytes
-        self.process_ocr_from_bytes(document_id, &pdf_bytes, filename)
-            .await
     }
 
     /// Perform OCR processing (single attempt) - uses in-memory bytes

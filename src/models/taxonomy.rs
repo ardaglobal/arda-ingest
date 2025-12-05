@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -189,18 +187,4 @@ pub struct TaxonomyResponse {
     pub id: String,
     #[serde(flatten)]
     pub data: Value,
-}
-
-/// Batch operation response
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct BatchOperationResponse {
-    pub successful: usize,
-    pub failed: usize,
-    pub errors: Vec<BatchError>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct BatchError {
-    pub index: usize,
-    pub error: String,
 }
