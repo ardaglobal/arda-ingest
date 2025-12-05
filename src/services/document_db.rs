@@ -97,6 +97,21 @@ pub struct DocumentRecord {
     pub updated_at: DateTime<Utc>,
 }
 
+/// Parameters for creating a new document
+pub struct CreateDocumentParams {
+    pub id: Uuid,
+    pub user_id: String,
+    pub user_email: String,
+    pub company_id: Option<Uuid>,
+    pub s3_key: String,
+    pub s3_url: String,
+    pub filename: String,
+    pub size_bytes: u64,
+    pub content_type: String,
+    pub document_type: Option<String>,
+    pub source_loan_tape_document_id: Option<String>,
+}
+
 impl DocumentDbService {
     /// Create a new document database service
     pub async fn new(config: SurrealDbConfig) -> Result<Self, AppError> {
@@ -149,20 +164,20 @@ impl DocumentDbService {
     }
 
     /// Create a new document record
-    pub async fn create_document(
-        &self,
-        id: Uuid,
-        user_id: String,
-        user_email: String,
-        company_id: Option<Uuid>,
-        s3_key: String,
-        s3_url: String,
-        filename: String,
-        size_bytes: u64,
-        content_type: String,
-        document_type: Option<String>,
-        source_loan_tape_document_id: Option<String>,
-    ) -> Result<(), AppError> {
+    pub async fn create_document(&self, params: CreateDocumentParams) -> Result<(), AppError> {
+        let CreateDocumentParams {
+            id,
+            user_id,
+            user_email,
+            company_id,
+            s3_key,
+            s3_url,
+            filename,
+            size_bytes,
+            content_type,
+            document_type,
+            source_loan_tape_document_id,
+        } = params;
         let now = Utc::now();
 
         info!("Creating document record in database: {}", id);

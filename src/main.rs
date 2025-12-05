@@ -290,7 +290,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     info!("Task registry initialized");
 
     // Create application state
-    let app_state = Arc::new(AppState::new(
+    let app_state = Arc::new(AppState::new(crate::state::AppStateParams {
         s3_service,
         document_db,
         orchestrator,
@@ -300,7 +300,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         field_mapper,
         correlation_service,
         task_registry,
-    ));
+    }));
     info!("Application state initialized");
 
     // Build router

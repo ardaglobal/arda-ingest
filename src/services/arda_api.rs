@@ -283,9 +283,9 @@ impl ArdaApiClient {
             }
             StatusCode::UNAUTHORIZED => {
                 error!("Unauthorized request for {}", doc_type);
-                Err(AppError::ExternalApiError(format!(
-                    "Unauthorized: Check API key configuration"
-                )))
+                Err(AppError::ExternalApiError(
+                    "Unauthorized: Check API key configuration".to_string(),
+                ))
             }
             StatusCode::INTERNAL_SERVER_ERROR => {
                 let error_text = response.text().await.unwrap_or_default();

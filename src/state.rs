@@ -5,6 +5,19 @@ use crate::services::{
     task_registry::TaskRegistry,
 };
 
+/// Parameters for creating AppState
+pub struct AppStateParams {
+    pub s3_service: S3Service,
+    pub document_db: DocumentDbService,
+    pub orchestrator: PipelineOrchestrator,
+    pub batch_processor: BatchProcessor,
+    pub openrouter: OpenRouterClient,
+    pub semantic_search: SemanticSearchService,
+    pub field_mapper: FieldMapperService,
+    pub correlation_service: CorrelationService,
+    pub task_registry: TaskRegistry,
+}
+
 /// Centralized application state shared across all routes
 ///
 /// Contains all services needed for document ingestion and processing.
@@ -41,27 +54,17 @@ pub struct AppState {
 
 impl AppState {
     /// Create new application state with all services
-    pub fn new(
-        s3_service: S3Service,
-        document_db: DocumentDbService,
-        orchestrator: PipelineOrchestrator,
-        batch_processor: BatchProcessor,
-        openrouter: OpenRouterClient,
-        semantic_search: SemanticSearchService,
-        field_mapper: FieldMapperService,
-        correlation_service: CorrelationService,
-        task_registry: TaskRegistry,
-    ) -> Self {
+    pub fn new(params: AppStateParams) -> Self {
         Self {
-            s3_service,
-            document_db,
-            orchestrator,
-            batch_processor,
-            openrouter,
-            semantic_search,
-            field_mapper,
-            correlation_service,
-            task_registry,
+            s3_service: params.s3_service,
+            document_db: params.document_db,
+            orchestrator: params.orchestrator,
+            batch_processor: params.batch_processor,
+            openrouter: params.openrouter,
+            semantic_search: params.semantic_search,
+            field_mapper: params.field_mapper,
+            correlation_service: params.correlation_service,
+            task_registry: params.task_registry,
         }
     }
 }

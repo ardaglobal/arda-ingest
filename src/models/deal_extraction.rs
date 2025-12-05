@@ -25,7 +25,7 @@ impl Default for ConfidenceLevel {
 /// Deal-level information extracted from documents (PDFs, credit agreements, etc.)
 /// This structure represents raw extracted data before transformation to loan tape format.
 /// Company names are stored as strings and will be resolved to UUIDs during transformation.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct DealExtractionResult {
     /// Originating company name (extracted text)
     /// In credit agreements: Lender, Administrative Agent, Issuing Lender
@@ -138,40 +138,6 @@ pub struct DealExtractionResult {
     /// Confidence score for the extraction (0.0 - 1.0)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub confidence: Option<f32>,
-}
-
-impl Default for DealExtractionResult {
-    fn default() -> Self {
-        Self {
-            originator_name: None,
-            investor_name: None,
-            borrower_name: None,
-            originator_confidence: ConfidenceLevel::default(),
-            investor_confidence: ConfidenceLevel::default(),
-            borrower_confidence: ConfidenceLevel::default(),
-            extraction_warnings: Vec::new(),
-            principal_amount: None,
-            outstanding_balance: None,
-            interest_rate: None,
-            deal_status: None,
-            originated_at: None,
-            maturity_date: None,
-            custom_deal_id: None,
-            title: None,
-            description: None,
-            industry: None,
-            asset_class: None,
-            region: None,
-            risk_level: None,
-            payment_frequency: None,
-            collateral_type: None,
-            collateral_value: None,
-            ltv_ratio: None,
-            dscr: None,
-            credit_score: None,
-            confidence: None,
-        }
-    }
 }
 
 impl DealExtractionResult {

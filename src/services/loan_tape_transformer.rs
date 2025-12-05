@@ -198,7 +198,7 @@ impl LoanTapeTransformer {
             "Originated At",
         ])
         .and_then(|v| parse_date(&v).ok())
-        .unwrap_or_else(|| chrono::Utc::now()); // Default to now if not provided
+        .unwrap_or_else(chrono::Utc::now); // Default to now if not provided
 
         // Extract company names (required for new API format)
         // The server will resolve these names to UUIDs and create companies if needed

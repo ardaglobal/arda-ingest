@@ -14,7 +14,7 @@ use crate::{
         modal_ocr::ModalOcrClient, text_preprocessor::TextPreprocessor,
     },
 };
-use std::time::Duration;
+use std::{str::FromStr, time::Duration};
 use tracing::{debug, error, info, warn};
 use uuid::Uuid;
 
@@ -1271,7 +1271,7 @@ impl PipelineOrchestrator {
 
         // Define priority order for document types (higher = more specific)
         let get_priority = |doc_type_str: &str| -> u8 {
-            match DocumentType::from_str(doc_type_str) {
+            match DocumentType::from_str(doc_type_str).ok() {
                 Some(DocumentType::CreditAgreement) => 10,
                 Some(DocumentType::FeeLetter) => 10,
                 Some(DocumentType::SecurityAgreement) => 10,
@@ -1303,7 +1303,7 @@ impl PipelineOrchestrator {
         if let Some(doc_type_str) = most_common {
             info!("Most common extracted document_type: '{}'", doc_type_str);
 
-            if let Some(doc_type) = DocumentType::from_str(&doc_type_str) {
+            if let Ok(doc_type) = DocumentType::from_str(&doc_type_str) {
                 info!("Mapped '{}' to {:?}", doc_type_str, doc_type);
                 return doc_type;
             } else {

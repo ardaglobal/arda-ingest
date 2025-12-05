@@ -160,7 +160,7 @@ impl ExtractionTransformer {
             .filter(|rate| !rate.is_empty() && rate.to_lowercase() != "unknown")
             .unwrap_or_else(|| {
                 // Try to detect common reference rates in text
-                if let Some(ref v) = extraction.additional_fields.as_object() {
+                if let Some(v) = extraction.additional_fields.as_object() {
                     for value in v.values() {
                         if let Some(s) = value.as_str() {
                             let s_lower = s.to_lowercase();
@@ -440,7 +440,7 @@ impl ExtractionTransformer {
         let current_date = chrono::Utc::now().format("%Y-%m-%d").to_string();
         let effective_date = Self::find_date(extraction, "effective")
             .or_else(|| Self::find_date(extraction, "agreement"))
-            .unwrap_or_else(|| current_date);
+            .unwrap_or(current_date);
 
         let governing_law = extraction
             .document_info
@@ -502,7 +502,7 @@ impl ExtractionTransformer {
         let current_date = chrono::Utc::now().format("%Y-%m-%d").to_string();
         let effective_date = Self::find_date(extraction, "effective")
             .or_else(|| Self::find_date(extraction, "agreement"))
-            .unwrap_or_else(|| current_date);
+            .unwrap_or(current_date);
 
         let governing_law = extraction
             .document_info

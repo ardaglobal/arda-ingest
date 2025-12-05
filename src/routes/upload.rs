@@ -164,19 +164,19 @@ pub async fn upload_document(
 
     state
         .document_db
-        .create_document(
-            doc_id,
-            user_id.clone(),
-            user_email.clone(),
-            None, // company_id is optional for now
-            s3_key.clone(),
-            placeholder_url.clone(),
-            doc_metadata.filename.clone(),
-            doc_metadata.size_bytes,
-            doc_metadata.content_type.clone(),
-            None,
-            source_loan_tape_document_id.clone(),
-        )
+        .create_document(crate::services::document_db::CreateDocumentParams {
+            id: doc_id,
+            user_id: user_id.clone(),
+            user_email: user_email.clone(),
+            company_id: None,
+            s3_key: s3_key.clone(),
+            s3_url: placeholder_url.clone(),
+            filename: doc_metadata.filename.clone(),
+            size_bytes: doc_metadata.size_bytes,
+            content_type: doc_metadata.content_type.clone(),
+            document_type: None,
+            source_loan_tape_document_id: source_loan_tape_document_id.clone(),
+        })
         .await
         .map_err(|e| {
             error!("Failed to create document record: {}", e);
@@ -550,19 +550,19 @@ pub async fn upload_documents_batch(
                 // Create document record with pending_mapping_confirmation status
                 match state_clone
                     .document_db
-                    .create_document(
-                        doc_id,
-                        user_id_clone,
-                        user_email_clone,
-                        None, // company_id is optional for now
-                        s3_key.clone(),
-                        s3_url.clone(),
-                        filename.clone(),
+                    .create_document(crate::services::document_db::CreateDocumentParams {
+                        id: doc_id,
+                        user_id: user_id_clone,
+                        user_email: user_email_clone,
+                        company_id: None,
+                        s3_key: s3_key.clone(),
+                        s3_url: s3_url.clone(),
+                        filename: filename.clone(),
                         size_bytes,
-                        content_type.clone(),
-                        None, // Document type will be inferred
-                        None, // No loan tape reference for batch CSV
-                    )
+                        content_type: content_type.clone(),
+                        document_type: None,
+                        source_loan_tape_document_id: None,
+                    })
                     .await
                 {
                     Ok(_) => {
@@ -673,19 +673,19 @@ pub async fn upload_documents_batch(
                             // Document type will be inferred during extraction
                             match state
                                 .document_db
-                                .create_document(
-                                    doc_id,
-                                    uid,
-                                    uemail,
-                                    None, // company_id is optional for now
-                                    s3_key.clone(),
-                                    s3_url.clone(),
-                                    filename.clone(),
+                                .create_document(crate::services::document_db::CreateDocumentParams {
+                                    id: doc_id,
+                                    user_id: uid,
+                                    user_email: uemail,
+                                    company_id: None,
+                                    s3_key: s3_key.clone(),
+                                    s3_url: s3_url.clone(),
+                                    filename: filename.clone(),
                                     size_bytes,
-                                    content_type.clone(),
-                                    None, // Document type will be inferred during extraction
-                                    None, // No loan tape reference in batch
-                                )
+                                    content_type: content_type.clone(),
+                                    document_type: None,
+                                    source_loan_tape_document_id: None,
+                                })
                                 .await
                             {
                                 Ok(_) => {

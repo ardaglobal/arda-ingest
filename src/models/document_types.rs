@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::str::FromStr;
 
 /// Document type classification for ARDA taxonomy
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -22,26 +23,28 @@ pub enum DocumentType {
     Generic,
 }
 
-impl DocumentType {
+impl FromStr for DocumentType {
+    type Err = String;
+
     /// Convert from string representation (supports both snake_case and human-readable formats)
-    pub fn from_str(s: &str) -> Option<Self> {
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
         let normalized = s.to_lowercase().replace(" ", "_");
         match normalized.as_str() {
             "credit_agreement" | "creditagreement" | "loan_agreement" => {
-                Some(Self::CreditAgreement)
+                Ok(Self::CreditAgreement)
             }
-            "fee_letter" | "feeletter" => Some(Self::FeeLetter),
-            "security_agreement" | "securityagreement" => Some(Self::SecurityAgreement),
-            "guaranty" => Some(Self::Guaranty),
+            "fee_letter" | "feeletter" => Ok(Self::FeeLetter),
+            "security_agreement" | "securityagreement" => Ok(Self::SecurityAgreement),
+            "guaranty" => Ok(Self::Guaranty),
             "assignment" | "assignment_agreement" | "assignment_&_assumption_agreement" => {
-                Some(Self::Assignment)
+                Ok(Self::Assignment)
             }
-            "participation" | "participation_agreement" => Some(Self::Participation),
-            "legal_opinion" | "legalopinion" => Some(Self::LegalOpinion),
-            "generic" | "" => Some(Self::Generic),
+            "participation" | "participation_agreement" => Ok(Self::Participation),
+            "legal_opinion" | "legalopinion" => Ok(Self::LegalOpinion),
+            "generic" | "" => Ok(Self::Generic),
             // Handle common variations
-            "amendment" | "letter_agreement" => Some(Self::Generic),
-            _ => None,
+            "amendment" | "letter_agreement" => Ok(Self::Generic),
+            _ => Err(format!("Unknown document type: {}", s)),
         }
     }
 }
