@@ -39,6 +39,39 @@ impl TaskRegistry {
         }
     }
 
+    /// Register a new task
+    ///
+    /// Adds a task handle to the registry for tracking and cancellation purposes.
+    pub async fn register(
+        &self,
+        document_id: Uuid,
+        handle: JoinHandle<()>,
+        cancel_token: CancellationToken,
+    ) {
+        let task_handle = TaskHandle {
+            handle,
+            cancel_token,
+            document_id,
+            started_at: chrono::Utc::now(),
+        };
+
+        let mut tasks = self.tasks.write().await;
+        tasks.insert(document_id, task_handle);
+        tracing::info!("Registered task for document {}", document_id);
+    }
+
+    /// Unregister a task
+    ///
+    /// Removes a task handle from the registry, typically called after task completion.
+    pub async fn unregister(&self, document_id: &Uuid) {
+        let mut tasks = self.tasks.write().await;
+        if tasks.remove(document_id).is_some() {
+            tracing::info!("Unregistered task for document {}", document_id);
+        } else {
+            tracing::debug!("No task found to unregister for document {}", document_id);
+        }
+    }
+
     /// Request cancellation of a task
     ///
     /// This signals the task to stop processing via its CancellationToken.
