@@ -673,19 +673,21 @@ pub async fn upload_documents_batch(
                             // Document type will be inferred during extraction
                             match state
                                 .document_db
-                                .create_document(crate::services::document_db::CreateDocumentParams {
-                                    id: doc_id,
-                                    user_id: uid,
-                                    user_email: uemail,
-                                    company_id: None,
-                                    s3_key: s3_key.clone(),
-                                    s3_url: s3_url.clone(),
-                                    filename: filename.clone(),
-                                    size_bytes,
-                                    content_type: content_type.clone(),
-                                    document_type: None,
-                                    source_loan_tape_document_id: None,
-                                })
+                                .create_document(
+                                    crate::services::document_db::CreateDocumentParams {
+                                        id: doc_id,
+                                        user_id: uid,
+                                        user_email: uemail,
+                                        company_id: None,
+                                        s3_key: s3_key.clone(),
+                                        s3_url: s3_url.clone(),
+                                        filename: filename.clone(),
+                                        size_bytes,
+                                        content_type: content_type.clone(),
+                                        document_type: None,
+                                        source_loan_tape_document_id: None,
+                                    },
+                                )
                                 .await
                             {
                                 Ok(_) => {

@@ -30,9 +30,7 @@ impl FromStr for DocumentType {
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         let normalized = s.to_lowercase().replace(" ", "_");
         match normalized.as_str() {
-            "credit_agreement" | "creditagreement" | "loan_agreement" => {
-                Ok(Self::CreditAgreement)
-            }
+            "credit_agreement" | "creditagreement" | "loan_agreement" => Ok(Self::CreditAgreement),
             "fee_letter" | "feeletter" => Ok(Self::FeeLetter),
             "security_agreement" | "securityagreement" => Ok(Self::SecurityAgreement),
             "guaranty" => Ok(Self::Guaranty),
