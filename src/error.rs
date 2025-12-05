@@ -17,9 +17,6 @@ pub enum AppError {
     #[error("File too large: {0}")]
     FileTooLarge(String),
 
-    #[error("Configuration error: {0}")]
-    ConfigError(String),
-
     #[error("External API error: {0}")]
     ExternalApiError(String),
 
@@ -34,9 +31,6 @@ pub enum AppError {
 
     #[error("Missing required header: {0}")]
     MissingHeader(String),
-
-    #[error("Processing cancelled for document {0}")]
-    Cancelled(uuid::Uuid),
 }
 
 impl IntoResponse for AppError {
@@ -45,16 +39,11 @@ impl IntoResponse for AppError {
             AppError::S3Error(msg) => (StatusCode::INTERNAL_SERVER_ERROR, msg),
             AppError::InvalidFile(msg) => (StatusCode::BAD_REQUEST, msg),
             AppError::FileTooLarge(msg) => (StatusCode::PAYLOAD_TOO_LARGE, msg),
-            AppError::ConfigError(msg) => (StatusCode::INTERNAL_SERVER_ERROR, msg),
             AppError::ExternalApiError(msg) => (StatusCode::BAD_GATEWAY, msg),
             AppError::ValidationError(msg) => (StatusCode::BAD_REQUEST, msg),
             AppError::InternalError(msg) => (StatusCode::INTERNAL_SERVER_ERROR, msg),
             AppError::NotFound(msg) => (StatusCode::NOT_FOUND, msg),
             AppError::MissingHeader(msg) => (StatusCode::BAD_REQUEST, msg),
-            AppError::Cancelled(id) => (
-                StatusCode::SERVICE_UNAVAILABLE,
-                format!("Processing cancelled for document {}", id),
-            ),
         };
 
         let body = Json(json!({

@@ -50,12 +50,12 @@ pub async fn get_document_status(
 
     // Parse progress from JSON if available
     let progress = record.progress.and_then(|p| {
-        serde_json::from_value::<crate::models::progress::ProcessingProgress>(p)
-            .ok()
+        serde_json::from_value::<crate::models::progress::ProcessingProgress>(p).ok()
     });
 
     // Extract progress percentage (default to 0 if not available)
-    let progress_percentage = progress.as_ref()
+    let progress_percentage = progress
+        .as_ref()
         .map(|p| p.progress_percentage)
         .unwrap_or(0);
 
@@ -67,9 +67,8 @@ pub async fn get_document_status(
     });
 
     // Calculate total processing time from upload to current state
-    let total_processing_time_seconds = (record.updated_at - record.created_at)
-        .num_milliseconds() as f64
-        / 1000.0;
+    let total_processing_time_seconds =
+        (record.updated_at - record.created_at).num_milliseconds() as f64 / 1000.0;
 
     // Convert to response
     let response = DocumentStatusResponse {
@@ -144,7 +143,8 @@ pub async fn list_documents_by_status(
             serde_json::from_value::<crate::models::progress::ProcessingProgress>(p).ok()
         });
 
-        let progress_percentage = progress.as_ref()
+        let progress_percentage = progress
+            .as_ref()
             .map(|p| p.progress_percentage)
             .unwrap_or(0);
 
@@ -154,9 +154,8 @@ pub async fn list_documents_by_status(
                 .map(|s| s.to_string())
         });
 
-        let total_processing_time_seconds = (record.updated_at - record.created_at)
-            .num_milliseconds() as f64
-            / 1000.0;
+        let total_processing_time_seconds =
+            (record.updated_at - record.created_at).num_milliseconds() as f64 / 1000.0;
 
         responses.push(DocumentStatusResponse {
             id: record.id,
@@ -216,9 +215,7 @@ pub async fn get_batch_document_status(
     let ids: Vec<Uuid> = query
         .ids
         .split(',')
-        .filter_map(|id_str| {
-            id_str.trim().parse::<Uuid>().ok()
-        })
+        .filter_map(|id_str| id_str.trim().parse::<Uuid>().ok())
         .collect();
 
     if ids.is_empty() {
@@ -247,7 +244,8 @@ pub async fn get_batch_document_status(
                 serde_json::from_value::<crate::models::progress::ProcessingProgress>(p).ok()
             });
 
-            let progress_percentage = progress.as_ref()
+            let progress_percentage = progress
+                .as_ref()
                 .map(|p| p.progress_percentage)
                 .unwrap_or(0);
 
@@ -257,9 +255,8 @@ pub async fn get_batch_document_status(
                     .map(|s| s.to_string())
             });
 
-            let total_processing_time_seconds = (record.updated_at - record.created_at)
-                .num_milliseconds() as f64
-                / 1000.0;
+            let total_processing_time_seconds =
+                (record.updated_at - record.created_at).num_milliseconds() as f64 / 1000.0;
 
             responses.push(DocumentStatusResponse {
                 id: record.id,
@@ -339,10 +336,12 @@ pub async fn list_documents(
 
     // Parse status if provided
     let status = if let Some(status_str) = &query.status {
-        Some(serde_json::from_value(serde_json::json!(status_str)).map_err(|e| {
-            error!("Invalid status string: {}", e);
-            AppError::ValidationError(format!("Invalid status: {}", status_str))
-        })?)
+        Some(
+            serde_json::from_value(serde_json::json!(status_str)).map_err(|e| {
+                error!("Invalid status string: {}", e);
+                AppError::ValidationError(format!("Invalid status: {}", status_str))
+            })?,
+        )
     } else {
         None
     };

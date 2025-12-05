@@ -5,7 +5,6 @@ pub struct Config {
     pub server: ServerConfig,
     pub s3: S3Config,
     pub arda_api: ArdaApiConfig,
-    pub surrealdb: SurrealDbConfig,
     pub surrealdb_docs: SurrealDbConfig,
     pub modal: ModalConfig,
     pub openrouter: OpenRouterConfig,
@@ -83,18 +82,6 @@ impl Config {
                     .unwrap_or_else(|_| "https://api.arda.credit".to_string()),
                 api_key: env::var("ARDA_API_KEY").ok(),
             },
-            surrealdb: SurrealDbConfig {
-                url: env::var("SURREALDB_URL")
-                    .unwrap_or_else(|_| "ws://localhost:8000".to_string()),
-                namespace: env::var("SURREALDB_NAMESPACE").unwrap_or_else(|_| "local".to_string()),
-                database: env::var("SURREALDB_DATABASE").unwrap_or_else(|_| "taxonomy".to_string()),
-                username: env::var("SURREALDB_USERNAME")
-                    .ok()
-                    .filter(|s| !s.is_empty()),
-                password: env::var("SURREALDB_PASSWORD")
-                    .ok()
-                    .filter(|s| !s.is_empty()),
-            },
             surrealdb_docs: SurrealDbConfig {
                 url: env::var("SURREALDB_DOCS_URL")
                     .or_else(|_| env::var("SURREALDB_URL"))
@@ -129,8 +116,7 @@ impl Config {
                     .unwrap_or_else(|_| "https://ardaglobal--health.modal.run".to_string()),
             },
             openrouter: OpenRouterConfig {
-                api_key: env::var("OPENROUTER_API_KEY")
-                    .expect("OPENROUTER_API_KEY must be set"),
+                api_key: env::var("OPENROUTER_API_KEY").expect("OPENROUTER_API_KEY must be set"),
                 model: env::var("OPENROUTER_MODEL").ok(),
             },
         })

@@ -1,10 +1,6 @@
 use crate::{
     error::AppError,
-    models::{
-        document_types::DocumentType,
-        extraction::GeneralExtractionSchema,
-        taxonomy::*,
-    },
+    models::{document_types::DocumentType, extraction::GeneralExtractionSchema, taxonomy::*},
 };
 use tracing::{debug, warn};
 use uuid::Uuid;
@@ -66,7 +62,10 @@ impl ExtractionTransformer {
     }
 
     /// Helper to find a financial term by type
-    fn find_financial_term(extraction: &GeneralExtractionSchema, term_type: &str) -> Option<String> {
+    fn find_financial_term(
+        extraction: &GeneralExtractionSchema,
+        term_type: &str,
+    ) -> Option<String> {
         extraction
             .financial_terms
             .iter()
@@ -119,8 +118,8 @@ impl ExtractionTransformer {
         // Get current date as fallback for missing dates
         let current_date = chrono::Utc::now().format("%Y-%m-%d").to_string();
 
-        let maturity_date = Self::find_date(extraction, "maturity")
-            .unwrap_or_else(|| current_date.clone());
+        let maturity_date =
+            Self::find_date(extraction, "maturity").unwrap_or_else(|| current_date.clone());
 
         let effective_date = Self::find_date(extraction, "effective")
             .or_else(|| Self::find_date(extraction, "agreement"))
@@ -161,7 +160,7 @@ impl ExtractionTransformer {
             .filter(|rate| !rate.is_empty() && rate.to_lowercase() != "unknown")
             .unwrap_or_else(|| {
                 // Try to detect common reference rates in text
-                if let Some(ref v) = extraction.additional_fields.as_object() {
+                if let Some(v) = extraction.additional_fields.as_object() {
                     for value in v.values() {
                         if let Some(s) = value.as_str() {
                             let s_lower = s.to_lowercase();
@@ -197,38 +196,31 @@ impl ExtractionTransformer {
             });
 
         // Check for guarantors
-        let guarantors_present = extraction
-            .parties
-            .iter()
-            .any(|p| {
-                p.role
-                    .as_ref()
-                    .map(|r| r.to_lowercase().contains("guarantor"))
-                    .unwrap_or(false)
-            });
+        let guarantors_present = extraction.parties.iter().any(|p| {
+            p.role
+                .as_ref()
+                .map(|r| r.to_lowercase().contains("guarantor"))
+                .unwrap_or(false)
+        });
 
         // Check if secured (look for collateral mentions)
-        let secured_flag = extraction
-            .responsibilities
-            .iter()
-            .any(|r| {
-                r.description
-                    .as_ref()
-                    .map(|d| {
-                        let d = d.to_lowercase();
-                        d.contains("collateral") || d.contains("security") || d.contains("pledge")
-                    })
-                    .unwrap_or(false)
-            })
-            || extraction
-                .document_info
-                .summary
+        let secured_flag = extraction.responsibilities.iter().any(|r| {
+            r.description
                 .as_ref()
-                .map(|s| {
-                    let s = s.to_lowercase();
-                    s.contains("secured") || s.contains("collateral")
+                .map(|d| {
+                    let d = d.to_lowercase();
+                    d.contains("collateral") || d.contains("security") || d.contains("pledge")
                 })
-                .unwrap_or(false);
+                .unwrap_or(false)
+        }) || extraction
+            .document_info
+            .summary
+            .as_ref()
+            .map(|s| {
+                let s = s.to_lowercase();
+                s.contains("secured") || s.contains("collateral")
+            })
+            .unwrap_or(false);
 
         let request = CreateCreditAgreementApiRequest {
             document_id: document_id.to_string(),
@@ -319,7 +311,7 @@ impl ExtractionTransformer {
                         serde_json::json!({
                             "value": value,
                             "description": term.description.clone()
-                        })
+                        }),
                     );
 
                     // Parse specific fee types
@@ -328,14 +320,18 @@ impl ExtractionTransformer {
                         if let Some(pct) = Self::extract_percentage(value) {
                             upfront_fee_pct = Some(pct);
                         }
-                    } else if term_type_lower.contains("unused") || term_type_lower.contains("commitment") {
+                    } else if term_type_lower.contains("unused")
+                        || term_type_lower.contains("commitment")
+                    {
                         // Try to extract basis points
                         if let Some(bps) = Self::extract_basis_points(value) {
                             unused_commitment_fee_bps = Some(bps);
                         }
                     } else if term_type_lower.contains("amendment") {
                         amendment_fee_amount = Some(value.clone());
-                    } else if term_type_lower.contains("agency") || term_type_lower.contains("administrative") {
+                    } else if term_type_lower.contains("agency")
+                        || term_type_lower.contains("administrative")
+                    {
                         agency_fee_amount = Some(value.clone());
                     }
                 } else if term.description.is_some() {
@@ -344,7 +340,7 @@ impl ExtractionTransformer {
                         term_type.clone(),
                         serde_json::json!({
                             "description": term.description.clone()
-                        })
+                        }),
                     );
                 }
             }
@@ -366,13 +362,19 @@ impl ExtractionTransformer {
             additional_fields.insert("payee_party".to_string(), serde_json::json!(payee_parties));
         }
         if !fee_components.is_empty() {
-            additional_fields.insert("fee_components".to_string(), serde_json::json!(fee_components));
+            additional_fields.insert(
+                "fee_components".to_string(),
+                serde_json::json!(fee_components),
+            );
         }
         if let Some(pct) = upfront_fee_pct {
             additional_fields.insert("upfront_fee_pct".to_string(), serde_json::json!(pct));
         }
         if let Some(bps) = unused_commitment_fee_bps {
-            additional_fields.insert("unused_commitment_fee_bps".to_string(), serde_json::json!(bps));
+            additional_fields.insert(
+                "unused_commitment_fee_bps".to_string(),
+                serde_json::json!(bps),
+            );
         }
         if let Some(amt) = amendment_fee_amount {
             additional_fields.insert("amendment_fee_amount".to_string(), serde_json::json!(amt));
@@ -414,10 +416,7 @@ impl ExtractionTransformer {
 
     /// Helper to extract basis points from a string (e.g., "350 bps" -> 350)
     fn extract_basis_points(value: &str) -> Option<i32> {
-        let numeric_str: String = value
-            .chars()
-            .filter(|c| c.is_numeric())
-            .collect();
+        let numeric_str: String = value.chars().filter(|c| c.is_numeric()).collect();
 
         numeric_str.parse::<i32>().ok()
     }
@@ -441,7 +440,7 @@ impl ExtractionTransformer {
         let current_date = chrono::Utc::now().format("%Y-%m-%d").to_string();
         let effective_date = Self::find_date(extraction, "effective")
             .or_else(|| Self::find_date(extraction, "agreement"))
-            .unwrap_or_else(|| current_date);
+            .unwrap_or(current_date);
 
         let governing_law = extraction
             .document_info
@@ -503,7 +502,7 @@ impl ExtractionTransformer {
         let current_date = chrono::Utc::now().format("%Y-%m-%d").to_string();
         let effective_date = Self::find_date(extraction, "effective")
             .or_else(|| Self::find_date(extraction, "agreement"))
-            .unwrap_or_else(|| current_date);
+            .unwrap_or(current_date);
 
         let governing_law = extraction
             .document_info

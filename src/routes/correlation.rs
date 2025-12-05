@@ -3,7 +3,6 @@ use axum::{
     http::StatusCode,
     Json,
 };
-use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use tracing::{error, info, warn};
 use uuid::Uuid;
@@ -12,9 +11,9 @@ use crate::{
     error::AppError,
     models::{
         correlation::{
-            AssociationActionResponse, AssociationType, CreateManualAssociationRequest,
-            DocumentLoanTapeAssociation, DocumentMatchSuggestions, GetMatchSuggestionsRequest,
-            ListAssociationsQuery, ListAssociationsResponse, MatchSuggestionsResponse,
+            AssociationActionResponse, CreateManualAssociationRequest, DocumentLoanTapeAssociation,
+            DocumentMatchSuggestions, GetMatchSuggestionsRequest, ListAssociationsQuery,
+            ListAssociationsResponse, MatchSuggestionsResponse,
         },
         deal_extraction::DealExtractionResult,
     },
@@ -286,10 +285,7 @@ pub async fn create_manual_association(
     // Add notes if provided
     if let Some(notes) = request.notes {
         association.notes = Some(notes);
-        state
-            .document_db
-            .update_association(&association)
-            .await?;
+        state.document_db.update_association(&association).await?;
     }
 
     info!(
@@ -350,7 +346,11 @@ pub async fn list_associations(
         .list_associations(&user_id, &query)
         .await?;
 
-    info!("Found {} associations (total: {})", associations.len(), total);
+    info!(
+        "Found {} associations (total: {})",
+        associations.len(),
+        total
+    );
 
     Ok((
         StatusCode::OK,
@@ -391,12 +391,13 @@ pub async fn get_document_associations(
         .await?
         .ok_or_else(|| AppError::NotFound(format!("Document not found: {}", id)))?;
 
-    let associations = state
-        .document_db
-        .get_associations_by_document(&id)
-        .await?;
+    let associations = state.document_db.get_associations_by_document(&id).await?;
 
-    info!("Found {} associations for document {}", associations.len(), id);
+    info!(
+        "Found {} associations for document {}",
+        associations.len(),
+        id
+    );
 
     Ok((StatusCode::OK, Json(associations)))
 }
@@ -429,10 +430,7 @@ pub async fn get_entry_associations(
         .await?
         .ok_or_else(|| AppError::NotFound(format!("Loan tape entry not found: {}", id)))?;
 
-    let associations = state
-        .document_db
-        .get_associations_by_entry(&id)
-        .await?;
+    let associations = state.document_db.get_associations_by_entry(&id).await?;
 
     info!(
         "Found {} associations for loan tape entry {}",

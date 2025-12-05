@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// Covenant type enumeration covering all 6 main categories plus Performance
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Hash)]
 #[serde(rename_all = "PascalCase")]
 pub enum CovenantType {
     /// Financial covenants: ratios, thresholds, performance levels
@@ -52,123 +52,91 @@ pub struct Covenant {
     pub section_reference: Option<String>,
 }
 
-impl Covenant {
-    /// Creates a new covenant with required fields
-    pub fn new(
-        covenant_type: CovenantType,
-        subtype: String,
-        definition: String,
-    ) -> Self {
-        Self {
-            covenant_type,
-            subtype,
-            definition,
-            test_frequency: None,
-            requirements: Value::Object(Default::default()),
-            actions_on_breach: Vec::new(),
-            section_reference: None,
-        }
-    }
-
-    /// Validates that the covenant has all required fields populated
-    pub fn is_valid(&self) -> bool {
-        !self.subtype.is_empty()
-            && !self.definition.is_empty()
-            && !self.actions_on_breach.is_empty()
-    }
-
-    /// Returns a human-readable string representation of the covenant type
-    pub fn covenant_type_display(&self) -> &str {
-        match self.covenant_type {
-            CovenantType::Financial => "Financial",
-            CovenantType::Reporting => "Reporting",
-            CovenantType::Affirmative => "Affirmative",
-            CovenantType::Negative => "Negative",
-            CovenantType::Operational => "Operational",
-            CovenantType::Consent => "Consent",
-            CovenantType::Performance => "Performance",
-        }
-    }
-}
-
-/// Collection of covenants for structured storage
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct CovenantCollection {
-    /// All covenants extracted from the credit agreement
-    pub covenants: Vec<Covenant>,
-
-    /// Optional metadata about the extraction
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub extraction_metadata: Option<CovenantExtractionMetadata>,
-}
-
-impl CovenantCollection {
-    /// Creates a new empty covenant collection
-    pub fn new() -> Self {
-        Self {
-            covenants: Vec::new(),
-            extraction_metadata: None,
-        }
-    }
-
-    /// Adds a covenant to the collection
-    pub fn add_covenant(&mut self, covenant: Covenant) {
-        self.covenants.push(covenant);
-    }
-
-    /// Returns covenants of a specific type
-    pub fn covenants_by_type(&self, covenant_type: &CovenantType) -> Vec<&Covenant> {
-        self.covenants
-            .iter()
-            .filter(|c| &c.covenant_type == covenant_type)
-            .collect()
-    }
-
-    /// Returns the total number of covenants
-    pub fn count(&self) -> usize {
-        self.covenants.len()
-    }
-
-    /// Returns counts by covenant type
-    pub fn counts_by_type(&self) -> std::collections::HashMap<String, usize> {
-        let mut counts = std::collections::HashMap::new();
-        for covenant in &self.covenants {
-            *counts
-                .entry(covenant.covenant_type_display().to_string())
-                .or_insert(0) += 1;
-        }
-        counts
-    }
-}
-
-impl Default for CovenantCollection {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-/// Metadata about the covenant extraction process
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct CovenantExtractionMetadata {
-    /// Number of covenants extracted
-    pub covenant_count: usize,
-
-    /// Timestamp of extraction
-    pub extracted_at: String,
-
-    /// Sections from which covenants were extracted
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub source_sections: Option<Vec<String>>,
-
-    /// Confidence score for extraction quality (0.0 - 1.0)
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub confidence_score: Option<f64>,
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+    use std::collections::HashMap;
+
+    // Test-only helper implementations
+    impl CovenantType {
+        /// Convert CovenantType to a string representation
+        pub fn as_str(&self) -> &str {
+            match self {
+                CovenantType::Financial => "Financial",
+                CovenantType::Reporting => "Reporting",
+                CovenantType::Affirmative => "Affirmative",
+                CovenantType::Negative => "Negative",
+                CovenantType::Operational => "Operational",
+                CovenantType::Consent => "Consent",
+                CovenantType::Performance => "Performance",
+            }
+        }
+    }
+
+    impl Covenant {
+        /// Create a new covenant with basic fields
+        pub fn new(covenant_type: CovenantType, subtype: String, definition: String) -> Self {
+            Self {
+                covenant_type,
+                subtype,
+                definition,
+                test_frequency: None,
+                requirements: Value::Object(serde_json::Map::new()),
+                actions_on_breach: Vec::new(),
+                section_reference: None,
+            }
+        }
+
+        /// Check if the covenant is valid
+        /// A covenant is considered valid if it has at least one action on breach
+        pub fn is_valid(&self) -> bool {
+            !self.actions_on_breach.is_empty()
+        }
+    }
+
+    /// Collection of covenants with helper methods for analysis
+    #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+    pub struct CovenantCollection {
+        covenants: Vec<Covenant>,
+    }
+
+    impl CovenantCollection {
+        /// Create a new empty covenant collection
+        pub fn new() -> Self {
+            Self {
+                covenants: Vec::new(),
+            }
+        }
+
+        /// Add a covenant to the collection
+        pub fn add_covenant(&mut self, covenant: Covenant) {
+            self.covenants.push(covenant);
+        }
+
+        /// Get the total number of covenants
+        pub fn count(&self) -> usize {
+            self.covenants.len()
+        }
+
+        /// Get all covenants of a specific type
+        pub fn covenants_by_type(&self, covenant_type: &CovenantType) -> Vec<&Covenant> {
+            self.covenants
+                .iter()
+                .filter(|c| &c.covenant_type == covenant_type)
+                .collect()
+        }
+
+        /// Get counts of covenants by type
+        pub fn counts_by_type(&self) -> HashMap<String, usize> {
+            let mut counts = HashMap::new();
+            for covenant in &self.covenants {
+                let type_str = covenant.covenant_type.as_str().to_string();
+                *counts.entry(type_str).or_insert(0) += 1;
+            }
+            counts
+        }
+    }
 
     #[test]
     fn test_covenant_creation() {

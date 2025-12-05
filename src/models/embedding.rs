@@ -13,14 +13,6 @@ pub struct EmbeddingRequest {
 pub struct EmbeddingResult {
     /// The embedding vector
     pub embedding: Vec<f64>,
-
-    /// Model used for this embedding
-    #[serde(default)]
-    pub model: Option<String>,
-
-    /// Dimensions of the embedding
-    #[serde(default)]
-    pub dimensions: Option<usize>,
 }
 
 /// Response from embedding endpoint
@@ -30,62 +22,11 @@ pub struct EmbeddingResponse {
     #[serde(default)]
     pub results: Option<Vec<EmbeddingResult>>,
 
-    /// Model name/version used
-    #[serde(default)]
-    pub model: Option<String>,
-
     /// Processing time in milliseconds
     #[serde(default)]
     pub total_request_time_ms: Option<f64>,
 
-    /// Batch size
-    #[serde(default)]
-    pub batch_size: Option<usize>,
-
-    /// Success flag (derived from presence of results)
-    #[serde(default = "default_true")]
-    pub success: bool,
-
     /// Error message if request failed
-    #[serde(default)]
-    pub error: Option<String>,
-}
-
-fn default_true() -> bool {
-    true
-}
-
-/// Batch embedding request (for multiple text chunks)
-#[derive(Debug, Serialize, Clone)]
-pub struct BatchEmbeddingRequest {
-    /// List of texts to embed
-    pub texts: Vec<String>,
-}
-
-/// Batch embedding response
-#[derive(Debug, Deserialize, Clone)]
-pub struct BatchEmbeddingResponse {
-    /// List of embedding results
-    #[serde(default)]
-    pub results: Option<Vec<EmbeddingResult>>,
-
-    /// Model name/version used
-    #[serde(default)]
-    pub model: Option<String>,
-
-    /// Total processing time in milliseconds
-    #[serde(default)]
-    pub total_request_time_ms: Option<f64>,
-
-    /// Batch size
-    #[serde(default)]
-    pub batch_size: Option<usize>,
-
-    /// Success flag
-    #[serde(default = "default_true")]
-    pub success: bool,
-
-    /// Error message if success=false
     #[serde(default)]
     pub error: Option<String>,
 }
@@ -174,20 +115,9 @@ pub struct BatchEmbeddingResult {
 
     /// Number of successful embeddings
     pub successful: usize,
-
-    /// Number of failed embeddings
-    pub failed: usize,
-
-    /// Total processing time in milliseconds
-    pub processing_time_ms: f64,
 }
 
 impl BatchEmbeddingResult {
-    /// Check if all chunks were successfully embedded
-    pub fn is_complete(&self) -> bool {
-        self.failed == 0 && self.successful == self.total_chunks
-    }
-
     /// Get the success rate as a percentage
     pub fn success_rate(&self) -> f64 {
         if self.total_chunks == 0 {
@@ -230,22 +160,16 @@ mod tests {
             chunks: vec![],
             total_chunks: 10,
             successful: 8,
-            failed: 2,
-            processing_time_ms: 1000.0,
         };
 
         assert_eq!(result.success_rate(), 80.0);
-        assert!(!result.is_complete());
 
         let complete_result = BatchEmbeddingResult {
             chunks: vec![],
             total_chunks: 10,
             successful: 10,
-            failed: 0,
-            processing_time_ms: 1000.0,
         };
 
-        assert!(complete_result.is_complete());
         assert_eq!(complete_result.success_rate(), 100.0);
     }
 }

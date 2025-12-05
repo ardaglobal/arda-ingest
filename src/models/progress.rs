@@ -98,11 +98,8 @@ impl ProcessingProgress {
     pub fn complete_step(&mut self, success: bool, error: Option<String>) {
         if let Some(last_step) = self.step_history.last_mut() {
             last_step.completed_at = Some(Utc::now());
-            last_step.duration_seconds = Some(
-                (Utc::now() - last_step.started_at)
-                    .num_milliseconds() as f64
-                    / 1000.0,
-            );
+            last_step.duration_seconds =
+                Some((Utc::now() - last_step.started_at).num_milliseconds() as f64 / 1000.0);
             last_step.success = success;
             last_step.error = error;
         }
@@ -128,15 +125,6 @@ impl ProcessingProgress {
         self.is_processing = false;
         self.current_step = "Complete".to_string();
         self.current_operation = Some("Processing completed successfully".to_string());
-        self.estimated_seconds_remaining = Some(0);
-        self.last_updated = Utc::now();
-    }
-
-    /// Mark processing as failed
-    pub fn mark_failed(&mut self, error: String) {
-        self.is_processing = false;
-        self.current_step = "Failed".to_string();
-        self.current_operation = Some(error);
         self.estimated_seconds_remaining = Some(0);
         self.last_updated = Utc::now();
     }

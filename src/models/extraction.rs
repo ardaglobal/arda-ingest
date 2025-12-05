@@ -1,7 +1,7 @@
+use crate::models::covenant::Covenant;
+use crate::models::document_types::DocumentType;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use crate::models::document_types::DocumentType;
-use crate::models::covenant::Covenant;
 
 /// NuExtract extraction schema for general document analysis
 ///
@@ -234,65 +234,6 @@ impl ExtractionTemplate {
                 actions_on_breach: vec![String::new()],
                 section_reference: String::new(),
             }],
-        }
-    }
-
-    /// Create a template focused on extracting parties and responsibilities
-    ///
-    /// Useful for documents like the "Actors" example that focus on
-    /// roles and responsibilities.
-    pub fn actors_template() -> Self {
-        Self {
-            document_info: DocumentInfoTemplate {
-                document_type: String::new(),
-                title: String::new(),
-                summary: String::new(),
-                governing_law: String::new(),
-            },
-            parties: vec![PartyTemplate {
-                role: String::new(),
-                name: String::new(),
-                description: String::new(),
-            }],
-            financial_terms: vec![],
-            dates: vec![],
-            responsibilities: vec![ResponsibilityTemplate {
-                party: String::new(),
-                responsibility_type: String::new(),
-                description: String::new(),
-            }],
-            covenants: vec![],
-        }
-    }
-
-    /// Create a template focused on extracting financial terms
-    ///
-    /// Useful for Credit Agreements, Fee Letters, etc.
-    pub fn financial_template() -> Self {
-        Self {
-            document_info: DocumentInfoTemplate {
-                document_type: String::new(),
-                title: String::new(),
-                summary: String::new(),
-                governing_law: String::new(),
-            },
-            parties: vec![PartyTemplate {
-                role: String::new(),
-                name: String::new(),
-                description: String::new(),
-            }],
-            financial_terms: vec![FinancialTermTemplate {
-                term_type: String::new(),
-                value: String::new(),
-                description: String::new(),
-            }],
-            dates: vec![DateInfoTemplate {
-                date_type: String::new(),
-                date: String::new(),
-                description: String::new(),
-            }],
-            responsibilities: vec![],
-            covenants: vec![],
         }
     }
 

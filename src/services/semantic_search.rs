@@ -92,15 +92,11 @@ impl SemanticSearchService {
 
         #[derive(Debug, Deserialize)]
         struct EmbeddingRecord {
-            #[serde(skip_deserializing)]
-            id: String,
             document_id: String,
             chunk_index: usize,
             chunk_text: String,
             embedding_vector: Vec<f64>,
             metadata: ChunkMetadata,
-            #[serde(default)]
-            created_at: Option<chrono::DateTime<chrono::Utc>>,
         }
 
         let embeddings: Vec<EmbeddingRecord> = match result.take(0) {
@@ -110,18 +106,28 @@ impl SemanticSearchService {
             }
             Err(e) => {
                 error!("Failed to deserialize embedding records: {:?}", e);
-                return Err(anyhow::anyhow!("Failed to extract embedding records: {:?}", e));
+                return Err(anyhow::anyhow!(
+                    "Failed to extract embedding records: {:?}",
+                    e
+                ));
             }
         };
 
-        debug!("Retrieved {} embedding records from database", embeddings.len());
+        debug!(
+            "Retrieved {} embedding records from database",
+            embeddings.len()
+        );
 
         if embeddings.is_empty() {
             info!("No embeddings found for document {}", document_id);
             return Ok(vec![]);
         }
 
-        info!("Found {} embeddings for document {}, computing similarities...", embeddings.len(), document_id);
+        info!(
+            "Found {} embeddings for document {}, computing similarities...",
+            embeddings.len(),
+            document_id
+        );
 
         // Compute cosine similarity for each embedding
         let mut results: Vec<SearchResult> = embeddings
@@ -183,8 +189,6 @@ impl SemanticSearchService {
 
         #[derive(Debug, Deserialize)]
         struct EmbeddingRecord {
-            #[serde(skip_deserializing)]
-            id: String,
             document_id: String,
             chunk_index: usize,
             chunk_text: String,
@@ -207,7 +211,11 @@ impl SemanticSearchService {
             })
             .collect();
 
-        info!("Retrieved {} chunks for document {}", results.len(), document_id);
+        info!(
+            "Retrieved {} chunks for document {}",
+            results.len(),
+            document_id
+        );
 
         Ok(results)
     }

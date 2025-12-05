@@ -1,20 +1,16 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::RwLock;
-use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
+#[cfg(test)]
+use tokio::task::JoinHandle;
+
 /// Handle for a spawned background processing task
 pub struct TaskHandle {
-    /// The tokio task handle
-    pub handle: JoinHandle<()>,
     /// Cancellation token to signal task should stop
     pub cancel_token: CancellationToken,
-    /// Document ID this task is processing
-    pub document_id: Uuid,
-    /// When this task was started
-    pub started_at: chrono::DateTime<chrono::Utc>,
 }
 
 /// Registry to track and manage active background processing tasks
@@ -36,40 +32,6 @@ impl TaskRegistry {
         }
     }
 
-    /// Register a new task for tracking
-    ///
-    /// This should be called immediately after spawning a background task
-    /// to enable cancellation support.
-    pub async fn register(
-        &self,
-        document_id: Uuid,
-        handle: JoinHandle<()>,
-        cancel_token: CancellationToken,
-    ) {
-        let mut tasks = self.tasks.write().await;
-        tasks.insert(
-            document_id,
-            TaskHandle {
-                handle,
-                cancel_token,
-                document_id,
-                started_at: chrono::Utc::now(),
-            },
-        );
-        tracing::info!("Registered task for document {}", document_id);
-    }
-
-    /// Unregister a task when processing completes
-    ///
-    /// This should be called when a task finishes (successfully or with error).
-    /// Use scopeguard to ensure this is always called even on early returns or panics.
-    pub async fn unregister(&self, document_id: &Uuid) {
-        let mut tasks = self.tasks.write().await;
-        if tasks.remove(document_id).is_some() {
-            tracing::info!("Unregistered task for document {}", document_id);
-        }
-    }
-
     /// Request cancellation of a task
     ///
     /// This signals the task to stop processing via its CancellationToken.
@@ -88,7 +50,10 @@ impl TaskRegistry {
             false
         }
     }
+}
 
+#[cfg(test)]
+impl TaskRegistry {
     /// Check if a document has an active processing task
     pub async fn has_active_task(&self, document_id: &Uuid) -> bool {
         let tasks = self.tasks.read().await;
@@ -101,6 +66,34 @@ impl TaskRegistry {
     pub async fn active_count(&self) -> usize {
         let tasks = self.tasks.read().await;
         tasks.len()
+    }
+
+    /// Register a new task
+    ///
+    /// Adds a task handle to the registry for tracking and cancellation purposes.
+    pub async fn register(
+        &self,
+        document_id: Uuid,
+        _handle: JoinHandle<()>,
+        cancel_token: CancellationToken,
+    ) {
+        let task_handle = TaskHandle { cancel_token };
+
+        let mut tasks = self.tasks.write().await;
+        tasks.insert(document_id, task_handle);
+        tracing::info!("Registered task for document {}", document_id);
+    }
+
+    /// Unregister a task
+    ///
+    /// Removes a task handle from the registry, typically called after task completion.
+    pub async fn unregister(&self, document_id: &Uuid) {
+        let mut tasks = self.tasks.write().await;
+        if tasks.remove(document_id).is_some() {
+            tracing::info!("Unregistered task for document {}", document_id);
+        } else {
+            tracing::debug!("No task found to unregister for document {}", document_id);
+        }
     }
 }
 

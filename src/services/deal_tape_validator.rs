@@ -110,7 +110,8 @@ impl DealTapeValidator {
 
                 // Helper to find column value with flexible matching
                 let find_column = |column_name: &str| -> Option<String> {
-                    let normalized_target = column_name.to_lowercase().replace(" ", "").replace("_", "");
+                    let normalized_target =
+                        column_name.to_lowercase().replace(" ", "").replace("_", "");
                     for (key, value) in row.iter() {
                         let normalized_key = key.to_lowercase().replace(" ", "").replace("_", "");
                         if normalized_key == normalized_target {
@@ -248,7 +249,10 @@ impl DealTapeValidator {
             return Ok(datetime.date());
         }
 
-        Err(format!("Invalid date format: '{}' (expected MM/DD/YYYY, YYYY-MM-DD, or ISO 8601)", value))
+        Err(format!(
+            "Invalid date format: '{}' (expected MM/DD/YYYY, YYYY-MM-DD, or ISO 8601)",
+            value
+        ))
     }
 }
 

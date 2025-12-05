@@ -92,8 +92,7 @@ impl ModalOcrClient {
 
         info!(
             "Initialized Modal OCR client: {} (max concurrent requests: {})",
-            config.ocr_endpoint,
-            max_concurrent_requests
+            config.ocr_endpoint, max_concurrent_requests
         );
 
         Self {
@@ -124,13 +123,13 @@ impl ModalOcrClient {
 
         debug!(
             "Request details: endpoint={}, filename={}",
-            self.ocr_endpoint,
-            filename
+            self.ocr_endpoint, filename
         );
 
         // Base64 encode the PDF
         debug!("Encoding PDF to base64...");
-        let pdf_base64 = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &pdf_bytes);
+        let pdf_base64 =
+            base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &pdf_bytes);
 
         debug!("Base64 encoded size: {} characters", pdf_base64.len());
 
@@ -145,11 +144,10 @@ impl ModalOcrClient {
         debug!("Waiting for global OCR request permit...");
 
         // Acquire global semaphore permit to limit concurrent requests across all documents
-        let _permit = self.global_request_limiter.acquire().await
-            .map_err(|e| {
-                error!("Failed to acquire global OCR request limiter: {}", e);
-                AppError::InternalError(format!("Semaphore error: {}", e))
-            })?;
+        let _permit = self.global_request_limiter.acquire().await.map_err(|e| {
+            error!("Failed to acquire global OCR request limiter: {}", e);
+            AppError::InternalError(format!("Semaphore error: {}", e))
+        })?;
 
         info!("Acquired global OCR request permit, sending POST request to Modal OCR endpoint");
 
@@ -175,16 +173,10 @@ impl ModalOcrClient {
             StatusCode::OK => {
                 debug!("OCR request successful");
 
-                let ocr_response: OcrResponse = response
-                    .json()
-                    .await
-                    .map_err(|e| {
-                        error!("Failed to parse OCR response: {}", e);
-                        AppError::ExternalApiError(format!(
-                            "Failed to parse Modal OCR response: {}",
-                            e
-                        ))
-                    })?;
+                let ocr_response: OcrResponse = response.json().await.map_err(|e| {
+                    error!("Failed to parse OCR response: {}", e);
+                    AppError::ExternalApiError(format!("Failed to parse Modal OCR response: {}", e))
+                })?;
 
                 // Debug: Log OCR response metadata
                 debug!("OCR response metadata: page_count={:?}, language={:?}, confidence={:?}, processing_time_ms={:?}",
@@ -265,34 +257,6 @@ impl ModalOcrClient {
                     status, error_text
                 )))
             }
-        }
-    }
-
-    /// Health check for OCR endpoint
-    pub async fn health_check(&self) -> Result<(), AppError> {
-        debug!("Performing health check on Modal OCR endpoint");
-
-        // Try a simple GET request to check if endpoint is reachable
-        let response = self
-            .client
-            .get(&self.ocr_endpoint)
-            .timeout(std::time::Duration::from_secs(10))
-            .send()
-            .await
-            .map_err(|e| {
-                error!("Health check failed: {}", e);
-                AppError::ExternalApiError(format!("OCR endpoint unreachable: {}", e))
-            })?;
-
-        if response.status().is_success() || response.status() == StatusCode::METHOD_NOT_ALLOWED {
-            info!("Modal OCR endpoint is healthy");
-            Ok(())
-        } else {
-            error!("Health check failed with status: {}", response.status());
-            Err(AppError::ExternalApiError(format!(
-                "OCR endpoint unhealthy: {}",
-                response.status()
-            )))
         }
     }
 

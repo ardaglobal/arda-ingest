@@ -3,10 +3,11 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 /// Association status tracking the lifecycle of a document-to-loan-tape match
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum AssociationStatus {
     /// AI-suggested match, awaiting user review
+    #[default]
     Suggested,
     /// User has confirmed this match
     Confirmed,
@@ -16,14 +17,8 @@ pub enum AssociationStatus {
     ManuallyCreated,
 }
 
-impl Default for AssociationStatus {
-    fn default() -> Self {
-        Self::Suggested
-    }
-}
-
 /// Association type categorizing how the document relates to the loan tape entry
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum AssociationType {
     /// Primary loan documentation (Credit Agreement, Loan Agreement)
@@ -39,13 +34,8 @@ pub enum AssociationType {
     /// Supporting or miscellaneous document
     Supporting,
     /// Unknown or unclassified document type
+    #[default]
     Unknown,
-}
-
-impl Default for AssociationType {
-    fn default() -> Self {
-        Self::Unknown
-    }
 }
 
 /// Severity level for data differences between document and loan tape
@@ -325,29 +315,6 @@ impl DocumentLoanTapeAssociation {
         self.confirmed_by = Some(user_id.into());
         self.confirmed_at = Some(Utc::now());
         self.updated_at = Utc::now();
-    }
-
-    /// Check if this association is confirmed
-    pub fn is_confirmed(&self) -> bool {
-        matches!(
-            self.status,
-            AssociationStatus::Confirmed | AssociationStatus::ManuallyCreated
-        )
-    }
-
-    /// Check if this association has major data differences
-    pub fn has_major_differences(&self) -> bool {
-        self.data_differences
-            .iter()
-            .any(|diff| diff.severity == DifferenceSeverity::Major)
-    }
-
-    /// Get total weighted match score from all signals
-    pub fn calculate_total_score(&self) -> f32 {
-        self.matching_signals
-            .iter()
-            .map(|signal| signal.weighted_score())
-            .sum()
     }
 }
 

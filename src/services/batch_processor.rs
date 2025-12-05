@@ -1,11 +1,7 @@
-use crate::{
-    error::AppError,
-    models::document_types::DocumentType,
-    services::orchestrator::PipelineOrchestrator,
-};
+use crate::{error::AppError, services::orchestrator::PipelineOrchestrator};
 use std::sync::Arc;
 use tokio::sync::Semaphore;
-use tracing::{debug, error, info, warn};
+use tracing::{debug, error, info};
 use uuid::Uuid;
 
 /// Batch processor manages concurrent document processing with bounded parallelism
@@ -26,7 +22,6 @@ pub struct BatchProcessor {
 pub struct BatchDocument {
     pub document_id: Uuid,
     pub file_bytes: Vec<u8>,
-    pub document_type: Option<DocumentType>,
     pub filename: String,
     pub user_id: String,
 }
@@ -106,18 +101,19 @@ impl BatchProcessor {
 
                 // Route based on file type
                 let is_deal_tape = {
-                    let extension = filename
-                        .rsplit('.')
-                        .next()
-                        .unwrap_or("")
-                        .to_lowercase();
+                    let extension = filename.rsplit('.').next().unwrap_or("").to_lowercase();
                     matches!(extension.as_str(), "xlsx" | "xls" | "csv")
                 };
 
                 if is_deal_tape {
                     // Process as deal tape (user_id required for company validation)
                     orchestrator
-                        .process_deal_tape(document_id, doc.file_bytes, filename.clone(), doc.user_id)
+                        .process_deal_tape(
+                            document_id,
+                            doc.file_bytes,
+                            filename.clone(),
+                            doc.user_id,
+                        )
                         .await;
                 } else {
                     // Process document through OCR pipeline
@@ -158,22 +154,15 @@ impl BatchProcessor {
 
         Ok(spawned_count)
     }
-
-    /// Get the configured maximum concurrency
-    pub fn max_concurrency(&self) -> usize {
-        self.max_concurrency
-    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
     #[test]
     fn test_batch_processor_creation() {
         // This is a placeholder test structure
         // Actual tests would require mocking the orchestrator
-        let max_concurrency = 5;
+        let _max_concurrency = 5;
         // let processor = BatchProcessor::new(mock_orchestrator, max_concurrency);
         // assert_eq!(processor.max_concurrency(), max_concurrency);
     }

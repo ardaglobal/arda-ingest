@@ -2,8 +2,8 @@ use crate::{
     config::ModalConfig,
     error::AppError,
     models::embedding::{
-        BatchEmbeddingRequest, BatchEmbeddingResponse, BatchEmbeddingResult, EmbeddingChunk,
-        EmbeddingMetadata, EmbeddingRequest, EmbeddingResponse,
+        BatchEmbeddingResult, EmbeddingChunk, EmbeddingMetadata, EmbeddingRequest,
+        EmbeddingResponse,
     },
 };
 use reqwest::{Client, StatusCode};
@@ -89,14 +89,15 @@ impl ModalEmbeddingClient {
                 info!("{}", "=".repeat(80));
 
                 // Try to parse the response
-                let embedding_response: EmbeddingResponse = serde_json::from_str(&response_text).map_err(|e| {
-                    error!("Failed to parse embedding response: {}", e);
-                    error!("Response text was: {}", response_text);
-                    AppError::ExternalApiError(format!(
-                        "Failed to parse Modal embedding response: {}",
-                        e
-                    ))
-                })?;
+                let embedding_response: EmbeddingResponse = serde_json::from_str(&response_text)
+                    .map_err(|e| {
+                        error!("Failed to parse embedding response: {}", e);
+                        error!("Response text was: {}", response_text);
+                        AppError::ExternalApiError(format!(
+                            "Failed to parse Modal embedding response: {}",
+                            e
+                        ))
+                    })?;
 
                 // Check for error in response
                 if let Some(error_msg) = embedding_response.error {
@@ -192,15 +193,16 @@ impl ModalEmbeddingClient {
         chunks: Vec<String>,
     ) -> Result<BatchEmbeddingResult, AppError> {
         let total_chunks = chunks.len();
-        info!("Batch embedding {} chunks for document {}", total_chunks, document_id);
+        info!(
+            "Batch embedding {} chunks for document {}",
+            total_chunks, document_id
+        );
 
         if chunks.is_empty() {
             return Ok(BatchEmbeddingResult {
                 chunks: vec![],
                 total_chunks: 0,
                 successful: 0,
-                failed: 0,
-                processing_time_ms: 0.0,
             });
         }
 
@@ -261,8 +263,6 @@ impl ModalEmbeddingClient {
             chunks: embedding_chunks,
             total_chunks,
             successful,
-            failed,
-            processing_time_ms,
         };
 
         // If any chunks failed, return an error since embedding failures block the pipeline
@@ -278,131 +278,6 @@ impl ModalEmbeddingClient {
         }
 
         Ok(result)
-    }
-
-    /// Generate embeddings using batch API if supported
-    ///
-    /// This method attempts to use a batch embedding endpoint if available.
-    /// Falls back to individual requests if batch endpoint is not available.
-    #[allow(dead_code)]
-    async fn embed_batch_api(
-        &self,
-        document_id: &str,
-        chunks: Vec<String>,
-    ) -> Result<BatchEmbeddingResult, AppError> {
-        let total_chunks = chunks.len();
-        info!(
-            "Batch embedding {} chunks using batch API for document {}",
-            total_chunks, document_id
-        );
-
-        let request_payload = BatchEmbeddingRequest {
-            texts: chunks.clone(),
-        };
-
-        let response = self
-            .client
-            .post(&self.embedding_endpoint)
-            .header("Content-Type", "application/json")
-            .json(&request_payload)
-            .send()
-            .await
-            .map_err(|e| {
-                error!("Failed to send batch embedding request: {}", e);
-                AppError::ExternalApiError(format!("Batch embedding request failed: {}", e))
-            })?;
-
-        let status = response.status();
-
-        match status {
-            StatusCode::OK => {
-                let batch_response: BatchEmbeddingResponse =
-                    response.json().await.map_err(|e| {
-                        error!("Failed to parse batch embedding response: {}", e);
-                        AppError::ExternalApiError(format!(
-                            "Failed to parse batch embedding response: {}",
-                            e
-                        ))
-                    })?;
-
-                // Check for error
-                if let Some(error_msg) = batch_response.error {
-                    return Err(AppError::ExternalApiError(format!(
-                        "Batch embedding failed: {}",
-                        error_msg
-                    )));
-                }
-
-                // Extract results
-                let results = batch_response.results.ok_or_else(|| {
-                    AppError::ExternalApiError("No results in batch response".to_string())
-                })?;
-
-                // Create EmbeddingChunks from batch response
-                let mut embedding_chunks = Vec::new();
-                for (index, (chunk_text, result)) in chunks.iter().zip(results.iter()).enumerate() {
-                    let metadata = EmbeddingMetadata {
-                        model_version: result.model.clone(),
-                        processing_time_ms: batch_response.total_request_time_ms,
-                        page_number: None,
-                        char_count: chunk_text.len(),
-                    };
-
-                    let chunk = EmbeddingChunk::new(
-                        document_id.to_string(),
-                        index,
-                        chunk_text.clone(),
-                        result.embedding.clone(),
-                        metadata,
-                    );
-
-                    embedding_chunks.push(chunk);
-                }
-
-                Ok(BatchEmbeddingResult {
-                    total_chunks,
-                    successful: embedding_chunks.len(),
-                    failed: 0,
-                    processing_time_ms: batch_response.total_request_time_ms.unwrap_or(0.0),
-                    chunks: embedding_chunks,
-                })
-            }
-            _ => {
-                let error_text = response.text().await.unwrap_or_default();
-                error!("Batch embedding failed with status {}: {}", status, error_text);
-                Err(AppError::ExternalApiError(format!(
-                    "Batch embedding failed: {}",
-                    error_text
-                )))
-            }
-        }
-    }
-
-    /// Health check for embedding endpoint
-    pub async fn health_check(&self) -> Result<(), AppError> {
-        debug!("Performing health check on Modal embedding endpoint");
-
-        let response = self
-            .client
-            .get(&self.embedding_endpoint)
-            .timeout(std::time::Duration::from_secs(10))
-            .send()
-            .await
-            .map_err(|e| {
-                error!("Health check failed: {}", e);
-                AppError::ExternalApiError(format!("Embedding endpoint unreachable: {}", e))
-            })?;
-
-        if response.status().is_success() || response.status() == StatusCode::METHOD_NOT_ALLOWED {
-            info!("Modal embedding endpoint is healthy");
-            Ok(())
-        } else {
-            error!("Health check failed with status: {}", response.status());
-            Err(AppError::ExternalApiError(format!(
-                "Embedding endpoint unhealthy: {}",
-                response.status()
-            )))
-        }
     }
 }
 

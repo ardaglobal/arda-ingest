@@ -30,28 +30,6 @@ pub enum PipelineStatus {
     Failed,
 }
 
-impl PipelineStatus {
-    /// Check if the status represents a terminal state (complete or failed)
-    pub fn is_terminal(&self) -> bool {
-        matches!(
-            self,
-            PipelineStatus::Complete | PipelineStatus::Failed | PipelineStatus::OcrFailed
-        )
-    }
-
-    /// Check if the status represents a processing state
-    pub fn is_processing(&self) -> bool {
-        matches!(
-            self,
-            PipelineStatus::OcrProcessing
-                | PipelineStatus::Sectioning
-                | PipelineStatus::Extracting
-                | PipelineStatus::Validating
-                | PipelineStatus::Inserting
-        )
-    }
-}
-
 /// OCR result from DeepSeek model on Modal
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OcrResult {

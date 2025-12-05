@@ -12,7 +12,7 @@ use axum::{
 };
 use tower_http::{cors::CorsLayer, limit::RequestBodyLimitLayer, trace::TraceLayer};
 use tracing::info;
-use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, fmt, EnvFilter};
+use tracing_subscriber::{fmt, layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
 use utoipa::OpenApi;
 use utoipa_swagger_ui::SwaggerUi;
 
@@ -39,17 +39,18 @@ use crate::{
             list_field_mappings, preview_field_mappings,
         },
         loan_tape::{get_entries_by_source, get_loan_tape_entry, list_loan_tape_entries},
-        status::{get_batch_document_status, get_document_status, list_documents, list_documents_by_status},
+        status::{
+            get_batch_document_status, get_document_status, list_documents,
+            list_documents_by_status,
+        },
         upload::{upload_document, upload_documents_batch},
     },
     services::{
         arda_api::ArdaApiClient,
-        company_service::CompanyService,
-        cleanup::{CleanupConfig, CleanupService},
-        deal_transformer::DealTransformer,
-        field_mapper::FieldMapperService,
         batch_processor::BatchProcessor,
+        cleanup::{CleanupConfig, CleanupService},
         document_db::DocumentDbService,
+        field_mapper::FieldMapperService,
         modal_embedding::ModalEmbeddingClient,
         modal_extract::ModalExtractClient,
         modal_heartbeat::ModalHeartbeatService,
@@ -76,7 +77,6 @@ use crate::{
         routes::extraction::skip_insertion,
         routes::deal::get_deal_preview,
         routes::deal::confirm_deal,
-        routes::deal::get_extraction,
         routes::field_mapping::preview_field_mappings,
         routes::field_mapping::confirm_document_mappings,
         routes::correlation::suggest_matches,
@@ -187,15 +187,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let document_db = DocumentDbService::new(config.surrealdb_docs.clone()).await?;
     info!("Document database service initialized");
 
-    // Initialize SurrealDB taxonomy service for covenant queries
-    let taxonomy_service = Arc::new(
-        crate::services::surrealdb_taxonomy::SurrealDbTaxonomyService::new(
-            config.surrealdb.clone(),
-        )
-        .await?,
-    );
-    info!("SurrealDB taxonomy service initialized");
-
     // Initialize Modal OCR client
     let modal_ocr = ModalOcrClient::new(config.modal.clone());
     info!("Modal OCR client initialized");
@@ -211,17 +202,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Initialize ARDA Credit Server API client
     let arda_api = ArdaApiClient::new(config.arda_api.clone());
     info!("ARDA Credit Server API client initialized");
-
-    // Initialize Company Service for deal extraction
-    let company_service = CompanyService::new(
-        config.arda_api.clone(),
-        document_db.get_db_client(),
-    );
-    info!("Company service initialized");
-
-    // Initialize Deal Transformer for converting extracted deals to loan tapes
-    let deal_transformer = DealTransformer::new(company_service.clone());
-    info!("Deal transformer initialized");
 
     // Initialize Modal heartbeat service to keep serverless functions warm
     let modal_heartbeat = ModalHeartbeatService::new(config.modal.clone());
@@ -263,14 +243,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Initialize pipeline orchestrator
     let orchestrator = PipelineOrchestrator::new(
-        s3_service.clone(),
         document_db.clone(),
         modal_ocr.clone(),
         modal_extract.clone(),
         modal_embedding.clone(),
         arda_api.clone(),
-        company_service.clone(),
-        deal_transformer.clone(),
     );
     info!("Pipeline orchestrator initialized");
 
@@ -293,23 +270,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     info!("OpenRouter client initialized");
 
     // Initialize semantic search service
-    let semantic_search = SemanticSearchService::new(
-        document_db.get_db_client(),
-        modal_embedding.clone(),
-    );
+    let semantic_search =
+        SemanticSearchService::new(document_db.get_db_client(), modal_embedding.clone());
     info!("Semantic search service initialized");
 
     // Initialize field mapper service
-    let field_mapper = FieldMapperService::new(
-        config.surrealdb_docs.clone(),
-        modal_extract.clone(),
-    )
-    .await?;
+    let field_mapper =
+        FieldMapperService::new(config.surrealdb_docs.clone(), modal_extract.clone()).await?;
     info!("Field mapper service initialized");
 
     // Initialize correlation service for document-to-loan-tape matching
     let correlation_service = crate::services::correlation_service::CorrelationService::new(
-        Arc::new(document_db.clone())
+        Arc::new(document_db.clone()),
     );
     info!("Correlation service initialized");
 
@@ -318,16 +290,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     info!("Task registry initialized");
 
     // Create application state
-    let app_state = Arc::new(AppState::new(
-        config.clone(),
+    let app_state = Arc::new(AppState::new(crate::state::AppStateParams {
         s3_service,
         document_db,
-        modal_ocr,
-        modal_extract,
-        modal_embedding,
-        arda_api,
-        company_service,
-        deal_transformer,
         orchestrator,
         batch_processor,
         openrouter,
@@ -335,17 +300,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         field_mapper,
         correlation_service,
         task_registry,
-        taxonomy_service,
-    ));
+    }));
     info!("Application state initialized");
 
     // Build router
     let app = Router::new()
         // API routes
         .route("/api/v1/documents/upload", post(upload_document))
-        .route("/api/v1/documents/upload/batch", post(upload_documents_batch))
+        .route(
+            "/api/v1/documents/upload/batch",
+            post(upload_documents_batch),
+        )
         .route("/api/v1/documents/:id/status", get(get_document_status))
-        .route("/api/v1/documents/batch/status", get(get_batch_document_status))
+        .route(
+            "/api/v1/documents/batch/status",
+            get(get_batch_document_status),
+        )
         .route(
             "/api/v1/documents/by-status/:status",
             get(list_documents_by_status),
@@ -353,37 +323,76 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/v1/documents", get(list_documents))
         .route("/api/v1/documents/:id", delete(cancel_document))
         .route("/api/v1/documents/:id/extraction", get(get_extraction))
-        .route("/api/v1/documents/:id/confirm-extraction", post(confirm_extraction))
+        .route(
+            "/api/v1/documents/:id/confirm-extraction",
+            post(confirm_extraction),
+        )
         .route("/api/v1/documents/:id/skip-insertion", post(skip_insertion))
         .route("/api/v1/documents/:id/embeddings", get(get_embeddings))
-        .route("/api/v1/documents/:id/generate-tasks", post(generate_priority_tasks))
+        .route(
+            "/api/v1/documents/:id/generate-tasks",
+            post(generate_priority_tasks),
+        )
         // Deal extraction routes
         .route("/api/v1/documents/:id/deal-preview", get(get_deal_preview))
         .route("/api/v1/documents/:id/confirm-deal", post(confirm_deal))
         // Admin routes
-        .route("/api/v1/admin/documents/:id/status", post(update_document_status))
+        .route(
+            "/api/v1/admin/documents/:id/status",
+            post(update_document_status),
+        )
         .route("/api/v1/chat", post(chat_with_document))
         // Field mapping routes
-        .route("/api/v1/deal-tape/preview-mapping", post(preview_field_mappings))
-        .route("/api/v1/deal-tape/apply-mapping", post(apply_field_mappings))
-        .route("/api/v1/documents/confirm-mappings", post(confirm_document_mappings))
+        .route(
+            "/api/v1/deal-tape/preview-mapping",
+            post(preview_field_mappings),
+        )
+        .route(
+            "/api/v1/deal-tape/apply-mapping",
+            post(apply_field_mappings),
+        )
+        .route(
+            "/api/v1/documents/confirm-mappings",
+            post(confirm_document_mappings),
+        )
         .route("/api/v1/field-mappings", get(list_field_mappings))
-        .route("/api/v1/field-mappings/export-training", get(export_training_data))
+        .route(
+            "/api/v1/field-mappings/export-training",
+            get(export_training_data),
+        )
         // Correlation routes
         .route("/api/v1/correlations/suggest", post(suggest_matches))
-        .route("/api/v1/correlations/:id/confirm", post(confirm_association))
+        .route(
+            "/api/v1/correlations/:id/confirm",
+            post(confirm_association),
+        )
         .route("/api/v1/correlations/:id/reject", post(reject_association))
-        .route("/api/v1/correlations/manual", post(create_manual_association))
+        .route(
+            "/api/v1/correlations/manual",
+            post(create_manual_association),
+        )
         .route("/api/v1/correlations", get(list_associations))
-        .route("/api/v1/correlations/document/:id", get(get_document_associations))
-        .route("/api/v1/correlations/loan-tape-entry/:id", get(get_entry_associations))
+        .route(
+            "/api/v1/correlations/document/:id",
+            get(get_document_associations),
+        )
+        .route(
+            "/api/v1/correlations/loan-tape-entry/:id",
+            get(get_entry_associations),
+        )
         // Loan tape routes
         .route("/api/v1/loan-tapes/entries/:id", get(get_loan_tape_entry))
         .route("/api/v1/loan-tapes/entries", get(list_loan_tape_entries))
-        .route("/api/v1/loan-tapes/:source_document_id/entries", get(get_entries_by_source))
+        .route(
+            "/api/v1/loan-tapes/:source_document_id/entries",
+            get(get_entries_by_source),
+        )
         // Covenant routes
         .route("/api/v1/covenants", get(routes::covenant::list_covenants))
-        .route("/api/v1/documents/:id/covenants", get(routes::covenant::list_document_covenants))
+        .route(
+            "/api/v1/documents/:id/covenants",
+            get(routes::covenant::list_document_covenants),
+        )
         .route("/health", get(health_check))
         .route("/metrics", get(metrics))
         // Swagger UI

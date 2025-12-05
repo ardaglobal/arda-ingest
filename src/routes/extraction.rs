@@ -52,7 +52,10 @@ pub async fn confirm_extraction(
         .confirm_and_insert_extraction(&id)
         .await?;
 
-    debug!("Extraction confirmed and inserted successfully for document: {}", id);
+    debug!(
+        "Extraction confirmed and inserted successfully for document: {}",
+        id
+    );
 
     Ok(Json(ConfirmExtractionResponse {
         message: "Extraction confirmed and data successfully inserted into database".to_string(),
@@ -87,12 +90,12 @@ pub async fn skip_insertion(
     info!("Skipping insertion for document: {} (testing mode)", id);
 
     // Just update the status to complete without inserting
-    state
-        .orchestrator
-        .skip_insertion(&id)
-        .await?;
+    state.orchestrator.skip_insertion(&id).await?;
 
-    debug!("Document marked as complete (skipped insertion) for document: {}", id);
+    debug!(
+        "Document marked as complete (skipped insertion) for document: {}",
+        id
+    );
 
     Ok(Json(ConfirmExtractionResponse {
         message: "Document marked as complete (insertion skipped for testing)".to_string(),

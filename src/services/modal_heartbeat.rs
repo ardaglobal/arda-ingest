@@ -49,7 +49,8 @@ impl ModalHeartbeatService {
             // Send heartbeats to all health endpoints in parallel
             let ocr_future = self.send_heartbeat("OCR", &self.ocr_health_endpoint);
             let extract_future = self.send_heartbeat("Extract", &self.extract_health_endpoint);
-            let embedding_future = self.send_heartbeat("Embedding", &self.embedding_health_endpoint);
+            let embedding_future =
+                self.send_heartbeat("Embedding", &self.embedding_health_endpoint);
 
             // Wait for all heartbeats to complete
             tokio::join!(ocr_future, extract_future, embedding_future);
@@ -109,8 +110,17 @@ mod tests {
         };
 
         let service = ModalHeartbeatService::new(config);
-        assert_eq!(service.ocr_health_endpoint, "https://test.modal.run/ocr-health");
-        assert_eq!(service.extract_health_endpoint, "https://test.modal.run/extract-health");
-        assert_eq!(service.embedding_health_endpoint, "https://test.modal.run/embed-health");
+        assert_eq!(
+            service.ocr_health_endpoint,
+            "https://test.modal.run/ocr-health"
+        );
+        assert_eq!(
+            service.extract_health_endpoint,
+            "https://test.modal.run/extract-health"
+        );
+        assert_eq!(
+            service.embedding_health_endpoint,
+            "https://test.modal.run/embed-health"
+        );
     }
 }

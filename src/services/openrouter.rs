@@ -30,7 +30,6 @@ pub struct ChatMessage {
 
 #[derive(Debug, Deserialize)]
 struct ChatResponse {
-    id: String,
     choices: Vec<Choice>,
     usage: Option<Usage>,
 }

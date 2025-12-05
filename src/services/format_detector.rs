@@ -91,19 +91,19 @@ impl FormatDetector {
         let format = match (arda_matches, traditional_matches) {
             // Strong ARDA indicators (3+ matches), few or no traditional indicators
             (arda, trad) if arda >= 3 && trad <= 1 => LoanTapeFormat::Arda,
-            
+
             // Strong traditional indicators (3+ matches), few or no ARDA indicators
             (arda, trad) if trad >= 3 && arda <= 1 => LoanTapeFormat::Traditional,
-            
+
             // Both have significant matches - mixed format
             (arda, trad) if arda >= 2 && trad >= 2 => LoanTapeFormat::Mixed,
-            
+
             // Some ARDA indicators present
             (arda, _) if arda >= 2 => LoanTapeFormat::Arda,
-            
+
             // Some traditional indicators present
             (_, trad) if trad >= 2 => LoanTapeFormat::Traditional,
-            
+
             // Not enough matches to determine format
             _ => LoanTapeFormat::Unknown,
         };
@@ -115,36 +115,6 @@ impl FormatDetector {
         debug!("Format description: {}", format.description());
 
         format
-    }
-
-    /// Check if the format supports a specific field (by any name variation)
-    ///
-    /// This can be used to provide helpful error messages when required fields are missing
-    pub fn has_field(headers: &[String], field_variations: &[&str]) -> bool {
-        let normalized_headers: Vec<String> = headers.iter().map(|h| Self::normalize(h)).collect();
-
-        field_variations.iter().any(|variation| {
-            let normalized_variation = Self::normalize(variation);
-            normalized_headers.contains(&normalized_variation)
-        })
-    }
-
-    /// Get a list of missing fields from a set of expected field variations
-    ///
-    /// Returns field names that are not present in the headers
-    pub fn get_missing_fields(
-        headers: &[String],
-        expected_fields: &[(&str, &[&str])], // (field_name, variations)
-    ) -> Vec<String> {
-        let mut missing = Vec::new();
-
-        for (field_name, variations) in expected_fields {
-            if !Self::has_field(headers, variations) {
-                missing.push(field_name.to_string());
-            }
-        }
-
-        missing
     }
 }
 
@@ -197,38 +167,4 @@ mod tests {
         let format = FormatDetector::detect_format(&headers);
         assert_eq!(format, LoanTapeFormat::Mixed);
     }
-
-    #[test]
-    fn test_has_field() {
-        let headers = vec![
-            "originator_name".to_string(),
-            "Principal Amount".to_string(),
-        ];
-
-        assert!(FormatDetector::has_field(
-            &headers,
-            &["originator_name", "Originator Name", "Originator"]
-        ));
-
-        assert!(FormatDetector::has_field(
-            &headers,
-            &["principal_amount", "Principal Amount", "Loan Amount"]
-        ));
-
-        assert!(!FormatDetector::has_field(&headers, &["investor_id"]));
-    }
-
-    #[test]
-    fn test_normalize() {
-        assert_eq!(
-            FormatDetector::normalize("Originator Name"),
-            "originatorname"
-        );
-        assert_eq!(
-            FormatDetector::normalize("interest_rate_bps"),
-            "interestratebps"
-        );
-        assert_eq!(FormatDetector::normalize("Loan-to-Value"), "loantovalue");
-    }
 }
-
