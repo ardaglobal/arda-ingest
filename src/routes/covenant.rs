@@ -35,8 +35,8 @@ pub async fn list_covenants(
 ) -> Result<(StatusCode, Json<CovenantQueryResponse>), AppError> {
     info!("Listing covenants with filters: {:?}", query);
 
-    // Query covenants with all filters from documents table
-    let (covenants, total) = state.document_db.query_covenants_filtered(&query).await?;
+    // Query covenants with all filters from dedicated covenants table
+    let (covenants, total) = state.document_db.query_covenants_from_table(&query).await?;
 
     let count = covenants.len();
 
@@ -89,8 +89,8 @@ pub async fn list_document_covenants(
     // Override document_id from path parameter
     query.document_id = Some(document_id.clone());
 
-    // Query covenants with all filters from documents table
-    let (covenants, total) = state.document_db.query_covenants_filtered(&query).await?;
+    // Query covenants with all filters from dedicated covenants table
+    let (covenants, total) = state.document_db.query_covenants_from_table(&query).await?;
 
     let count = covenants.len();
 

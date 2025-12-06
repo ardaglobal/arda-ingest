@@ -961,6 +961,38 @@ impl PipelineOrchestrator {
             );
         }
 
+        // Store covenants in dedicated table with fuzzy matching
+        info!(
+            "Storing covenants in dedicated table for document {}",
+            document_id
+        );
+        if let Ok(Some(doc)) = self.document_db.get_document(document_id).await {
+            match self
+                .document_db
+                .store_covenants(document_id, &doc.user_id, &extraction_results)
+                .await
+            {
+                Ok(count) => {
+                    info!(
+                        "Stored {} covenants in dedicated table for document {}",
+                        count, document_id
+                    );
+                }
+                Err(e) => {
+                    warn!(
+                        "Failed to store covenants for {} (non-critical): {}",
+                        document_id, e
+                    );
+                    // Don't fail pipeline - covenant storage is enhancement, not critical
+                }
+            }
+        } else {
+            warn!(
+                "Could not retrieve document {} for covenant storage - skipping",
+                document_id
+            );
+        }
+
         // Step 6: Set status to PendingUserReview - user must confirm before ARDA insertion
         info!("⏸️  Extraction complete - awaiting user review and confirmation");
         if let Err(e) = self

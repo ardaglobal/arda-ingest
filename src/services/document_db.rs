@@ -3,11 +3,14 @@ use crate::{
     error::AppError,
     models::{
         correlation::{AssociationStatus, DocumentLoanTapeAssociation, ListAssociationsQuery},
+        covenant::CovenantType,
+        covenant_query::CovenantQuery,
         embedding::EmbeddingChunk,
         extraction::ExtractionResult,
         loan_tape::{CorrelationStatus, ListLoanTapeEntriesQuery, LoanTapeEntry},
         pipeline::{OcrMetadata, OcrResult, PipelineStatus},
     },
+    services::covenant_matcher::CovenantMatcher,
 };
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -1578,5 +1581,317 @@ impl DocumentDbService {
         );
 
         Ok((paginated, total_count))
+    }
+
+    /// Initialize covenant table indexes for optimal query performance
+    ///
+    /// Creates indexes on document_id, user_id, covenant_type, and composite indexes
+    /// for common query patterns. Safe to call multiple times - existing indexes won't error.
+    pub async fn initialize_covenant_indexes(&self) -> Result<(), AppError> {
+        info!("Creating indexes for covenants table");
+
+        // Index on document_id for foreign key lookups
+        self.db
+            .query("DEFINE INDEX IF NOT EXISTS covenant_document_idx ON TABLE covenants FIELDS document_id")
+            .await
+            .map_err(|e| {
+                AppError::InternalError(format!("Failed to create covenant_document_idx: {}", e))
+            })?;
+
+        // Index on user_id for tenant filtering
+        self.db
+            .query("DEFINE INDEX IF NOT EXISTS covenant_user_idx ON TABLE covenants FIELDS user_id")
+            .await
+            .map_err(|e| {
+                AppError::InternalError(format!("Failed to create covenant_user_idx: {}", e))
+            })?;
+
+        // Index on covenant_type for category filtering
+        self.db
+            .query("DEFINE INDEX IF NOT EXISTS covenant_type_idx ON TABLE covenants FIELDS covenant_type")
+            .await
+            .map_err(|e| {
+                AppError::InternalError(format!("Failed to create covenant_type_idx: {}", e))
+            })?;
+
+        // Composite index for common query pattern (user + document)
+        self.db
+            .query(
+                "DEFINE INDEX IF NOT EXISTS covenant_user_doc_idx ON TABLE covenants FIELDS user_id, document_id",
+            )
+            .await
+            .map_err(|e| {
+                AppError::InternalError(format!("Failed to create covenant_user_doc_idx: {}", e))
+            })?;
+
+        info!("Successfully created covenant table indexes");
+        Ok(())
+    }
+
+    /// Store covenants in dedicated table with fuzzy matching metadata
+    ///
+    /// Extracts covenants from extraction results and stores each as a separate record
+    /// with fuzzy-matched subtype information. Handles both main covenant arrays and
+    /// covenants in additional_fields.
+    ///
+    /// # Arguments
+    /// * `document_id` - Source document UUID
+    /// * `user_id` - Document owner for multi-tenant filtering
+    /// * `extraction_results` - Extraction results containing covenants
+    ///
+    /// # Returns
+    /// Number of covenants stored
+    pub async fn store_covenants(
+        &self,
+        document_id: &Uuid,
+        user_id: &str,
+        extraction_results: &[ExtractionResult],
+    ) -> Result<usize, AppError> {
+        info!(
+            "Storing covenants for document {} in dedicated table",
+            document_id
+        );
+
+        let mut stored_count = 0;
+        let now = Utc::now();
+
+        for (result_idx, extraction_result) in extraction_results.iter().enumerate() {
+            // Process covenants from main extraction
+            for covenant in &extraction_result.extraction.covenants {
+                let covenant_id = Uuid::new_v4();
+
+                // Convert covenant_type enum to string for fuzzy matching
+                let covenant_type_str = match &covenant.covenant_type {
+                    CovenantType::Financial => "Financial",
+                    CovenantType::Reporting => "Reporting",
+                    CovenantType::Affirmative => "Affirmative",
+                    CovenantType::Negative => "Negative",
+                    CovenantType::Operational => "Operational",
+                    CovenantType::Consent => "Consent",
+                    CovenantType::Performance => "Performance",
+                };
+
+                // Perform fuzzy matching
+                let match_result =
+                    CovenantMatcher::match_subtype(&covenant.subtype, covenant_type_str);
+
+                // Create covenant record
+                let record = serde_json::json!({
+                    "document_id": document_id.to_string(),
+                    "user_id": user_id,
+                    "covenant_type": covenant_type_str,
+                    "subtype": covenant.subtype,
+                    "definition": covenant.definition,
+                    "test_frequency": covenant.test_frequency,
+                    "requirements": covenant.requirements,
+                    "actions_on_breach": covenant.actions_on_breach,
+                    "section_reference": covenant.section_reference,
+                    "matched_subtype": match_result.matched_subtype,
+                    "match_confidence_score": match_result.confidence_score,
+                    "match_method": match_result.match_method,
+                    "extraction_result_index": result_idx,
+                    "created_at": now.to_rfc3339(),
+                    "updated_at": now.to_rfc3339(),
+                });
+
+                // Insert into covenants table
+                self.db
+                    .query("CREATE type::thing('covenants', $id) CONTENT $record")
+                    .bind(("id", covenant_id.to_string()))
+                    .bind(("record", record))
+                    .await
+                    .map_err(|e| {
+                        error!("Failed to store covenant {}: {}", covenant_id, e);
+                        AppError::InternalError(format!("Covenant storage failed: {}", e))
+                    })?;
+
+                stored_count += 1;
+
+                if match_result.requires_review {
+                    debug!(
+                        "Stored covenant {} with low-confidence match (score: {:.3})",
+                        covenant_id, match_result.confidence_score
+                    );
+                }
+            }
+
+            // Also process covenants from additional_fields if present
+            if let Some(additional_covenants) = extraction_result
+                .extraction
+                .additional_fields
+                .get("covenants")
+                .and_then(|v| v.as_array())
+            {
+                for covenant_value in additional_covenants {
+                    // Parse as Covenant struct
+                    let covenant: crate::models::covenant::Covenant =
+                        serde_json::from_value(covenant_value.clone()).map_err(|e| {
+                            error!("Failed to parse covenant from additional_fields: {}", e);
+                            AppError::InternalError(format!("Covenant parsing failed: {}", e))
+                        })?;
+
+                    let covenant_id = Uuid::new_v4();
+
+                    let covenant_type_str = match &covenant.covenant_type {
+                        CovenantType::Financial => "Financial",
+                        CovenantType::Reporting => "Reporting",
+                        CovenantType::Affirmative => "Affirmative",
+                        CovenantType::Negative => "Negative",
+                        CovenantType::Operational => "Operational",
+                        CovenantType::Consent => "Consent",
+                        CovenantType::Performance => "Performance",
+                    };
+
+                    let match_result =
+                        CovenantMatcher::match_subtype(&covenant.subtype, covenant_type_str);
+
+                    let record = serde_json::json!({
+                        "document_id": document_id.to_string(),
+                        "user_id": user_id,
+                        "covenant_type": covenant_type_str,
+                        "subtype": covenant.subtype,
+                        "definition": covenant.definition,
+                        "test_frequency": covenant.test_frequency,
+                        "requirements": covenant.requirements,
+                        "actions_on_breach": covenant.actions_on_breach,
+                        "section_reference": covenant.section_reference,
+                        "matched_subtype": match_result.matched_subtype,
+                        "match_confidence_score": match_result.confidence_score,
+                        "match_method": match_result.match_method,
+                        "extraction_result_index": result_idx,
+                        "created_at": now.to_rfc3339(),
+                        "updated_at": now.to_rfc3339(),
+                    });
+
+                    self.db
+                        .query("CREATE type::thing('covenants', $id) CONTENT $record")
+                        .bind(("id", covenant_id.to_string()))
+                        .bind(("record", record))
+                        .await
+                        .map_err(|e| {
+                            error!("Failed to store additional covenant {}: {}", covenant_id, e);
+                            AppError::InternalError(format!("Covenant storage failed: {}", e))
+                        })?;
+
+                    stored_count += 1;
+                }
+            }
+        }
+
+        info!(
+            "Successfully stored {} covenants for document {}",
+            stored_count, document_id
+        );
+
+        Ok(stored_count)
+    }
+
+    /// Query covenants from dedicated table with filtering
+    ///
+    /// Replaces the extraction_results-based query with direct table access.
+    /// Supports filtering by document_id, covenant_type, subtype, test_frequency,
+    /// and full-text search across multiple fields.
+    ///
+    /// # Arguments
+    /// * `query` - CovenantQuery with filters
+    ///
+    /// # Returns
+    /// Tuple of (covenant records, total count)
+    pub async fn query_covenants_from_table(
+        &self,
+        query: &CovenantQuery,
+    ) -> Result<(Vec<serde_json::Value>, usize), AppError> {
+        info!(
+            "Querying covenants from dedicated table with filters: {:?}",
+            query
+        );
+
+        // Build WHERE clause
+        let mut conditions = vec!["1 = 1"]; // Always true base condition
+        let mut bindings: Vec<(&str, String)> = Vec::new();
+
+        if let Some(ref doc_id) = query.document_id {
+            conditions.push("document_id = $doc_id");
+            bindings.push(("doc_id", doc_id.clone()));
+        }
+
+        if let Some(ref covenant_type) = query.covenant_type {
+            conditions.push("covenant_type = $covenant_type");
+            bindings.push(("covenant_type", covenant_type.clone()));
+        }
+
+        if let Some(ref subtype) = query.subtype {
+            // Match against both original subtype and matched_subtype
+            conditions.push("(subtype = $subtype OR matched_subtype = $subtype)");
+            bindings.push(("subtype", subtype.clone()));
+        }
+
+        if let Some(ref frequency) = query.test_frequency {
+            conditions.push("test_frequency = $frequency");
+            bindings.push(("frequency", frequency.clone()));
+        }
+
+        // Full-text search across definition, subtype, matched_subtype
+        if let Some(ref search) = query.search {
+            conditions.push(
+                "(string::lowercase(definition) CONTAINS string::lowercase($search) OR string::lowercase(subtype) CONTAINS string::lowercase($search) OR string::lowercase(matched_subtype) CONTAINS string::lowercase($search))",
+            );
+            bindings.push(("search", search.clone()));
+        }
+
+        let where_clause = conditions.join(" AND ");
+
+        // Count query
+        let count_query = format!(
+            "SELECT count() as total FROM covenants WHERE {}",
+            where_clause
+        );
+
+        let mut count_builder = self.db.query(&count_query);
+        for (key, value) in &bindings {
+            count_builder = count_builder.bind((*key, value.clone()));
+        }
+
+        let mut count_result = count_builder.await.map_err(|e| {
+            error!("Failed to count covenants: {}", e);
+            AppError::InternalError(format!("Covenant count query failed: {}", e))
+        })?;
+
+        #[derive(Deserialize)]
+        struct CountResult {
+            total: i64,
+        }
+
+        let count_records: Vec<CountResult> = count_result.take(0).unwrap_or_default();
+        let total = count_records
+            .first()
+            .map(|r| r.total as usize)
+            .unwrap_or(0);
+
+        // Data query with pagination
+        let data_query = format!(
+            "SELECT * FROM covenants WHERE {} ORDER BY created_at DESC LIMIT {} START {}",
+            where_clause, query.limit, query.offset
+        );
+
+        let mut data_builder = self.db.query(&data_query);
+        for (key, value) in &bindings {
+            data_builder = data_builder.bind((*key, value.clone()));
+        }
+
+        let mut data_result = data_builder.await.map_err(|e| {
+            error!("Failed to query covenants: {}", e);
+            AppError::InternalError(format!("Covenant query failed: {}", e))
+        })?;
+
+        let covenants: Vec<serde_json::Value> = data_result.take(0).unwrap_or_default();
+
+        info!(
+            "Retrieved {} covenants (total: {}) from dedicated table",
+            covenants.len(),
+            total
+        );
+
+        Ok((covenants, total))
     }
 }

@@ -31,6 +31,8 @@ export const api = {
       {
         headers: {
           'Content-Type': 'multipart/form-data',
+          'X-User-Id': 'user-123', // TODO: Replace with actual user ID from auth context
+          'X-User-Email': 'user@example.com', // TODO: Replace with actual user email from auth context
         },
       }
     );
@@ -50,6 +52,8 @@ export const api = {
       {
         headers: {
           'Content-Type': 'multipart/form-data',
+          'X-User-Id': 'user-123', // TODO: Replace with actual user ID from auth context
+          'X-User-Email': 'user@example.com', // TODO: Replace with actual user email from auth context
         },
       }
     );

@@ -11,7 +11,7 @@ use axum::{
     Router,
 };
 use tower_http::{cors::CorsLayer, limit::RequestBodyLimitLayer, trace::TraceLayer};
-use tracing::info;
+use tracing::{info, warn};
 use tracing_subscriber::{fmt, layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
 use utoipa::OpenApi;
 use utoipa_swagger_ui::SwaggerUi;
@@ -186,6 +186,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Initialize document database service
     let document_db = DocumentDbService::new(config.surrealdb_docs.clone()).await?;
     info!("Document database service initialized");
+
+    // Initialize covenant table indexes
+    if let Err(e) = document_db.initialize_covenant_indexes().await {
+        warn!("Failed to initialize covenant indexes (may already exist): {}", e);
+    }
 
     // Initialize Modal OCR client
     let modal_ocr = ModalOcrClient::new(config.modal.clone());
