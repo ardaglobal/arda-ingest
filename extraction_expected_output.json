@@ -1,0 +1,112 @@
+[
+  {
+    "extraction": {
+      "document_info": {
+        "document_type": "Credit Agreement",
+        "title": null,
+        "summary": null,
+        "governing_law": "New York"
+      },
+      "parties": [],
+      "financial_terms": [],
+      "dates": [],
+      "responsibilities": [],
+      "covenants": [
+        {
+          "covenant_type": "Financial",
+          "subtype": "Leverage Ratio",
+          "definition": "Consolidated Total Debt to Consolidated EBITDA",
+          "test_frequency": "Quarterly",
+          "requirements": {
+            "max_ratio": "3.50",
+            "calculation_period": "trailing 12 months"
+          },
+          "actions_on_breach": [
+            "Default notice",
+            "Acceleration of loan"
+          ],
+          "section_reference": "Section 8.11"
+        }
+      ],
+      "additional_fields": {
+        "doc_type": "Credit Agreement",
+        "linked_documents": [
+          "Fee Letter dated April 6, 2023",
+          "Security Agreement"
+        ],
+        "escalations": [],
+        "document_id": "XPEL-CA-2023",
+        "doc_hash_credit_agreement": "abc123...",
+        "facility_amount": "125000000",
+        "interest_rate": "Term SOFR + 2.25%",
+        "currency": "USD",
+        "maturity_date": "2028-04-06",
+        "covenants": [
+          {
+            "covenant_type": "Financial",
+            "subtype": "Leverage Ratio",
+            "definition": "Consolidated Total Debt to Consolidated EBITDA",
+            "test_frequency": "Quarterly",
+            "requirements": {
+              "max_ratio": "3.50",
+              "calculation_period": "trailing 12 months"
+            },
+            "actions_on_breach": [
+              "Default notice",
+              "Acceleration of loan"
+            ],
+            "section_reference": "Section 8.11"
+          },
+          {
+            "covenant_type": "Financial",
+            "subtype": "Fixed Charge Coverage",
+            "definition": "Ratio of EBITDA minus capital expenditures to Fixed Charges",
+            "test_frequency": "Quarterly",
+            "requirements": {
+              "min_ratio": "1.20"
+            },
+            "actions_on_breach": [
+              "Default notice"
+            ],
+            "section_reference": "Section 8.12"
+          },
+          {
+            "covenant_type": "Negative",
+            "subtype": "Indebtedness Restriction",
+            "definition": "Borrower shall not incur additional Indebtedness except as permitted",
+            "test_frequency": "Ongoing",
+            "requirements": {
+              "permitted_indebtedness_types": [
+                "Working capital facilities up to $10mm",
+                "Purchase money debt up to $5mm",
+                "Existing debt listed in Schedule"
+              ]
+            },
+            "actions_on_breach": [
+              "Event of Default"
+            ],
+            "section_reference": "Section 9.1"
+          }
+        ],
+        "events_of_default": [
+          "Failure to pay principal when due",
+          "Failure to pay interest within 3 business days",
+          "Breach of financial covenants",
+          "Material breach of representations",
+          "Cross-default to other debt > $5,000,000",
+          "Bankruptcy or insolvency",
+          "Change of control"
+        ],
+        "governing_law": "New York",
+        "amendment_mechanics": "Required Lenders (>50% of Commitments) for most amendments; 100% for rate changes, principal reductions, maturity extensions"
+      }
+    },
+    "source_text": "$125,000,000\n\nCREDIT AGREEMENT\n\ndated as of April 6, 2023...",
+    "metadata": {
+      "model_version": "numind/NuExtract-2.0-8B",
+      "processing_time_ms": 2533.68,
+      "confidence": null,
+      "warnings": []
+    }
+  }
+]

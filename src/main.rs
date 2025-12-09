@@ -11,7 +11,7 @@ use axum::{
     Router,
 };
 use tower_http::{cors::CorsLayer, limit::RequestBodyLimitLayer, trace::TraceLayer};
-use tracing::info;
+use tracing::{info, warn};
 use tracing_subscriber::{fmt, layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
 use utoipa::OpenApi;
 use utoipa_swagger_ui::SwaggerUi;
@@ -91,6 +91,8 @@ use crate::{
         routes::loan_tape::get_entries_by_source,
         routes::covenant::list_covenants,
         routes::covenant::list_document_covenants,
+        routes::covenant::reprocess_covenants,
+        routes::covenant::reextract_document,
         health_check,
     ),
     components(
@@ -186,6 +188,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Initialize document database service
     let document_db = DocumentDbService::new(config.surrealdb_docs.clone()).await?;
     info!("Document database service initialized");
+
+    // Initialize covenant table indexes
+    if let Err(e) = document_db.initialize_covenant_indexes().await {
+        warn!(
+            "Failed to initialize covenant indexes (may already exist): {}",
+            e
+        );
+    }
 
     // Initialize Modal OCR client
     let modal_ocr = ModalOcrClient::new(config.modal.clone());
@@ -392,6 +402,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route(
             "/api/v1/documents/:id/covenants",
             get(routes::covenant::list_document_covenants),
+        )
+        .route(
+            "/api/v1/documents/:id/reprocess-covenants",
+            post(routes::covenant::reprocess_covenants),
+        )
+        .route(
+            "/api/v1/documents/:id/reextract",
+            post(routes::covenant::reextract_document),
         )
         .route("/health", get(health_check))
         .route("/metrics", get(metrics))

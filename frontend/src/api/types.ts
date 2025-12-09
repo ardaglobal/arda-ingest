@@ -262,3 +262,24 @@ export interface DealExtractionResult {
   // Confidence score
   confidence?: number | null;
 }
+
+// Covenant Query Types
+export interface CovenantQueryResponse {
+  covenants: CovenantRecord[];
+  total: number;
+  count: number;
+  limit: number;
+  offset: number;
+}
+
+export interface CovenantRecord extends Covenant {
+  id: string;
+  document_id: string;
+  user_id: string;
+  matched_subtype?: string;
+  match_confidence_score?: number;
+  match_method?: string;
+  extraction_result_index: number;
+  created_at: string;
+  updated_at: string;
+}

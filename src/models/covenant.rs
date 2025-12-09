@@ -1,8 +1,17 @@
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
+/// Helper function to deserialize null strings as empty strings
+fn deserialize_null_default<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let opt = Option::deserialize(deserializer)?;
+    Ok(opt.unwrap_or_default())
+}
+
 /// Covenant type enumeration covering all 6 main categories plus Performance
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Hash, Default)]
 #[serde(rename_all = "PascalCase")]
 pub enum CovenantType {
     /// Financial covenants: ratios, thresholds, performance levels
@@ -19,19 +28,28 @@ pub enum CovenantType {
     Consent,
     /// Performance covenants: asset or portfolio-based metrics
     Performance,
+    /// Catch-all for any other covenant types from extraction
+    /// Also used as default when covenant_type is missing
+    #[serde(other)]
+    #[default]
+    Other,
 }
 
 /// Represents a single covenant extracted from a credit agreement
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Covenant {
     /// The type of covenant (Financial, Reporting, etc.)
+    /// Defaults to Other if missing from extraction
+    #[serde(default)]
     pub covenant_type: CovenantType,
 
     /// Specific subtype within the covenant category
     /// Examples: "Leverage Ratio", "Compliance Certificate", "Restricted Payments"
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub subtype: String,
 
     /// Definition or description of the covenant
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub definition: String,
 
     /// Testing frequency for the covenant
@@ -44,6 +62,7 @@ pub struct Covenant {
 
     /// Actions triggered when covenant is breached
     /// Examples: ["Notify Lender", "Trigger Default Waterfall"]
+    #[serde(default)]
     pub actions_on_breach: Vec<String>,
 
     /// Reference to the section in the credit agreement
@@ -70,6 +89,7 @@ mod tests {
                 CovenantType::Operational => "Operational",
                 CovenantType::Consent => "Consent",
                 CovenantType::Performance => "Performance",
+                CovenantType::Other => "Other",
             }
         }
     }

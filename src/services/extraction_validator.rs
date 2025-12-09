@@ -1,4 +1,4 @@
-use crate::models::document_types::{DocumentType, Escalation};
+use crate::{models::document_types::{DocumentType, Escalation}, services::covenant_matcher::CovenantMatcher};
 use serde_json::Value;
 use tracing::{debug, warn};
 
@@ -301,6 +301,27 @@ impl ExtractionValidator {
                     message: format!("Covenant at index {} is missing or has empty 'definition' field", idx),
                     route_to: "human_review".to_string(),
                 });
+            }
+
+            // Fuzzy match validation for subtype
+            if let (Some(subtype), Some(covenant_type)) = (
+                covenant.get("subtype").and_then(|v| v.as_str()),
+                covenant.get("covenant_type").and_then(|v| v.as_str()),
+            ) {
+                if !subtype.is_empty() {
+                    let match_result = CovenantMatcher::match_subtype(subtype, covenant_type);
+
+                    if match_result.requires_review {
+                        escalations.push(Escalation {
+                            escalation_type: "subtype_fuzzy_match_warning".to_string(),
+                            message: format!(
+                                "Covenant at index {} has low-confidence subtype match: '{}' -> '{}' (score: {:.3})",
+                                idx, subtype, match_result.matched_subtype, match_result.confidence_score
+                            ),
+                            route_to: "human_review".to_string(),
+                        });
+                    }
+                }
             }
 
             // Validate requirements is an object

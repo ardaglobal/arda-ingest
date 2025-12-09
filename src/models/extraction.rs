@@ -251,13 +251,90 @@ impl ExtractionTemplate {
             DocumentType::Assignment => Self::assignment_template(),
             DocumentType::Participation => Self::participation_template(),
             DocumentType::LegalOpinion => Self::legal_opinion_template(),
-            DocumentType::Generic => serde_json::to_value(Self::default_template()).unwrap(),
+            DocumentType::Generic => {
+                let mut template = serde_json::to_value(Self::default_template()).unwrap();
+                // Add covenant extraction guidance for Generic template
+                if let Some(obj) = template.as_object_mut() {
+                    obj.insert("_context".to_string(), json!(
+                        "Extract structured data. For COVENANTS: Extract ONLY actual covenant obligations/restrictions with consequences, NOT definitions.
+
+Look for covenant types: Financial (ratios/thresholds), Reporting (delivery requirements), Affirmative (must-do actions), Negative (prohibitions), Operational (collateral rules), Consent (approval requirements), Performance (metrics).
+
+For each covenant: extract complete definition text, specific subtype (e.g., 'Leverage Ratio', 'Restricted Payments'), test frequency, requirements with thresholds, and actions_on_breach.
+
+Skip: definitions ('means', 'defined as'), tax forms, items without consequences/actions_on_breach."
+                    ));
+                }
+                template
+            }
         }
     }
 
     /// Credit Agreement extraction template
     fn credit_agreement_template() -> Value {
         json!({
+            "_context": "Extract all covenants from the following credit agreement text.
+
+COVENANT TYPES TO DETECT:
+
+1. FINANCIAL COVENANTS - Look for:
+   - Terms: \"leverage ratio\", \"consolidated leverage ratio\", \"debt to EBITDA\", \"debt / EBITDA\"
+   - Terms: \"interest coverage ratio\", \"interest coverage\", \"EBITDA / interest expense\"
+   - Terms: \"fixed charge coverage\", \"FCCR\", \"fixed charge coverage ratio\"
+   - Terms: \"minimum liquidity\", \"minimum cash\", \"net worth\", \"tangible net worth\"
+   - Terms: \"debt service coverage\", \"asset coverage ratio\", \"senior secured leverage\"
+   - Structure: [Ratio Name] + [operator] + [threshold value]
+   - Operators: \"greater than\", \"less than\", \"shall not exceed\", \"not to exceed\", \"to be greater than\"
+   - Format: X.XX to 1.00 or X.XX:1.00
+
+2. NEGATIVE COVENANTS - Look for:
+   - Prohibition phrases: \"shall not incur\", \"will not permit\", \"shall not create\", \"may not\"
+   - Terms: \"indebtedness\", \"restricted payments\", \"dividends\", \"liens\", \"asset disposition\"
+   - Terms: \"merger\", \"acquisition\", \"consolidation\"
+   - Structure: [Prohibition] + [action] + \"except:\" + [list of exceptions]
+   - Exception markers: \"(a)\", \"(b)\", \"(c)\" or \"(i)\", \"(ii)\", \"(iii)\"
+
+3. REPORTING COVENANTS - Look for:
+   - Terms: \"financial statements\", \"compliance certificate\", \"borrowing base certificate\"
+   - Terms: \"audited financial statements\", \"quarterly financial statements\"
+   - Structure: [shall/must] + [deliver] + [document type] + [within X days]
+   - Timeframes: \"within 45 days\", \"within 60 days\", \"within 90 days\", \"within 120 days\"
+
+4. AFFIRMATIVE COVENANTS - Look for:
+   - Obligation phrases: \"shall maintain\", \"must maintain\", \"shall keep\", \"shall preserve\"
+   - Terms: \"maintain insurance\", \"pay taxes\", \"books and records\", \"corporate existence\"
+   - Terms: \"inspection rights\", \"access rights\"
+
+5. OPERATIONAL COVENANTS - Look for:
+   - Terms: \"borrowing base\", \"eligible receivables\", \"concentration limit\"
+   - Terms: \"appraisal\", \"cash dominion\", \"lockbox\"
+
+6. CONSENT COVENANTS - Look for:
+   - Terms: \"change of control\", \"material contracts\", \"litigation\", \"approval\", \"consent\"
+
+7. PERFORMANCE COVENANTS - Look for:
+   - Terms: \"delinquency\", \"roll rate\", \"charge-off\", \"vintage performance\", \"utilization\"
+
+SECTION IDENTIFICATION:
+- Look for: \"SECTION X.XX\", \"Section X.XX\", \"ARTICLE [Roman Numeral]\"
+- Common sections: Section 6.10, Section 7.10, Section 7.13
+- Headers: \"Financial Covenants\", \"Negative Covenants\", \"Affirmative Covenants\"
+
+EXTRACTION RULES:
+1. For each covenant found, extract the COMPLETE definition (not just the term)
+2. Extract any threshold values, ratios, or specific requirements
+3. Identify test frequency: quarterly, monthly, annually, continuous, event driven
+4. Extract section reference if present
+5. Look for \"except:\" followed by permitted exceptions (for negative covenants)
+6. Look for \"provided that\" or \"so long as\" for conditions
+
+VALIDATION - DO NOT extract:
+- Text in Definitions sections (contains \"means\" or \"as used herein\")
+- Cross-references like \"as defined in Section X.XX\" unless they're part of a covenant
+- Items without imperative language: \"shall\", \"will not\", \"must\"
+- Tax forms or certifications
+
+Each covenant MUST have: covenant_type, subtype, definition, and actions_on_breach filled in. If any are empty, skip it.",
             "doc_type": "",
             "linked_documents": [""],
             "escalations": [],

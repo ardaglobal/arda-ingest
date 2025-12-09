@@ -1,23 +1,101 @@
-import { useState } from 'react';
-import { ChevronDown, ChevronRight, FileJson, Database, Copy, Check } from 'lucide-react';
-import type { ExtractionResult } from '../api/types';
+import { useState, useEffect } from 'react';
+import { ChevronDown, ChevronRight, FileJson, Database, Copy, Check, Loader2 } from 'lucide-react';
+import type { ExtractionResult, CovenantRecord } from '../api/types';
+import { api } from '../api/client';
 
 interface StructuredDataViewerProps {
   extractionResults?: ExtractionResult[];
   documentType?: string;
   dealTapeData?: any; // Deal tape data for Excel/CSV files
+  documentId?: string; // NEW: Required for covenant API calls
 }
 
 export default function StructuredDataViewer({
   extractionResults,
   documentType,
   dealTapeData,
+  documentId,
 }: StructuredDataViewerProps) {
   const [viewMode, setViewMode] = useState<'formatted' | 'raw'>('formatted');
   const [expandedSections, setExpandedSections] = useState<Set<string>>(
     new Set(['document_info', 'parties', 'financial_terms', 'covenants'])
   );
   const [copied, setCopied] = useState(false);
+
+  // State for covenant data from API
+  const [covenantsData, setCovenantsData] = useState<{
+    covenants: CovenantRecord[];
+    loading: boolean;
+    error: string | null;
+    source: 'database' | 'extraction' | 'none';
+  }>({
+    covenants: [],
+    loading: false,
+    error: null,
+    source: 'none',
+  });
+
+  const [showDataSourceToggle, setShowDataSourceToggle] = useState(false);
+
+  // Fetch covenants from database when component mounts
+  useEffect(() => {
+    if (!documentId) {
+      console.warn('No documentId provided - cannot fetch covenants from database');
+      return;
+    }
+
+    const fetchCovenants = async () => {
+      setCovenantsData(prev => ({ ...prev, loading: true, error: null }));
+
+      try {
+        console.log('Fetching covenants from database for document:', documentId);
+        const response = await api.getDocumentCovenants(documentId);
+
+        console.log('Covenant API response:', {
+          count: response.count,
+          total: response.total,
+          covenants: response.covenants,
+        });
+
+        setCovenantsData({
+          covenants: response.covenants,
+          loading: false,
+          error: null,
+          source: 'database',
+        });
+
+        // Enable toggle if extraction also has covenants
+        if (extractionResults) {
+          const extractionCovenants = aggregateCovenants();
+          if (extractionCovenants.length > 0) {
+            setShowDataSourceToggle(true);
+          }
+        }
+      } catch (error) {
+        console.error('Failed to fetch covenants from database:', error);
+
+        // Fallback to extraction results
+        if (extractionResults) {
+          const extractionCovenants = aggregateCovenants();
+          setCovenantsData({
+            covenants: extractionCovenants as any, // Type conversion needed
+            loading: false,
+            error: `Failed to load from database: ${error instanceof Error ? error.message : String(error)}`,
+            source: 'extraction',
+          });
+        } else {
+          setCovenantsData({
+            covenants: [],
+            loading: false,
+            error: `Failed to load from database: ${error instanceof Error ? error.message : String(error)}`,
+            source: 'none',
+          });
+        }
+      }
+    };
+
+    fetchCovenants();
+  }, [documentId]);
 
   const handleCopyJson = () => {
     const jsonData = dealTapeData || extractionResults;
@@ -182,7 +260,7 @@ export default function StructuredDataViewer({
     });
   };
 
-  const renderSection = (title: string, id: string, content: React.ReactNode) => {
+  const renderSection = (title: React.ReactNode, id: string, content: React.ReactNode) => {
     const isExpanded = expandedSections.has(id);
 
     return (
@@ -306,13 +384,81 @@ export default function StructuredDataViewer({
               </div>
             )}
 
-            {/* ⭐ COVENANTS - Aggregated from ALL sections - PROMINENTLY DISPLAYED */}
-            {allCovenants.length > 0 &&
+            {/* ⭐ COVENANTS - From Database API or Extraction Fallback */}
+            {covenantsData.loading ? (
+              <div className="border border-gray-200 rounded-lg p-6">
+                <div className="flex items-center justify-center gap-3">
+                  <Loader2 className="w-5 h-5 animate-spin text-indigo-600" />
+                  <span className="text-sm text-gray-600">Loading covenants from database...</span>
+                </div>
+              </div>
+            ) : covenantsData.covenants.length > 0 ? (
               renderSection(
-                `📋 Covenants (${allCovenants.length}) - All Sections`,
+                <div className="flex items-center justify-between w-full">
+                  <span>📋 Covenants ({covenantsData.covenants.length})</span>
+                  <div className="flex items-center gap-2">
+                    {/* Data source indicator */}
+                    <span className="text-xs px-2 py-1 rounded bg-gray-100 text-gray-600">
+                      Source: {covenantsData.source === 'database' ? '🗄️ Database' : '📄 Extraction'}
+                    </span>
+
+                    {/* Toggle button if both sources available */}
+                    {showDataSourceToggle && (
+                      <button
+                        onClick={async () => {
+                          const newSource = covenantsData.source === 'database' ? 'extraction' : 'database';
+
+                          if (newSource === 'extraction' && extractionResults) {
+                            const extractionCovenants = aggregateCovenants();
+                            setCovenantsData(prev => ({
+                              ...prev,
+                              covenants: extractionCovenants as unknown as CovenantRecord[],
+                              source: 'extraction',
+                            }));
+                          } else if (newSource === 'database' && documentId) {
+                            // Re-fetch from database
+                            try {
+                              const response = await api.getDocumentCovenants(documentId);
+                              setCovenantsData({
+                                covenants: response.covenants,
+                                loading: false,
+                                error: null,
+                                source: 'database',
+                              });
+                            } catch (error) {
+                              console.error('Failed to re-fetch covenants:', error);
+                            }
+                          }
+                        }}
+                        className="text-xs px-2 py-1 bg-indigo-100 hover:bg-indigo-200 text-indigo-700 rounded transition-colors"
+                      >
+                        Switch to {covenantsData.source === 'database' ? 'Extraction' : 'Database'}
+                      </button>
+                    )}
+                  </div>
+                </div>,
                 'covenants',
-                <div className="space-y-4">
-                  {allCovenants.map((covenant, index) => {
+                <div>
+                  {/* Error message if fallback to extraction */}
+                  {covenantsData.error && covenantsData.source === 'extraction' && (
+                    <div className="mb-3 p-3 bg-yellow-50 border border-yellow-200 rounded text-sm text-yellow-800">
+                      ⚠️ {covenantsData.error}
+                      <br />
+                      <span className="text-xs">Showing covenants from extraction results as fallback.</span>
+                    </div>
+                  )}
+
+                  {/* Display matched subtype info for database covenants */}
+                  {covenantsData.source === 'database' && covenantsData.covenants.some((c: CovenantRecord) => c.matched_subtype) && (
+                    <div className="mb-3 p-3 bg-blue-50 border border-blue-200 rounded text-sm text-blue-800">
+                      ℹ️ Covenants have been fuzzy-matched against standardized categories.
+                      <br />
+                      <span className="text-xs">Low-confidence matches are flagged for review.</span>
+                    </div>
+                  )}
+
+                  <div className="space-y-4">
+                    {covenantsData.covenants.map((covenant: CovenantRecord, index: number) => {
                     // Render requirements as key-value pairs
                     const requirementEntries = covenant.requirements
                       ? Object.entries(covenant.requirements)
@@ -330,7 +476,7 @@ export default function StructuredDataViewer({
                         className="border border-gray-200 rounded-lg p-4 space-y-3 hover:border-indigo-300 transition-colors"
                       >
                         {/* Covenant Type Badge */}
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-2 flex-wrap">
                           <span className={`px-2 py-1 text-xs font-semibold rounded ${
                             covenant.covenant_type === 'Financial' ? 'bg-green-100 text-green-800' :
                             covenant.covenant_type === 'Reporting' ? 'bg-blue-100 text-blue-800' :
@@ -346,6 +492,31 @@ export default function StructuredDataViewer({
                           {covenant.subtype && (
                             <span className="text-sm font-medium text-gray-900">{covenant.subtype}</span>
                           )}
+
+                          {/* Show matched subtype if different from original (database only) */}
+                          {covenantsData.source === 'database' &&
+                            'matched_subtype' in covenant &&
+                            covenant.matched_subtype &&
+                            covenant.matched_subtype !== covenant.subtype && (
+                              <span className="text-xs px-2 py-1 bg-indigo-50 text-indigo-700 rounded border border-indigo-200">
+                                Matched: {covenant.matched_subtype}
+                                {'match_confidence_score' in covenant && covenant.match_confidence_score && (
+                                  <span className="ml-1">
+                                    ({((covenant.match_confidence_score as number) * 100).toFixed(0)}%)
+                                  </span>
+                                )}
+                              </span>
+                            )}
+
+                          {/* Low confidence warning */}
+                          {covenantsData.source === 'database' &&
+                            'match_method' in covenant &&
+                            covenant.match_method &&
+                            (covenant.match_method === 'fuzzy_low' || covenant.match_method === 'no_match') && (
+                              <span className="text-xs px-2 py-1 bg-yellow-50 text-yellow-700 rounded border border-yellow-200">
+                                ⚠️ Needs Review
+                              </span>
+                            )}
                         </div>
 
                         {/* Definition */}
@@ -393,20 +564,37 @@ export default function StructuredDataViewer({
 
                         {/* Section Reference */}
                         {covenant.section_reference && (
-                          <div className="text-xs text-gray-500 pt-2 border-t border-gray-200 flex items-center justify-between">
-                            <span>Section: {covenant.section_reference}</span>
-                            {covenant._sectionIndex && (
-                              <span className="px-2 py-0.5 bg-gray-100 text-gray-600 rounded text-xs">
-                                From section {covenant._sectionIndex}
-                              </span>
-                            )}
+                          <div className="text-xs text-gray-500 pt-2 border-t border-gray-200">
+                            Section: {covenant.section_reference}
+                          </div>
+                        )}
+
+                        {/* Database metadata (only for database source) */}
+                        {covenantsData.source === 'database' && 'created_at' in covenant && covenant.created_at && (
+                          <div className="text-xs text-gray-400 pt-2 border-t border-gray-100">
+                            Stored: {new Date(covenant.created_at).toLocaleString()}
                           </div>
                         )}
                       </div>
                     );
                   })}
                 </div>
-              )}
+              </div>
+              )
+            ) : (
+              <div className="border border-gray-200 rounded-lg p-6">
+                <div className="text-center text-gray-500">
+                  <Database className="w-12 h-12 mx-auto mb-2 text-gray-300" />
+                  <p>No covenants available
+                    {covenantsData.source === 'database' && ' in database'}
+                    {covenantsData.source === 'extraction' && ' in extraction results'}.
+                  </p>
+                  {covenantsData.error && (
+                    <p className="text-xs text-red-600 mt-1">{covenantsData.error}</p>
+                  )}
+                </div>
+              </div>
+            )}
 
             {/* Parties */}
             {extraction.parties.length > 0 &&

@@ -240,6 +240,7 @@ export default function DocumentPage() {
                     extractionResults={extraction?.extraction_results}
                     documentType={extraction?.document_type}
                     dealTapeData={document?.deal_tape_data}
+                    documentId={id}
                   />
                 </div>
               </div>
@@ -317,6 +318,7 @@ export default function DocumentPage() {
                   extractionResults={extraction?.extraction_results}
                   documentType={extraction?.document_type}
                   dealTapeData={document?.deal_tape_data}
+                  documentId={id}
                 />
 
                 {/* Right: Priority Tasks */}
