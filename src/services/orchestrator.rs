@@ -2201,7 +2201,10 @@ impl PipelineOrchestrator {
     /// without re-running OCR. It reuses the existing OCR text and re-runs
     /// preprocessing, section detection, and extraction.
     pub async fn reextract_from_ocr(&self, document_id: &Uuid) -> Result<usize, AppError> {
-        info!("Re-extracting document {} from existing OCR text", document_id);
+        info!(
+            "Re-extracting document {} from existing OCR text",
+            document_id
+        );
 
         // Get document and OCR text
         let document = self
@@ -2210,12 +2213,9 @@ impl PipelineOrchestrator {
             .await?
             .ok_or_else(|| AppError::NotFound(format!("Document {} not found", document_id)))?;
 
-        let ocr_text = document
-            .ocr_text
-            .as_ref()
-            .ok_or_else(|| {
-                AppError::ValidationError("Document has no OCR text to re-extract from".to_string())
-            })?;
+        let ocr_text = document.ocr_text.as_ref().ok_or_else(|| {
+            AppError::ValidationError("Document has no OCR text to re-extract from".to_string())
+        })?;
 
         if ocr_text.trim().is_empty() {
             return Err(AppError::ValidationError(
@@ -2237,7 +2237,9 @@ impl PipelineOrchestrator {
         );
 
         // Split into sections
-        let sections = self.text_preprocessor.split_into_sections(&preprocessed_text);
+        let sections = self
+            .text_preprocessor
+            .split_into_sections(&preprocessed_text);
         info!("Split into {} sections", sections.len());
 
         // Run extraction with Generic template
@@ -2253,10 +2255,7 @@ impl PipelineOrchestrator {
             .extract_batch_with_json_template(&sections, &template_json)
             .await?;
 
-        info!(
-            "Extraction complete: {} results",
-            extraction_results.len()
-        );
+        info!("Extraction complete: {} results", extraction_results.len());
 
         // Store new extraction results
         self.document_db

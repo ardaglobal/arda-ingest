@@ -266,7 +266,7 @@ Skip: definitions ('means', 'defined as'), tax forms, items without consequences
                     ));
                 }
                 template
-            },
+            }
         }
     }
 

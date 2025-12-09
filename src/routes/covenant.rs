@@ -146,12 +146,9 @@ pub async fn reprocess_covenants(
         .ok_or_else(|| AppError::NotFound(format!("Document {} not found", id)))?;
 
     // Check if document has extraction results
-    let extraction_results = document
-        .extraction_results
-        .as_ref()
-        .ok_or_else(|| AppError::ValidationError(
-            "Document has no extraction results to process".to_string(),
-        ))?;
+    let extraction_results = document.extraction_results.as_ref().ok_or_else(|| {
+        AppError::ValidationError("Document has no extraction results to process".to_string())
+    })?;
 
     if extraction_results.is_empty() {
         return Err(AppError::ValidationError(
@@ -179,7 +176,6 @@ pub async fn reprocess_covenants(
         })),
     ))
 }
-
 
 /// Re-extract document from existing OCR text
 ///
@@ -209,10 +205,7 @@ pub async fn reextract_document(
         .map_err(|_| AppError::ValidationError("Invalid document ID format".to_string()))?;
 
     // Call orchestrator method to handle re-extraction
-    let covenant_count = state
-        .orchestrator
-        .reextract_from_ocr(&document_id)
-        .await?;
+    let covenant_count = state.orchestrator.reextract_from_ocr(&document_id).await?;
 
     info!(
         "Successfully re-extracted document {} - stored {} covenants",

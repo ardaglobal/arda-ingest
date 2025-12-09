@@ -1,4 +1,3 @@
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
@@ -72,49 +71,6 @@ pub struct Covenant {
     pub section_reference: Option<String>,
 }
 
-/// Covenant record stored in dedicated SurrealDB covenants table
-///
-/// This structure represents a covenant stored in its own table, separate from
-/// the documents table. Each covenant record includes fuzzy matching metadata
-/// to track how well the extracted subtype matches predefined categories.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct CovenantRecord {
-    /// Unique covenant ID (UUID)
-    pub id: String,
-
-    /// Source document ID (foreign key reference)
-    pub document_id: String,
-
-    /// User who owns the document
-    pub user_id: String,
-
-    /// Original covenant data
-    pub covenant_type: CovenantType,
-    pub subtype: String,
-    pub definition: String,
-    pub test_frequency: Option<String>,
-    pub requirements: Value,
-    pub actions_on_breach: Vec<String>,
-    pub section_reference: Option<String>,
-
-    /// Fuzzy matching metadata
-    /// Best match from predefined covenant subtype list
-    pub matched_subtype: Option<String>,
-
-    /// Confidence score for the match (0.0-1.0)
-    pub match_confidence_score: Option<f64>,
-
-    /// Match method used: "exact", "fuzzy_high", "fuzzy_medium", "fuzzy_low", "no_match"
-    pub match_method: Option<String>,
-
-    /// Index of the extraction result this covenant came from
-    pub extraction_result_index: usize,
-
-    /// Timestamps
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -133,6 +89,7 @@ mod tests {
                 CovenantType::Operational => "Operational",
                 CovenantType::Consent => "Consent",
                 CovenantType::Performance => "Performance",
+                CovenantType::Other => "Other",
             }
         }
     }

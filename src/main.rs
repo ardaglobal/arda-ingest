@@ -191,7 +191,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Initialize covenant table indexes
     if let Err(e) = document_db.initialize_covenant_indexes().await {
-        warn!("Failed to initialize covenant indexes (may already exist): {}", e);
+        warn!(
+            "Failed to initialize covenant indexes (may already exist): {}",
+            e
+        );
     }
 
     // Initialize Modal OCR client

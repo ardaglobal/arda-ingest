@@ -10,40 +10,34 @@ pub const COVENANT_SUBTYPES: &[(&str, &str)] = &[
     ("Financial", "Fixed Charge Coverage Ratio"),
     ("Financial", "Minimum Liquidity"),
     ("Financial", "Net Worth Covenant"),
-
     // Reporting (5)
     ("Reporting", "Annual Financial Statements"),
     ("Reporting", "Quarterly Financial Statements"),
     ("Reporting", "Compliance Certificate"),
     ("Reporting", "Borrowing Base Certificate"),
     ("Reporting", "Collateral Reports"),
-
     // Affirmative (5)
     ("Affirmative", "Maintain Insurance"),
     ("Affirmative", "Pay Taxes"),
     ("Affirmative", "Maintain Books and Records"),
     ("Affirmative", "Preserve Corporate Existence"),
     ("Affirmative", "Access Rights"),
-
     // Negative (5)
     ("Negative", "Indebtedness Limitations"),
     ("Negative", "Asset Dispositions"),
     ("Negative", "Restricted Payments"),
     ("Negative", "Liens"),
     ("Negative", "Mergers and Acquisitions"),
-
     // Operational (5)
     ("Operational", "Borrowing Base Eligibility"),
     ("Operational", "Concentration Limits"),
     ("Operational", "Appraisal Requirements"),
     ("Operational", "Cash Dominion"),
     ("Operational", "No Double Pledging"),
-
     // Consent (3)
     ("Consent", "Change of Control"),
     ("Consent", "Material Contracts"),
     ("Consent", "Litigation Notices"),
-
     // Performance (4)
     ("Performance", "Vintage Performance Tests"),
     ("Performance", "Roll Rate Triggers"),
@@ -55,7 +49,6 @@ pub const COVENANT_SUBTYPES: &[(&str, &str)] = &[
 pub const EXACT_MATCH_THRESHOLD: f64 = 1.0;
 pub const HIGH_CONFIDENCE_THRESHOLD: f64 = 0.90;
 pub const MEDIUM_CONFIDENCE_THRESHOLD: f64 = 0.75;
-pub const LOW_CONFIDENCE_THRESHOLD: f64 = 0.60;
 
 /// Result of fuzzy matching a covenant subtype
 #[derive(Debug, Clone)]
@@ -166,7 +159,10 @@ impl CovenantMatcher {
                 }
             }
             None => {
-                warn!("No match found for covenant subtype: '{}'", extracted_subtype);
+                warn!(
+                    "No match found for covenant subtype: '{}'",
+                    extracted_subtype
+                );
                 CovenantMatch {
                     matched_subtype: extracted_subtype.to_string(),
                     confidence_score: 0.0,
@@ -180,13 +176,13 @@ impl CovenantMatcher {
     /// Normalize text for comparison (lowercase, trim, collapse whitespace)
     fn normalize_text(text: &str) -> String {
         text.to_lowercase()
-            .trim()
             .split_whitespace()
             .collect::<Vec<_>>()
             .join(" ")
     }
 
     /// Get all subtypes for a given covenant type
+    #[cfg(test)]
     pub fn get_subtypes_for_type(covenant_type: &str) -> Vec<String> {
         let type_lower = covenant_type.to_lowercase();
         COVENANT_SUBTYPES
