@@ -961,37 +961,54 @@ impl PipelineOrchestrator {
             );
         }
 
-        // Store covenants in dedicated table with fuzzy matching
+        // OPTIMIZATION: Store covenants in background task (async, non-blocking)
+        // This prevents covenant processing from blocking the extraction pipeline
         info!(
-            "Storing covenants in dedicated table for document {}",
+            "Spawning background task to store covenants for document {}",
             document_id
         );
-        if let Ok(Some(doc)) = self.document_db.get_document(document_id).await {
-            match self
-                .document_db
-                .store_covenants(document_id, &doc.user_id, &extraction_results)
+        let doc_id_for_covenant_task = *document_id;
+        let document_db_for_covenant_task = self.document_db.clone();
+        let extraction_results_for_covenant_task = extraction_results.clone();
+
+        tokio::spawn(async move {
+            info!(
+                "Background task: Storing covenants for document {}",
+                doc_id_for_covenant_task
+            );
+            if let Ok(Some(doc)) = document_db_for_covenant_task
+                .get_document(&doc_id_for_covenant_task)
                 .await
             {
-                Ok(count) => {
-                    info!(
-                        "Stored {} covenants in dedicated table for document {}",
-                        count, document_id
-                    );
+                match document_db_for_covenant_task
+                    .store_covenants(
+                        &doc_id_for_covenant_task,
+                        &doc.user_id,
+                        &extraction_results_for_covenant_task,
+                    )
+                    .await
+                {
+                    Ok(count) => {
+                        info!(
+                            "Background task: Stored {} covenants for document {}",
+                            count, doc_id_for_covenant_task
+                        );
+                    }
+                    Err(e) => {
+                        warn!(
+                            "Background task: Failed to store covenants for {} (non-critical): {}",
+                            doc_id_for_covenant_task, e
+                        );
+                        // Don't fail pipeline - covenant storage is enhancement, not critical
+                    }
                 }
-                Err(e) => {
-                    warn!(
-                        "Failed to store covenants for {} (non-critical): {}",
-                        document_id, e
-                    );
-                    // Don't fail pipeline - covenant storage is enhancement, not critical
-                }
+            } else {
+                warn!(
+                    "Background task: Could not retrieve document {} for covenant storage - skipping",
+                    doc_id_for_covenant_task
+                );
             }
-        } else {
-            warn!(
-                "Could not retrieve document {} for covenant storage - skipping",
-                document_id
-            );
-        }
+        });
 
         // Step 6: Set status to PendingUserReview - user must confirm before ARDA insertion
         info!("⏸️  Extraction complete - awaiting user review and confirmation");
@@ -2262,18 +2279,43 @@ impl PipelineOrchestrator {
             .store_extraction_results(document_id, extraction_results.clone())
             .await?;
 
-        // Store covenants from new extraction
-        let covenant_count = self
-            .document_db
-            .store_covenants(document_id, &document.user_id, &extraction_results)
-            .await?;
+        // OPTIMIZATION: Store covenants asynchronously in background
+        let doc_id_for_covenant_task = *document_id;
+        let user_id_for_covenant_task = document.user_id.clone();
+        let document_db_for_covenant_task = self.document_db.clone();
+        let extraction_results_for_covenant_task = extraction_results.clone();
 
-        info!(
-            "Re-extraction complete: {} covenants stored",
-            covenant_count
-        );
+        tokio::spawn(async move {
+            info!(
+                "Background task: Storing covenants for re-extracted document {}",
+                doc_id_for_covenant_task
+            );
+            match document_db_for_covenant_task
+                .store_covenants(
+                    &doc_id_for_covenant_task,
+                    &user_id_for_covenant_task,
+                    &extraction_results_for_covenant_task,
+                )
+                .await
+            {
+                Ok(count) => {
+                    info!(
+                        "Background task: Stored {} covenants for re-extracted document {}",
+                        count, doc_id_for_covenant_task
+                    );
+                }
+                Err(e) => {
+                    warn!(
+                        "Background task: Failed to store covenants for re-extracted document {}: {}",
+                        doc_id_for_covenant_task, e
+                    );
+                }
+            }
+        });
 
-        Ok(covenant_count)
+        info!("Re-extraction complete (covenant storage running in background)");
+
+        Ok(extraction_results.len())
     }
 }
 

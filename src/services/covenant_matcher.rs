@@ -66,7 +66,7 @@ impl CovenantMatcher {
     /// Match a covenant subtype against predefined categories
     ///
     /// Uses Jaro-Winkler algorithm for fuzzy string matching.
-    /// Prioritizes matches within the same covenant type category.
+    /// Optimized to only compare against subtypes of the same covenant type.
     ///
     /// # Arguments
     /// * `extracted_subtype` - Subtype extracted from document
@@ -83,8 +83,30 @@ impl CovenantMatcher {
             extracted_subtype, covenant_type
         );
 
-        // First pass: exact match (case-insensitive)
-        for (_category, subtype) in COVENANT_SUBTYPES {
+        // OPTIMIZATION: Filter to only subtypes matching the covenant type (reduces from 32 to ~5-7 comparisons)
+        let matching_subtypes: Vec<&(&str, &str)> = COVENANT_SUBTYPES
+            .iter()
+            .filter(|(category, _)| category.to_lowercase() == type_lower)
+            .collect();
+
+        // Fallback to all subtypes if no type-specific matches found
+        let subtypes_to_check: Vec<&(&str, &str)> = if matching_subtypes.is_empty() {
+            debug!(
+                "No subtypes found for type '{}', checking all subtypes",
+                covenant_type
+            );
+            COVENANT_SUBTYPES.iter().collect()
+        } else {
+            debug!(
+                "Checking {} subtypes for type '{}'",
+                matching_subtypes.len(),
+                covenant_type
+            );
+            matching_subtypes
+        };
+
+        // First pass: exact match (case-insensitive) - early exit for performance
+        for (_, subtype) in &subtypes_to_check {
             let normalized_subtype = Self::normalize_text(subtype);
             if normalized_input == normalized_subtype {
                 info!(
@@ -100,31 +122,22 @@ impl CovenantMatcher {
             }
         }
 
-        // Second pass: fuzzy matching with category priority
+        // Second pass: fuzzy matching (only against filtered subtypes)
         let mut best_match: Option<(&str, f64)> = None;
 
-        // Prioritize matches within the same covenant type
-        for (category, subtype) in COVENANT_SUBTYPES {
-            let category_lower = category.to_lowercase();
+        for (_, subtype) in &subtypes_to_check {
             let normalized_subtype = Self::normalize_text(subtype);
 
             // Calculate Jaro-Winkler similarity
             let score = jaro_winkler(&normalized_input, &normalized_subtype);
 
-            // Boost score if covenant type matches
-            let adjusted_score = if category_lower == type_lower {
-                score * 1.1 // 10% boost for same category
-            } else {
-                score
-            };
-
             debug!(
-                "  '{}' vs '{}': score={:.3}, adjusted={:.3}",
-                extracted_subtype, subtype, score, adjusted_score
+                "  '{}' vs '{}': score={:.3}",
+                extracted_subtype, subtype, score
             );
 
-            if best_match.is_none() || adjusted_score > best_match.unwrap().1 {
-                best_match = Some((subtype, adjusted_score));
+            if best_match.is_none() || score > best_match.unwrap().1 {
+                best_match = Some((subtype, score));
             }
         }
 
