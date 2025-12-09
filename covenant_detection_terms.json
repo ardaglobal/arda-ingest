@@ -1,0 +1,232 @@
+{
+  "covenant_section_markers": {
+    "description": "Use these to identify covenant sections in section_detector.rs",
+    "high_confidence_markers": [
+      "ARTICLE VI",
+      "ARTICLE VII",
+      "ARTICLE V",
+      "Negative Covenants",
+      "Affirmative Covenants",
+      "Financial Covenants",
+      "SECTION 6.10",
+      "SECTION 7.10",
+      "SECTION 7.13",
+      "Section 6.10",
+      "Section 7.10"
+    ],
+    "section_patterns": [
+      "(?i)ARTICLE\\s+[IVX]+.*Covenant",
+      "(?i)SECTION\\s+\\d+\\.\\d+.*Covenant",
+      "(?i)Negative\\s+Covenants",
+      "(?i)Affirmative\\s+Covenants",
+      "(?i)Financial\\s+Covenants",
+      "(?i)Reporting\\s+Covenants"
+    ]
+  },
+
+  "covenant_detection_keywords": {
+    "description": "Primary terms to identify covenant text - use for broad detection",
+
+    "financial_keywords": [
+      "leverage ratio",
+      "consolidated leverage ratio",
+      "debt to ebitda",
+      "debt / ebitda",
+      "interest coverage ratio",
+      "interest coverage",
+      "fixed charge coverage",
+      "fccr",
+      "minimum liquidity",
+      "net worth",
+      "tangible net worth",
+      "debt service coverage",
+      "asset coverage ratio",
+      "senior secured leverage"
+    ],
+
+    "negative_keywords": [
+      "shall not incur",
+      "will not incur",
+      "shall not create",
+      "indebtedness",
+      "restricted payments",
+      "dividends",
+      "asset disposition",
+      "liens",
+      "merger",
+      "acquisition",
+      "consolidation"
+    ],
+
+    "reporting_keywords": [
+      "financial statements",
+      "compliance certificate",
+      "borrowing base certificate",
+      "audited financial",
+      "quarterly financial",
+      "shall deliver",
+      "must deliver"
+    ],
+
+    "affirmative_keywords": [
+      "shall maintain",
+      "must maintain",
+      "maintain insurance",
+      "pay taxes",
+      "books and records",
+      "corporate existence",
+      "inspection rights"
+    ],
+
+    "structural_keywords": [
+      "covenant",
+      "ratio",
+      "shall not exceed",
+      "greater than",
+      "less than",
+      "except:",
+      "provided that",
+      "so long as"
+    ]
+  },
+
+  "covenant_identification_patterns": {
+    "description": "Use these for high-confidence covenant detection",
+
+    "prohibition_patterns": ["shall not", "will not", "will not permit", "shall not permit", "may not", "cannot"],
+
+    "obligation_patterns": ["shall maintain", "must maintain", "shall deliver", "must deliver", "shall keep", "shall preserve"],
+
+    "ratio_patterns": [
+      "ratio",
+      "to 1.0",
+      "to 1.00",
+      ":1.0",
+      ":1.00",
+      "greater than",
+      "less than",
+      "not to exceed",
+      "shall not exceed"
+    ],
+
+    "exception_patterns": ["except:", "(a)", "(b)", "(c)", "(i)", "(ii)", "(iii)"]
+  },
+
+  "covenant_type_classification": {
+    "description": "Keywords to classify covenant type - use after detection",
+
+    "Financial": ["leverage", "coverage", "ratio", "ebitda", "debt", "liquidity", "net worth"],
+
+    "Negative": [
+      "shall not incur",
+      "shall not create",
+      "indebtedness",
+      "liens",
+      "restricted payments",
+      "dividends",
+      "merger",
+      "acquisition",
+      "disposition"
+    ],
+
+    "Reporting": [
+      "financial statements",
+      "compliance certificate",
+      "shall deliver",
+      "audited",
+      "unaudited",
+      "quarterly",
+      "annual"
+    ],
+
+    "Affirmative": ["shall maintain", "must maintain", "insurance", "taxes", "books and records", "existence"],
+
+    "Operational": ["borrowing base", "eligible receivables", "concentration", "appraisal", "cash dominion", "lockbox"],
+
+    "Consent": ["change of control", "material contracts", "litigation", "approval", "consent"],
+
+    "Performance": ["delinquency", "roll rate", "charge-off", "vintage performance", "utilization"]
+  },
+
+  "covenant_subtype_mapping": {
+    "description": "Map detected terms to specific subtypes",
+
+    "leverage": "Leverage Ratio",
+    "debt to ebitda": "Leverage Ratio",
+    "consolidated leverage": "Leverage Ratio",
+
+    "interest coverage": "Interest Coverage Ratio",
+
+    "fccr": "Fixed Charge Coverage Ratio",
+    "fixed charge coverage": "Fixed Charge Coverage Ratio",
+
+    "minimum liquidity": "Minimum Liquidity",
+
+    "net worth": "Net Worth Covenant",
+    "tangible net worth": "Net Worth Covenant",
+
+    "debt service coverage": "Debt Service Coverage Ratio",
+
+    "indebtedness": "Indebtedness Limitations",
+    "incur indebtedness": "Indebtedness Limitations",
+
+    "restricted payments": "Restricted Payments",
+    "dividends": "Restricted Payments",
+
+    "liens": "Liens",
+
+    "asset disposition": "Asset Dispositions",
+
+    "merger": "Mergers and Acquisitions",
+    "acquisition": "Mergers and Acquisitions",
+
+    "compliance certificate": "Compliance Certificate",
+
+    "borrowing base": "Borrowing Base Eligibility",
+
+    "change of control": "Change of Control"
+  },
+
+  "validation_keywords": {
+    "description": "Use these to validate detected covenants",
+
+    "high_confidence_indicators": [
+      "Section",
+      "SECTION",
+      "Article",
+      "ARTICLE",
+      "covenant",
+      "Covenant",
+      "shall",
+      "will not",
+      "must"
+    ],
+
+    "false_positive_indicators": ["defined in", "means", "as used herein", "for purposes of", "definition"]
+  },
+
+  "test_frequency_keywords": [
+    "quarterly",
+    "as of the last day of each fiscal quarter",
+    "each fiscal quarter",
+    "monthly",
+    "annual",
+    "annually",
+    "continuous",
+    "at all times",
+    "event driven",
+    "measurement date",
+    "test period"
+  ],
+
+  "actions_on_breach_keywords": [
+    "event of default",
+    "default",
+    "acceleration",
+    "notify lender",
+    "notify agent",
+    "suspend advances",
+    "block borrowing",
+    "trigger default"
+  ]
+}

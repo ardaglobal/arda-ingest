@@ -8,6 +8,7 @@ import type {
   TaskGenerationResponse,
   ConfirmMappingsRequest,
   ConfirmExtractionResponse,
+  CovenantQueryResponse,
 } from './types';
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5678';
@@ -145,6 +146,59 @@ export const api = {
     const response = await apiClient.post<ConfirmExtractionResponse>(
       `/api/v1/documents/${documentId}/skip-insertion`
     );
+    return response.data;
+  },
+
+  // Get covenants for a document from dedicated covenants table
+  getDocumentCovenants: async (
+    documentId: string,
+    filters?: {
+      covenant_type?: string;
+      subtype?: string;
+      test_frequency?: string;
+      search?: string;
+      limit?: number;
+      offset?: number;
+    }
+  ): Promise<CovenantQueryResponse> => {
+    const params = new URLSearchParams();
+    if (filters?.covenant_type) params.append('covenant_type', filters.covenant_type);
+    if (filters?.subtype) params.append('subtype', filters.subtype);
+    if (filters?.test_frequency) params.append('test_frequency', filters.test_frequency);
+    if (filters?.search) params.append('search', filters.search);
+    if (filters?.limit) params.append('limit', filters.limit.toString());
+    if (filters?.offset) params.append('offset', filters.offset.toString());
+
+    const queryString = params.toString();
+    const url = `/api/v1/documents/${documentId}/covenants${queryString ? '?' + queryString : ''}`;
+
+    const response = await apiClient.get<CovenantQueryResponse>(url);
+    return response.data;
+  },
+
+  // Get all covenants across documents
+  getAllCovenants: async (filters?: {
+    document_id?: string;
+    covenant_type?: string;
+    subtype?: string;
+    test_frequency?: string;
+    search?: string;
+    limit?: number;
+    offset?: number;
+  }): Promise<CovenantQueryResponse> => {
+    const params = new URLSearchParams();
+    if (filters?.document_id) params.append('document_id', filters.document_id);
+    if (filters?.covenant_type) params.append('covenant_type', filters.covenant_type);
+    if (filters?.subtype) params.append('subtype', filters.subtype);
+    if (filters?.test_frequency) params.append('test_frequency', filters.test_frequency);
+    if (filters?.search) params.append('search', filters.search);
+    if (filters?.limit) params.append('limit', filters.limit.toString());
+    if (filters?.offset) params.append('offset', filters.offset.toString());
+
+    const queryString = params.toString();
+    const url = `/api/v1/covenants${queryString ? '?' + queryString : ''}`;
+
+    const response = await apiClient.get<CovenantQueryResponse>(url);
     return response.data;
   },
 };

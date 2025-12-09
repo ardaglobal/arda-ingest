@@ -91,6 +91,8 @@ use crate::{
         routes::loan_tape::get_entries_by_source,
         routes::covenant::list_covenants,
         routes::covenant::list_document_covenants,
+        routes::covenant::reprocess_covenants,
+        routes::covenant::reextract_document,
         health_check,
     ),
     components(
@@ -397,6 +399,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route(
             "/api/v1/documents/:id/covenants",
             get(routes::covenant::list_document_covenants),
+        )
+        .route(
+            "/api/v1/documents/:id/reprocess-covenants",
+            post(routes::covenant::reprocess_covenants),
+        )
+        .route(
+            "/api/v1/documents/:id/reextract",
+            post(routes::covenant::reextract_document),
         )
         .route("/health", get(health_check))
         .route("/metrics", get(metrics))

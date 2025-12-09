@@ -2194,6 +2194,88 @@ impl PipelineOrchestrator {
 
         Ok(())
     }
+
+    /// Re-extract document from existing OCR text
+    ///
+    /// This method is useful for testing extraction template improvements
+    /// without re-running OCR. It reuses the existing OCR text and re-runs
+    /// preprocessing, section detection, and extraction.
+    pub async fn reextract_from_ocr(&self, document_id: &Uuid) -> Result<usize, AppError> {
+        info!("Re-extracting document {} from existing OCR text", document_id);
+
+        // Get document and OCR text
+        let document = self
+            .document_db
+            .get_document(document_id)
+            .await?
+            .ok_or_else(|| AppError::NotFound(format!("Document {} not found", document_id)))?;
+
+        let ocr_text = document
+            .ocr_text
+            .as_ref()
+            .ok_or_else(|| {
+                AppError::ValidationError("Document has no OCR text to re-extract from".to_string())
+            })?;
+
+        if ocr_text.trim().is_empty() {
+            return Err(AppError::ValidationError(
+                "Document OCR text is empty".to_string(),
+            ));
+        }
+
+        info!(
+            "Re-extracting from {} characters of OCR text",
+            ocr_text.len()
+        );
+
+        // Run text preprocessing
+        let preprocessed_text = self.text_preprocessor.preprocess(ocr_text);
+        info!(
+            "Preprocessed: {} chars -> {} chars",
+            ocr_text.len(),
+            preprocessed_text.len()
+        );
+
+        // Split into sections
+        let sections = self.text_preprocessor.split_into_sections(&preprocessed_text);
+        info!("Split into {} sections", sections.len());
+
+        // Run extraction with Generic template
+        let template = ExtractionTemplate::for_document_type(DocumentType::Generic);
+        let template_json = serde_json::to_value(&template).map_err(|e| {
+            error!("Failed to serialize extraction template: {}", e);
+            AppError::InternalError(format!("Template serialization failed: {}", e))
+        })?;
+
+        info!("Starting extraction with updated template");
+        let extraction_results = self
+            .modal_extract
+            .extract_batch_with_json_template(&sections, &template_json)
+            .await?;
+
+        info!(
+            "Extraction complete: {} results",
+            extraction_results.len()
+        );
+
+        // Store new extraction results
+        self.document_db
+            .store_extraction_results(document_id, extraction_results.clone())
+            .await?;
+
+        // Store covenants from new extraction
+        let covenant_count = self
+            .document_db
+            .store_covenants(document_id, &document.user_id, &extraction_results)
+            .await?;
+
+        info!(
+            "Re-extraction complete: {} covenants stored",
+            covenant_count
+        );
+
+        Ok(covenant_count)
+    }
 }
 
 #[cfg(test)]

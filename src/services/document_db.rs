@@ -1655,10 +1655,92 @@ impl DocumentDbService {
         let mut stored_count = 0;
         let now = Utc::now();
 
+        // Add detailed logging about what we're processing
+        debug!(
+            "Processing {} extraction results for covenant storage",
+            extraction_results.len()
+        );
+
+        let mut total_covenants_found = 0;
+        let mut main_field_count = 0;
+        let mut additional_field_count = 0;
+
+        // Early validation - check if extraction results have any covenants
+        let has_any_covenants = extraction_results.iter().any(|r| {
+            !r.extraction.covenants.is_empty()
+                || r.extraction
+                    .additional_fields
+                    .get("covenants")
+                    .and_then(|v| v.as_array())
+                    .is_some_and(|arr| !arr.is_empty())
+        });
+
+        if !has_any_covenants {
+            warn!(
+                "No covenants found in any extraction results for document {}. This may be expected for non-Credit Agreement documents.",
+                document_id
+            );
+            return Ok(0);
+        }
+
         for (result_idx, extraction_result) in extraction_results.iter().enumerate() {
+            debug!(
+                "Processing extraction result {} of {}",
+                result_idx + 1,
+                extraction_results.len()
+            );
+            debug!(
+                "  Main covenants array length: {}",
+                extraction_result.extraction.covenants.len()
+            );
+
+            total_covenants_found += extraction_result.extraction.covenants.len();
+            main_field_count += extraction_result.extraction.covenants.len();
+
             // Process covenants from main extraction
-            for covenant in &extraction_result.extraction.covenants {
-                let covenant_id = Uuid::new_v4();
+            for (covenant_idx, covenant) in
+                extraction_result.extraction.covenants.iter().enumerate()
+            {
+                debug!(
+                    "  Processing main covenant {}: type={:?}, subtype='{}', definition_length={}",
+                    covenant_idx, covenant.covenant_type, covenant.subtype, covenant.definition.len()
+                );
+
+                // Skip covenants with empty required fields
+                if covenant.subtype.trim().is_empty() || covenant.definition.trim().is_empty() {
+                    debug!(
+                        "  Skipping covenant {} with empty required fields (subtype: '{}', definition: '{}')",
+                        covenant_idx,
+                        covenant.subtype,
+                        if covenant.definition.len() > 50 {
+                            format!("{}...", &covenant.definition[..50])
+                        } else {
+                            covenant.definition.clone()
+                        }
+                    );
+                    continue;
+                }
+
+                // Skip definitions masquerading as covenants
+                let def_lower = covenant.definition.trim().to_lowercase();
+                let def_prefix = if def_lower.len() > 30 {
+                    &def_lower[..30]
+                } else {
+                    &def_lower[..]
+                };
+                let definition_keywords = ["means ", "defined as", "definition:", "shall mean"];
+                if definition_keywords
+                    .iter()
+                    .any(|kw| def_prefix.starts_with(kw) || def_prefix.contains(kw))
+                {
+                    debug!(
+                        "  Skipping definition-like covenant {}: subtype='{}', definition starts with '{}'",
+                        covenant_idx,
+                        covenant.subtype,
+                        if def_lower.len() > 50 { &def_lower[..50] } else { &def_lower }
+                    );
+                    continue;
+                }
 
                 // Convert covenant_type enum to string for fuzzy matching
                 let covenant_type_str = match &covenant.covenant_type {
@@ -1669,7 +1751,16 @@ impl DocumentDbService {
                     CovenantType::Operational => "Operational",
                     CovenantType::Consent => "Consent",
                     CovenantType::Performance => "Performance",
+                    CovenantType::Other => {
+                        debug!(
+                            "  Skipping covenant {} with unknown/Other type (likely a definition): subtype='{}'",
+                            covenant_idx, covenant.subtype
+                        );
+                        continue;
+                    }
                 };
+
+                let covenant_id = Uuid::new_v4();
 
                 // Perform fuzzy matching
                 let match_result =
@@ -1722,15 +1813,59 @@ impl DocumentDbService {
                 .get("covenants")
                 .and_then(|v| v.as_array())
             {
-                for covenant_value in additional_covenants {
+                debug!(
+                    "  Additional_fields.covenants length: {}",
+                    additional_covenants.len()
+                );
+                total_covenants_found += additional_covenants.len();
+                additional_field_count += additional_covenants.len();
+
+                for (covenant_idx, covenant_value) in additional_covenants.iter().enumerate() {
+                    debug!(
+                        "  Processing additional_fields covenant {}",
+                        covenant_idx
+                    );
                     // Parse as Covenant struct
                     let covenant: crate::models::covenant::Covenant =
                         serde_json::from_value(covenant_value.clone()).map_err(|e| {
-                            error!("Failed to parse covenant from additional_fields: {}", e);
+                            error!(
+                                "Failed to parse covenant from additional_fields at index {}: {}",
+                                covenant_idx, e
+                            );
+                            warn!(
+                                "Covenant value that failed to parse: {}",
+                                serde_json::to_string_pretty(covenant_value).unwrap_or_else(|_| "Unable to serialize".to_string())
+                            );
                             AppError::InternalError(format!("Covenant parsing failed: {}", e))
                         })?;
 
-                    let covenant_id = Uuid::new_v4();
+                    // Skip covenants with empty required fields
+                    if covenant.subtype.trim().is_empty() || covenant.definition.trim().is_empty() {
+                        debug!(
+                            "  Skipping additional_fields covenant {} with empty required fields",
+                            covenant_idx
+                        );
+                        continue;
+                    }
+
+                    // Skip definitions masquerading as covenants
+                    let def_lower = covenant.definition.trim().to_lowercase();
+                    let def_prefix = if def_lower.len() > 30 {
+                        &def_lower[..30]
+                    } else {
+                        &def_lower[..]
+                    };
+                    let definition_keywords = ["means ", "defined as", "definition:", "shall mean"];
+                    if definition_keywords
+                        .iter()
+                        .any(|kw| def_prefix.starts_with(kw) || def_prefix.contains(kw))
+                    {
+                        debug!(
+                            "  Skipping definition-like additional_fields covenant {}: subtype='{}'",
+                            covenant_idx, covenant.subtype
+                        );
+                        continue;
+                    }
 
                     let covenant_type_str = match &covenant.covenant_type {
                         CovenantType::Financial => "Financial",
@@ -1740,7 +1875,16 @@ impl DocumentDbService {
                         CovenantType::Operational => "Operational",
                         CovenantType::Consent => "Consent",
                         CovenantType::Performance => "Performance",
+                        CovenantType::Other => {
+                            debug!(
+                                "  Skipping additional_fields covenant {} with unknown/Other type (likely a definition): subtype='{}'",
+                                covenant_idx, covenant.subtype
+                            );
+                            continue;
+                        }
                     };
+
+                    let covenant_id = Uuid::new_v4();
 
                     let match_result =
                         CovenantMatcher::match_subtype(&covenant.subtype, covenant_type_str);
@@ -1778,10 +1922,36 @@ impl DocumentDbService {
             }
         }
 
+        // Comprehensive summary logging
         info!(
-            "Successfully stored {} covenants for document {}",
-            stored_count, document_id
+            "Covenant storage summary for document {}:",
+            document_id
         );
+        info!("  Total extraction results processed: {}", extraction_results.len());
+        info!("  Covenants from main field: {}", main_field_count);
+        info!("  Covenants from additional_fields: {}", additional_field_count);
+        info!("  Total covenants found: {}", total_covenants_found);
+        info!("  Successfully stored: {}", stored_count);
+
+        if stored_count == 0 {
+            warn!(
+                "No covenants were stored for document {}! This may indicate: \
+                (1) No covenants in extraction results, \
+                (2) Parsing failures, or \
+                (3) Empty covenant arrays. Check debug logs above for details.",
+                document_id
+            );
+        } else if stored_count < total_covenants_found {
+            warn!(
+                "Only {} out of {} covenants were stored. Some may have failed to parse or store.",
+                stored_count, total_covenants_found
+            );
+        } else {
+            info!(
+                "Successfully stored all {} covenants for document {}",
+                stored_count, document_id
+            );
+        }
 
         Ok(stored_count)
     }
