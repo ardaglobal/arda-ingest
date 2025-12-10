@@ -3,8 +3,7 @@ use crate::{
     error::AppError,
     models::embedding::{
         BatchEmbeddingRequest, BatchEmbeddingResponse, BatchEmbeddingResult, EmbeddingChunk,
-        EmbeddingMetadata, EmbeddingRequest, EmbeddingResponse, OpenAIEmbeddingRequest,
-        OpenAIEmbeddingResponse,
+        EmbeddingMetadata, OpenAIEmbeddingRequest, OpenAIEmbeddingResponse,
     },
 };
 use reqwest::{Client, StatusCode};

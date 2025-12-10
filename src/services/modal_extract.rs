@@ -7,7 +7,7 @@ use crate::{
     },
 };
 use reqwest::{Client, StatusCode};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::Value;
 use std::sync::Arc;
 use tokio::sync::Semaphore;
@@ -51,6 +51,7 @@ struct ExtractResponse {
 
     /// Log probabilities (optional)
     #[serde(default)]
+    #[allow(dead_code)]
     logprobs: Option<f64>,
 }
 
