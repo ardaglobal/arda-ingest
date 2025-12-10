@@ -1,11 +1,49 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-/// Request payload for embedding endpoint
+/// Request payload for embedding endpoint (Modal format)
 #[derive(Debug, Serialize, Clone)]
 pub struct EmbeddingRequest {
     /// Texts to generate embeddings for (array expected by API)
     pub texts: Vec<String>,
+}
+
+/// Request payload for OpenAI-compatible embedding endpoint (Cloudflare Gateway)
+#[derive(Debug, Serialize, Clone)]
+pub struct OpenAIEmbeddingRequest {
+    /// Model to use for embeddings
+    pub model: String,
+
+    /// Text input(s) to generate embeddings for
+    /// Can be a single string or array of strings
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub input: Option<serde_json::Value>,
+
+    /// Encoding format (defaults to "float")
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub encoding_format: Option<String>,
+}
+
+impl OpenAIEmbeddingRequest {
+    /// Create request for single text
+    pub fn single(model: String, text: String) -> Self {
+        Self {
+            model,
+            input: Some(serde_json::Value::String(text)),
+            encoding_format: Some("float".to_string()),
+        }
+    }
+
+    /// Create request for batch texts
+    pub fn batch(model: String, texts: Vec<String>) -> Self {
+        Self {
+            model,
+            input: Some(serde_json::Value::Array(
+                texts.into_iter().map(serde_json::Value::String).collect()
+            )),
+            encoding_format: Some("float".to_string()),
+        }
+    }
 }
 
 /// Individual result from embedding API
@@ -53,6 +91,46 @@ pub struct EmbeddingResponse {
 
 fn default_true() -> bool {
     true
+}
+
+/// OpenAI-compatible embedding data object
+#[derive(Debug, Deserialize, Clone)]
+pub struct OpenAIEmbeddingData {
+    /// Object type ("embedding")
+    pub object: String,
+
+    /// Index in the list
+    pub index: usize,
+
+    /// The embedding vector
+    pub embedding: Vec<f64>,
+}
+
+/// OpenAI-compatible embedding response usage
+#[derive(Debug, Deserialize, Clone)]
+pub struct OpenAIEmbeddingUsage {
+    /// Number of prompt tokens
+    pub prompt_tokens: usize,
+
+    /// Total tokens
+    pub total_tokens: usize,
+}
+
+/// OpenAI-compatible embedding response
+#[derive(Debug, Deserialize, Clone)]
+pub struct OpenAIEmbeddingResponse {
+    /// Object type ("list")
+    pub object: String,
+
+    /// Array of embedding data
+    pub data: Vec<OpenAIEmbeddingData>,
+
+    /// Model used
+    pub model: String,
+
+    /// Token usage information
+    #[serde(default)]
+    pub usage: Option<OpenAIEmbeddingUsage>,
 }
 
 /// Batch embedding request (for multiple text chunks)

@@ -1,43 +1,58 @@
 use crate::{
-    config::ModalConfig,
+    config::CloudflareAIGatewayConfig,
     error::AppError,
     models::embedding::{
         BatchEmbeddingRequest, BatchEmbeddingResponse, BatchEmbeddingResult, EmbeddingChunk,
-        EmbeddingMetadata, EmbeddingRequest, EmbeddingResponse,
+        EmbeddingMetadata, EmbeddingRequest, EmbeddingResponse, OpenAIEmbeddingRequest,
+        OpenAIEmbeddingResponse,
     },
 };
 use reqwest::{Client, StatusCode};
 use tracing::{debug, error, info, warn};
 
-/// Expected vector dimensions for the QN embedding model
+/// Expected vector dimensions for the Qwen embedding model
 pub const EXPECTED_EMBEDDING_DIMENSIONS: usize = 4096;
 
-/// Modal embedding client for generating text embeddings
+/// Embedding client using Cloudflare AI Gateway with DeepInfra
 ///
-/// Calls the Modal-hosted QN embedding model to generate
-/// 4096-dimensional vector embeddings for semantic search.
+/// Routes requests through Cloudflare AI Gateway to DeepInfra's
+/// Qwen/Qwen3-Embedding-8B model (4096 dimensions) for semantic search.
+/// Benefits from gateway caching, rate limiting, and logging.
 #[derive(Clone)]
 pub struct ModalEmbeddingClient {
     client: Client,
     embedding_endpoint: String,
+    gateway_token: String,
+    deepinfra_api_key: String,
+    model: String,
 }
 
 impl ModalEmbeddingClient {
-    /// Create a new Modal embedding client
-    pub fn new(config: ModalConfig) -> Self {
+    /// Create a new embedding client using Cloudflare AI Gateway
+    pub fn new(config: CloudflareAIGatewayConfig) -> Self {
         let client = Client::builder()
             .timeout(std::time::Duration::from_secs(120)) // 2 minutes for embeddings
             .build()
             .expect("Failed to build HTTP client");
 
-        info!(
-            "Initialized Modal Embedding client: {}",
-            config.embedding_endpoint
+        // Construct Cloudflare AI Gateway endpoint for embeddings
+        let embedding_endpoint = format!(
+            "https://gateway.ai.cloudflare.com/v1/{}/{}/custom-deepinfra/embeddings",
+            config.account_id, config.gateway_id
         );
+
+        info!(
+            "Initialized Embedding client via Cloudflare AI Gateway: {}",
+            embedding_endpoint
+        );
+        info!("Using embedding model: {}", config.embedding_model);
 
         Self {
             client,
-            embedding_endpoint: config.embedding_endpoint,
+            embedding_endpoint,
+            gateway_token: config.gateway_token,
+            deepinfra_api_key: config.deepinfra_api_key,
+            model: config.embedding_model,
         }
     }
 
@@ -51,16 +66,17 @@ impl ModalEmbeddingClient {
     pub async fn embed(&self, text: &str) -> Result<Vec<f64>, AppError> {
         info!("Generating embedding for text ({} characters)", text.len());
 
-        let request_payload = EmbeddingRequest {
-            texts: vec![text.to_string()],
-        };
+        // Create OpenAI-compatible request
+        let request_payload = OpenAIEmbeddingRequest::single(self.model.clone(), text.to_string());
 
-        debug!("Sending POST request to Modal embedding endpoint");
+        debug!("Sending POST request to Cloudflare AI Gateway embedding endpoint");
 
         let response = self
             .client
             .post(&self.embedding_endpoint)
             .header("Content-Type", "application/json")
+            .header("Authorization", format!("Bearer {}", self.deepinfra_api_key))
+            .header("cf-aig-authorization", format!("Bearer {}", self.gateway_token))
             .json(&request_payload)
             .send()
             .await
@@ -69,11 +85,18 @@ impl ModalEmbeddingClient {
                     "Failed to send embedding request to {}: {}",
                     self.embedding_endpoint, e
                 );
-                AppError::ExternalApiError(format!("Modal embedding request failed: {}", e))
+                AppError::ExternalApiError(format!("Gateway embedding request failed: {}", e))
             })?;
 
         let status = response.status();
-        debug!("Received response from Modal embedding: status={}", status);
+        debug!("Received response from Gateway embedding: status={}", status);
+
+        // Check for cache hit header
+        if let Some(cache_status) = response.headers().get("cf-aig-cache-status") {
+            if let Ok(status_str) = cache_status.to_str() {
+                debug!("Cache status: {}", status_str);
+            }
+        }
 
         match status {
             StatusCode::OK => {
@@ -83,43 +106,28 @@ impl ModalEmbeddingClient {
                     AppError::ExternalApiError(format!("Failed to read embedding response: {}", e))
                 })?;
 
-                info!("Embedding API raw response:");
-                info!("{}", "=".repeat(80));
-                info!("{}", response_text);
-                info!("{}", "=".repeat(80));
+                debug!("Embedding API raw response:");
+                debug!("{}", "=".repeat(80));
+                debug!("{}", response_text);
+                debug!("{}", "=".repeat(80));
 
-                // Try to parse the response
-                let embedding_response: EmbeddingResponse = serde_json::from_str(&response_text).map_err(|e| {
+                // Parse OpenAI-compatible response
+                let embedding_response: OpenAIEmbeddingResponse = serde_json::from_str(&response_text).map_err(|e| {
                     error!("Failed to parse embedding response: {}", e);
                     error!("Response text was: {}", response_text);
                     AppError::ExternalApiError(format!(
-                        "Failed to parse Modal embedding response: {}",
+                        "Failed to parse Gateway embedding response: {}",
                         e
                     ))
                 })?;
 
-                // Check for error in response
-                if let Some(error_msg) = embedding_response.error {
-                    error!("Embedding generation failed: {}", error_msg);
-                    return Err(AppError::ExternalApiError(format!(
-                        "Embedding failed: {}",
-                        error_msg
-                    )));
-                }
-
-                // Extract results
-                let results = embedding_response.results.ok_or_else(|| {
-                    error!("No results in response");
-                    AppError::ExternalApiError("No results returned from API".to_string())
+                // Get the first embedding from data array
+                let embedding_data = embedding_response.data.into_iter().next().ok_or_else(|| {
+                    error!("Empty data array in response");
+                    AppError::ExternalApiError("Empty data array".to_string())
                 })?;
 
-                // Get the first result (we only sent one text)
-                let result = results.into_iter().next().ok_or_else(|| {
-                    error!("Empty results array in response");
-                    AppError::ExternalApiError("Empty results array".to_string())
-                })?;
-
-                let embedding = result.embedding;
+                let embedding = embedding_data.embedding;
 
                 // Validate dimensions
                 let dimensions = embedding.len();
@@ -135,8 +143,9 @@ impl ModalEmbeddingClient {
                     dimensions
                 );
 
-                if let Some(processing_time) = embedding_response.total_request_time_ms {
-                    debug!("Processing time: {:.2}ms", processing_time);
+                if let Some(usage) = embedding_response.usage {
+                    debug!("Token usage: {} prompt tokens, {} total tokens",
+                        usage.prompt_tokens, usage.total_tokens);
                 }
 
                 Ok(embedding)
@@ -153,14 +162,14 @@ impl ModalEmbeddingClient {
                 let error_text = response.text().await.unwrap_or_default();
                 error!("Embedding unauthorized (401): {}", error_text);
                 Err(AppError::ExternalApiError(
-                    "Unauthorized: Check Modal API key".to_string(),
+                    "Unauthorized: Check DeepInfra API key or Gateway token".to_string(),
                 ))
             }
             StatusCode::INTERNAL_SERVER_ERROR => {
                 let error_text = response.text().await.unwrap_or_default();
                 error!("Embedding server error (500): {}", error_text);
                 Err(AppError::ExternalApiError(format!(
-                    "Modal embedding server error (500): {}",
+                    "Gateway embedding server error (500): {}",
                     error_text
                 )))
             }
@@ -217,7 +226,7 @@ impl ModalEmbeddingClient {
             match self.embed(chunk_text).await {
                 Ok(embedding_vector) => {
                     let metadata = EmbeddingMetadata {
-                        model_version: Some("qn-v1".to_string()),
+                        model_version: Some(self.model.clone()),
                         processing_time_ms: None,
                         page_number: None, // Can be enhanced with page detection
                         char_count: chunk_text.len(),
@@ -378,32 +387,6 @@ impl ModalEmbeddingClient {
         }
     }
 
-    /// Health check for embedding endpoint
-    pub async fn health_check(&self) -> Result<(), AppError> {
-        debug!("Performing health check on Modal embedding endpoint");
-
-        let response = self
-            .client
-            .get(&self.embedding_endpoint)
-            .timeout(std::time::Duration::from_secs(10))
-            .send()
-            .await
-            .map_err(|e| {
-                error!("Health check failed: {}", e);
-                AppError::ExternalApiError(format!("Embedding endpoint unreachable: {}", e))
-            })?;
-
-        if response.status().is_success() || response.status() == StatusCode::METHOD_NOT_ALLOWED {
-            info!("Modal embedding endpoint is healthy");
-            Ok(())
-        } else {
-            error!("Health check failed with status: {}", response.status());
-            Err(AppError::ExternalApiError(format!(
-                "Embedding endpoint unhealthy: {}",
-                response.status()
-            )))
-        }
-    }
 }
 
 #[cfg(test)]
@@ -412,17 +395,20 @@ mod tests {
 
     #[test]
     fn test_embedding_client_creation() {
-        let config = ModalConfig {
-            ocr_endpoint: "https://test.modal.run/ocr".to_string(),
-            extract_endpoint: "https://test.modal.run/extract".to_string(),
-            embedding_endpoint: "https://test.modal.run/embed".to_string(),
-            ocr_health_endpoint: "https://test.modal.run/ocr-health".to_string(),
-            extract_health_endpoint: "https://test.modal.run/extract-health".to_string(),
-            embedding_health_endpoint: "https://test.modal.run/embed-health".to_string(),
+        let config = CloudflareAIGatewayConfig {
+            gateway_token: "test-token".to_string(),
+            deepinfra_api_key: "test-key".to_string(),
+            account_id: "test-account".to_string(),
+            gateway_id: "test-gateway".to_string(),
+            embedding_model: "Qwen/Qwen3-Embedding-8B".to_string(),
         };
 
         let client = ModalEmbeddingClient::new(config);
-        assert_eq!(client.embedding_endpoint, "https://test.modal.run/embed");
+        assert_eq!(
+            client.embedding_endpoint,
+            "https://gateway.ai.cloudflare.com/v1/test-account/test-gateway/custom-deepinfra/embeddings"
+        );
+        assert_eq!(client.model, "Qwen/Qwen3-Embedding-8B");
     }
 
     #[test]

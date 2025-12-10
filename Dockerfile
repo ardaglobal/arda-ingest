@@ -4,6 +4,13 @@ FROM rustlang/rust:nightly-bookworm AS builder
 
 WORKDIR /app
 
+# Install build dependencies for pdfium-render static linking
+RUN apt-get update && apt-get install -y \
+    clang \
+    cmake \
+    pkg-config \
+    && rm -rf /var/lib/apt/lists/*
+
 # Copy the entire project
 COPY . .
 

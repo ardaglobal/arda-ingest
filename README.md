@@ -7,17 +7,17 @@ A high-performance document ingestion and AI analysis pipeline built in Rust. Th
 ```
 Document Upload
     ↓
-DeepSeek OCR Model (Modal)
+PaddleOCR-VL (Cloudflare AI Gateway + DeepInfra)
     ↓ [OCR text result + metadata]
     ├→ Text Processing Service
     │   ↓ [Split by sections]
-    │   └→ Extract Model (Modal)
+    │   └→ NuExtract Direct API
     │       ↓ [ARDA taxonomy structured data]
     │       └→ ARDA Credit Server APIs
     │           ↓
     │           └→ SurrealDB (structured BAML JSON)
     │
-    └→ Text Embedding Model (Modal)
+    └→ Embeddings (Cloudflare AI Gateway + DeepInfra)
         ↓ [Vector embeddings]
         └→ SurrealDB (vector storage + metadata)
             ↓
@@ -32,18 +32,19 @@ For a detailed visual diagram, see the architecture screenshot in the docs.
 When a user uploads a document, the pipeline is triggered to process it through multiple stages.
 
 ### 2. OCR Processing
-- Documents are streamed to the **DeepSeek OCR Model** hosted on Modal
+- Documents are processed through **PaddleOCR-VL** via Cloudflare AI Gateway (DeepInfra)
 - Returns extracted text and metadata from the document
+- 16,384 token context window for large documents
 
 ### 3. Structured Data Extraction
 - OCR text is broken down by sections
-- Each section is processed by the **Extract Model** (Modal)
+- Each section is processed by **NuExtract Direct API**
 - Returns structured data following the ARDA taxonomy
 - Structured output formatted as BAML JSON
 - Data is inserted into the database via **ARDA Credit Server APIs**
 
 ### 4. Embedding Generation
-- OCR text is sent to the **Text Embedding Model** (Modal)
+- OCR text is sent to **embedding models** via Cloudflare AI Gateway (DeepInfra)
 - Generates vector embeddings for semantic search
 - Embeddings stored in SurrealDB vector database
 
@@ -60,7 +61,9 @@ All results are stored in **SurrealDB**:
 ## Technology Stack
 
 - **Language**: Rust
-- **ML Infrastructure**: Modal (hosting OCR, Extract, and Embedding models)
+- **ML Infrastructure**:
+  - Cloudflare AI Gateway (OCR, Embeddings via DeepInfra)
+  - NuExtract Direct API (structured extraction)
 - **Database**: SurrealDB (vector storage + metadata + structured data)
 - **AI Inference**: OpenRouter
 - **Data Format**: BAML (structured JSON output)
@@ -83,7 +86,8 @@ Before setting up the project, ensure you have:
 - **Rust** (stable toolchain) - [Install Rust](https://rustup.rs/)
 - **Docker & Docker Compose** - For running LocalStack locally
 - **AWS Account** (production) or **LocalStack** (development) - For S3 storage
-- **Modal Account** - For accessing hosted ML models (future phase)
+- **Cloudflare AI Gateway** - For OCR and embedding models (DeepInfra)
+- **NuExtract API Key** - For structured extraction
 - **SurrealDB** - [Install SurrealDB](https://surrealdb.com/install) (future phase)
 - **ARDA Credit Server** - Access to ARDA Credit Server APIs (future phase)
 - **OpenRouter API Key** - For AI inference capabilities (future phase)

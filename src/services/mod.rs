@@ -11,7 +11,6 @@ pub mod field_mapper;
 pub mod loan_tape_transformer;
 pub mod modal_embedding;
 pub mod modal_extract;
-pub mod modal_heartbeat;
 pub mod modal_ocr;
 pub mod openrouter;
 pub mod orchestrator;

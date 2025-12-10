@@ -8,6 +8,8 @@ pub struct Config {
     pub surrealdb: SurrealDbConfig,
     pub surrealdb_docs: SurrealDbConfig,
     pub modal: ModalConfig,
+    pub cloudflare_gateway: CloudflareAIGatewayConfig,
+    pub nuextract: NuExtractConfig,
     pub openrouter: OpenRouterConfig,
     pub default_originator_id: Option<uuid::Uuid>,
 }
@@ -35,6 +37,22 @@ pub struct ModalConfig {
     pub ocr_health_endpoint: String,
     pub extract_health_endpoint: String,
     pub embedding_health_endpoint: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct CloudflareAIGatewayConfig {
+    pub gateway_token: String,
+    pub deepinfra_api_key: String,
+    pub account_id: String,
+    pub gateway_id: String,
+    pub embedding_model: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct NuExtractConfig {
+    pub api_key: String,
+    pub base_url: String,
+    pub project_id: String,
 }
 
 #[derive(Debug, Clone)]
@@ -128,6 +146,26 @@ impl Config {
                 ),
                 embedding_health_endpoint: env::var("MODAL_EMBEDDING_HEALTH_ENDPOINT")
                     .unwrap_or_else(|_| "https://ardaglobal--health.modal.run".to_string()),
+            },
+            cloudflare_gateway: CloudflareAIGatewayConfig {
+                gateway_token: env::var("CLOUDFLARE_AI_GATEWAY_TOKEN")
+                    .expect("CLOUDFLARE_AI_GATEWAY_TOKEN must be set"),
+                deepinfra_api_key: env::var("DEEPINFRA_API_KEY")
+                    .expect("DEEPINFRA_API_KEY must be set"),
+                account_id: env::var("CLOUDFLARE_ACCOUNT_ID")
+                    .unwrap_or_else(|_| "2de868ad9edb1b11250bc516705e1639".to_string()),
+                gateway_id: env::var("CLOUDFLARE_GATEWAY_ID")
+                    .unwrap_or_else(|_| "aig".to_string()),
+                embedding_model: env::var("EMBEDDING_MODEL")
+                    .unwrap_or_else(|_| "Qwen/Qwen3-Embedding-8B".to_string()),
+            },
+            nuextract: NuExtractConfig {
+                api_key: env::var("NUEXTRACT_API_KEY")
+                    .expect("NUEXTRACT_API_KEY must be set"),
+                base_url: env::var("NUEXTRACT_BASE_URL")
+                    .unwrap_or_else(|_| "https://nuextract.ai/api".to_string()),
+                project_id: env::var("NUEXTRACT_PROJECT_ID")
+                    .expect("NUEXTRACT_PROJECT_ID must be set"),
             },
             openrouter: OpenRouterConfig {
                 api_key: env::var("OPENROUTER_API_KEY")
