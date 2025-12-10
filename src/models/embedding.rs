@@ -1,11 +1,49 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-/// Request payload for embedding endpoint
+/// Request payload for embedding endpoint (Modal format)
 #[derive(Debug, Serialize, Clone)]
 pub struct EmbeddingRequest {
     /// Texts to generate embeddings for (array expected by API)
     pub texts: Vec<String>,
+}
+
+/// Request payload for OpenAI-compatible embedding endpoint (Cloudflare Gateway)
+#[derive(Debug, Serialize, Clone)]
+pub struct OpenAIEmbeddingRequest {
+    /// Model to use for embeddings
+    pub model: String,
+
+    /// Text input(s) to generate embeddings for
+    /// Can be a single string or array of strings
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub input: Option<serde_json::Value>,
+
+    /// Encoding format (defaults to "float")
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub encoding_format: Option<String>,
+}
+
+impl OpenAIEmbeddingRequest {
+    /// Create request for single text
+    pub fn single(model: String, text: String) -> Self {
+        Self {
+            model,
+            input: Some(serde_json::Value::String(text)),
+            encoding_format: Some("float".to_string()),
+        }
+    }
+
+    /// Create request for batch texts
+    pub fn batch(model: String, texts: Vec<String>) -> Self {
+        Self {
+            model,
+            input: Some(serde_json::Value::Array(
+                texts.into_iter().map(serde_json::Value::String).collect()
+            )),
+            encoding_format: Some("float".to_string()),
+        }
+    }
 }
 
 /// Individual result from embedding API
@@ -13,6 +51,14 @@ pub struct EmbeddingRequest {
 pub struct EmbeddingResult {
     /// The embedding vector
     pub embedding: Vec<f64>,
+
+    /// Model used for this embedding
+    #[serde(default)]
+    pub model: Option<String>,
+
+    /// Dimensions of the embedding
+    #[serde(default)]
+    pub dimensions: Option<usize>,
 }
 
 /// Response from embedding endpoint
@@ -22,11 +68,102 @@ pub struct EmbeddingResponse {
     #[serde(default)]
     pub results: Option<Vec<EmbeddingResult>>,
 
+    /// Model name/version used
+    #[serde(default)]
+    pub model: Option<String>,
+
     /// Processing time in milliseconds
     #[serde(default)]
     pub total_request_time_ms: Option<f64>,
 
+    /// Batch size
+    #[serde(default)]
+    pub batch_size: Option<usize>,
+
+    /// Success flag (derived from presence of results)
+    #[serde(default = "default_true")]
+    pub success: bool,
+
     /// Error message if request failed
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+/// OpenAI-compatible embedding data object
+#[derive(Debug, Deserialize, Clone)]
+pub struct OpenAIEmbeddingData {
+    /// Object type ("embedding")
+    pub object: String,
+
+    /// Index in the list
+    pub index: usize,
+
+    /// The embedding vector
+    pub embedding: Vec<f64>,
+}
+
+/// OpenAI-compatible embedding response usage
+#[derive(Debug, Deserialize, Clone)]
+pub struct OpenAIEmbeddingUsage {
+    /// Number of prompt tokens
+    pub prompt_tokens: usize,
+
+    /// Total tokens
+    pub total_tokens: usize,
+}
+
+/// OpenAI-compatible embedding response
+#[derive(Debug, Deserialize, Clone)]
+pub struct OpenAIEmbeddingResponse {
+    /// Object type ("list")
+    pub object: String,
+
+    /// Array of embedding data
+    pub data: Vec<OpenAIEmbeddingData>,
+
+    /// Model used
+    pub model: String,
+
+    /// Token usage information
+    #[serde(default)]
+    pub usage: Option<OpenAIEmbeddingUsage>,
+}
+
+/// Batch embedding request (for multiple text chunks)
+#[derive(Debug, Serialize, Clone)]
+pub struct BatchEmbeddingRequest {
+    /// List of texts to embed
+    pub texts: Vec<String>,
+}
+
+/// Batch embedding response
+#[derive(Debug, Deserialize, Clone)]
+pub struct BatchEmbeddingResponse {
+    /// List of embedding results
+    #[serde(default)]
+    pub results: Option<Vec<EmbeddingResult>>,
+
+    /// Model name/version used
+    #[serde(default)]
+    pub model: Option<String>,
+
+    /// Total processing time in milliseconds
+    #[serde(default)]
+    pub total_request_time_ms: Option<f64>,
+
+    /// Batch size
+    #[serde(default)]
+    pub batch_size: Option<usize>,
+
+    /// Success flag
+    #[serde(default = "default_true")]
+    pub success: bool,
+
+    /// Error message if success=false
     #[serde(default)]
     pub error: Option<String>,
 }
@@ -115,9 +252,20 @@ pub struct BatchEmbeddingResult {
 
     /// Number of successful embeddings
     pub successful: usize,
+
+    /// Number of failed embeddings
+    pub failed: usize,
+
+    /// Total processing time in milliseconds
+    pub processing_time_ms: f64,
 }
 
 impl BatchEmbeddingResult {
+    /// Check if all chunks were successfully embedded
+    pub fn is_complete(&self) -> bool {
+        self.failed == 0 && self.successful == self.total_chunks
+    }
+
     /// Get the success rate as a percentage
     pub fn success_rate(&self) -> f64 {
         if self.total_chunks == 0 {
@@ -160,16 +308,22 @@ mod tests {
             chunks: vec![],
             total_chunks: 10,
             successful: 8,
+            failed: 2,
+            processing_time_ms: 1000.0,
         };
 
         assert_eq!(result.success_rate(), 80.0);
+        assert!(!result.is_complete());
 
         let complete_result = BatchEmbeddingResult {
             chunks: vec![],
             total_chunks: 10,
             successful: 10,
+            failed: 0,
+            processing_time_ms: 1000.0,
         };
 
+        assert!(complete_result.is_complete());
         assert_eq!(complete_result.success_rate(), 100.0);
     }
 }

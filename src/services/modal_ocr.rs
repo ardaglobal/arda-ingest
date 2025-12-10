@@ -7,7 +7,7 @@ use reqwest::{Client, StatusCode};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use tokio::sync::Semaphore;
-use tracing::{debug, error, info, warn};
+use tracing::{debug, error, info};
 
 /// OCR client using PaddleOCR-VL via Cloudflare AI Gateway
 ///
@@ -229,7 +229,7 @@ impl ModalOcrClient {
     /// Uses pdf2image library (wraps pdftoppm) for PDF rasterization
     fn pdf_to_images(pdf_bytes: &[u8]) -> Result<Vec<String>, AppError> {
         use pdf2image::{RenderOptionsBuilder, PDF};
-        use image::{ImageFormat, DynamicImage};
+        use image::ImageFormat;
         use std::io::Cursor;
         use std::fs;
 
