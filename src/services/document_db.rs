@@ -2,6 +2,9 @@ use crate::{
     config::SurrealDbConfig,
     error::AppError,
     models::{
+        collateral::CollateralPackage,
+        collateral_item::CollateralItem,
+        collateral_query::CollateralQuery,
         correlation::{AssociationStatus, DocumentLoanTapeAssociation, ListAssociationsQuery},
         covenant::CovenantType,
         covenant_query::CovenantQuery,
@@ -10,7 +13,11 @@ use crate::{
         loan_tape::{CorrelationStatus, ListLoanTapeEntriesQuery, LoanTapeEntry},
         pipeline::{OcrMetadata, OcrResult, PipelineStatus},
     },
-    services::covenant_matcher::CovenantMatcher,
+    services::{
+        collateral_entity_matcher::{CollateralEntityMatcher, EntityMatch},
+        collateral_item_extractor::CollateralItemExtractor,
+        covenant_matcher::CovenantMatcher,
+    },
 };
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -200,7 +207,17 @@ impl DocumentDbService {
             );
         }
 
-        Ok(Self { db })
+        let service = Self { db };
+
+        // Initialize collateral table indexes
+        if let Err(e) = service.initialize_collateral_indexes().await {
+            warn!(
+                "Failed to initialize collateral indexes (non-critical): {}",
+                e
+            );
+        }
+
+        Ok(service)
     }
 
     /// Get a clone of the database client
@@ -2007,5 +2024,817 @@ impl DocumentDbService {
         );
 
         Ok((covenants, total))
+    }
+
+    /// Merge multiple collateral packages from different document sections into one complete package
+    ///
+    /// Since documents are split into sections for extraction, entity names might appear in one section
+    /// while collateral details appear in others. This function merges all partial packages into a
+    /// complete collateral package.
+    ///
+    /// Merge strategy:
+    /// - Strings: Use first non-empty value
+    /// - Booleans: Use OR logic (true if any section has true)
+    /// - Arrays: Concatenate and deduplicate
+    /// - Nested objects: Recursively merge
+    fn merge_collateral_packages(packages: Vec<CollateralPackage>) -> CollateralPackage {
+        if packages.is_empty() {
+            panic!("Cannot merge empty packages list");
+        }
+
+        if packages.len() == 1 {
+            return packages.into_iter().next().unwrap();
+        }
+
+        info!("📦 Merging {} collateral packages", packages.len());
+
+        let mut merged = packages[0].clone();
+
+        for package in packages.iter().skip(1) {
+            // Merge entity names (use first non-empty)
+            if merged
+                .grantor_name
+                .as_ref()
+                .map(|s| s.trim().is_empty())
+                .unwrap_or(true)
+                && package
+                    .grantor_name
+                    .as_ref()
+                    .map(|s| !s.trim().is_empty())
+                    .unwrap_or(false)
+            {
+                merged.grantor_name = package.grantor_name.clone();
+            }
+            if merged
+                .secured_party_name
+                .as_ref()
+                .map(|s| s.trim().is_empty())
+                .unwrap_or(true)
+                && package
+                    .secured_party_name
+                    .as_ref()
+                    .map(|s| !s.trim().is_empty())
+                    .unwrap_or(false)
+            {
+                merged.secured_party_name = package.secured_party_name.clone();
+            }
+            if merged.agreement_date.is_none() {
+                merged.agreement_date = package.agreement_date.clone();
+            }
+            if merged.governing_law_jurisdiction.is_none() {
+                merged.governing_law_jurisdiction = package.governing_law_jurisdiction.clone();
+            }
+
+            // Merge Article 9 collateral (OR logic for included flags)
+            merged.article_9_collateral.accounts.included |=
+                package.article_9_collateral.accounts.included;
+            if merged.article_9_collateral.accounts.description.is_none() {
+                merged.article_9_collateral.accounts.description =
+                    package.article_9_collateral.accounts.description.clone();
+            }
+            merged.article_9_collateral.equipment.included |=
+                package.article_9_collateral.equipment.included;
+            if merged.article_9_collateral.equipment.description.is_none() {
+                merged.article_9_collateral.equipment.description =
+                    package.article_9_collateral.equipment.description.clone();
+            }
+            merged.article_9_collateral.inventory.included |=
+                package.article_9_collateral.inventory.included;
+            if merged.article_9_collateral.inventory.description.is_none() {
+                merged.article_9_collateral.inventory.description =
+                    package.article_9_collateral.inventory.description.clone();
+            }
+            merged.article_9_collateral.intellectual_property.included |=
+                package.article_9_collateral.intellectual_property.included;
+            merged.article_9_collateral.deposit_accounts.included |=
+                package.article_9_collateral.deposit_accounts.included;
+            merged.article_9_collateral.investment_property |=
+                package.article_9_collateral.investment_property;
+            merged.article_9_collateral.general_intangibles.included |=
+                package.article_9_collateral.general_intangibles.included;
+            if merged
+                .article_9_collateral
+                .general_intangibles
+                .description
+                .is_none()
+            {
+                merged.article_9_collateral.general_intangibles.description = package
+                    .article_9_collateral
+                    .general_intangibles
+                    .description
+                    .clone();
+            }
+            merged.article_9_collateral.chattel_paper |= package.article_9_collateral.chattel_paper;
+            merged.article_9_collateral.documents |= package.article_9_collateral.documents;
+            merged.article_9_collateral.instruments |= package.article_9_collateral.instruments;
+            merged.article_9_collateral.letter_of_credit_rights |=
+                package.article_9_collateral.letter_of_credit_rights;
+            merged.article_9_collateral.commercial_tort_claims.included |=
+                package.article_9_collateral.commercial_tort_claims.included;
+
+            // Merge pledged securities
+            if let Some(ref pkg_pledged) = package.pledged_securities {
+                if let Some(ref mut merged_pledged) = merged.pledged_securities {
+                    merged_pledged
+                        .pledged_equity
+                        .extend(pkg_pledged.pledged_equity.clone());
+                    merged_pledged
+                        .pledged_debt
+                        .extend(pkg_pledged.pledged_debt.clone());
+                } else {
+                    merged.pledged_securities = package.pledged_securities.clone();
+                }
+            }
+
+            // Merge cash collateral
+            merged.cash_collateral.included |= package.cash_collateral.included;
+            merged.cash_collateral.cash_dominion_required |=
+                package.cash_collateral.cash_dominion_required;
+            merged.cash_collateral.lockbox_required |= package.cash_collateral.lockbox_required;
+            if merged.cash_collateral.minimum_amount.is_none() {
+                merged.cash_collateral.minimum_amount = package.cash_collateral.minimum_amount;
+            }
+
+            // Merge perfection requirements
+            merged.perfection_requirements.ucc_filing_required |=
+                package.perfection_requirements.ucc_filing_required;
+            merged.perfection_requirements.control_agreements_required |=
+                package.perfection_requirements.control_agreements_required;
+            merged.perfection_requirements.possession_required |=
+                package.perfection_requirements.possession_required;
+            if let Some(ref jurisdictions) =
+                package.perfection_requirements.ucc_filing_jurisdictions
+            {
+                merged
+                    .perfection_requirements
+                    .ucc_filing_jurisdictions
+                    .get_or_insert_with(Vec::new)
+                    .extend(jurisdictions.clone());
+            }
+
+            // Merge proceeds and products
+            merged.proceeds_and_products.included |= package.proceeds_and_products.included;
+            if merged.proceeds_and_products.description.is_none() {
+                merged.proceeds_and_products.description =
+                    package.proceeds_and_products.description.clone();
+            }
+
+            // Merge excluded assets
+            merged
+                .excluded_assets
+                .extend(package.excluded_assets.clone());
+
+            // Merge cross-collateralization
+            merged
+                .cross_collateralization
+                .applies_to_multiple_facilities |= package
+                .cross_collateralization
+                .applies_to_multiple_facilities;
+            if merged
+                .cross_collateralization
+                .secured_obligations_description
+                .is_none()
+            {
+                merged
+                    .cross_collateralization
+                    .secured_obligations_description = package
+                    .cross_collateralization
+                    .secured_obligations_description
+                    .clone();
+            }
+        }
+
+        // Deduplicate arrays
+        if let Some(ref mut jurisdictions) = merged.perfection_requirements.ucc_filing_jurisdictions
+        {
+            jurisdictions.sort();
+            jurisdictions.dedup();
+        }
+
+        info!("✅ Merge complete");
+        merged
+    }
+
+    /// Store collaterals in dedicated table with entity name normalization
+    ///
+    /// Extracts collateral packages from extraction results (Security Agreements and Credit Agreements)
+    /// and stores them in a dedicated `collaterals` table with fuzzy-matched entity names.
+    ///
+    /// # Arguments
+    /// * `document_id` - Source document UUID
+    /// * `user_id` - Document owner for multi-tenant filtering
+    /// * `extraction_results` - Extraction results containing collateral packages
+    ///
+    /// # Returns
+    /// Number of collateral packages stored
+    pub async fn store_collaterals(
+        &self,
+        document_id: &Uuid,
+        user_id: &str,
+        extraction_results: &[ExtractionResult],
+    ) -> Result<usize, AppError> {
+        info!(
+            "Storing collaterals for document {} in dedicated table",
+            document_id
+        );
+
+        // STRATEGY: Merge all collateral packages from all sections into one complete package
+        // Since the document is split into sections, entity names might be in section 1,
+        // pledged securities in section 2, and Article 9 collateral in section 3.
+        // We need to merge them together to get the complete picture for item extraction.
+
+        info!(
+            "🔄 Collecting collateral packages from {} extraction results to merge",
+            extraction_results.len()
+        );
+        let mut all_packages: Vec<CollateralPackage> = Vec::new();
+
+        // Extract collateral packages from extraction results
+        // Look in additional_fields.collateral_package
+        for (result_idx, extraction_result) in extraction_results.iter().enumerate() {
+            // DEBUG: Log what's in additional_fields
+            info!(
+                "🔍 Checking extraction result {} for collateral_package. additional_fields keys: {:?}",
+                result_idx,
+                if extraction_result.extraction.additional_fields.is_object() {
+                    extraction_result.extraction.additional_fields
+                        .as_object()
+                        .map(|obj| obj.keys().collect::<Vec<_>>())
+                        .unwrap_or_default()
+                } else {
+                    vec![]
+                }
+            );
+
+            if let Some(collateral_value) = extraction_result
+                .extraction
+                .additional_fields
+                .get("collateral_package")
+            {
+                info!(
+                    "✅ Found collateral_package in extraction result {} for document {}",
+                    result_idx, document_id
+                );
+
+                // DEBUG: Log the raw collateral value
+                if let Ok(pretty) = serde_json::to_string_pretty(collateral_value) {
+                    info!("📦 Raw collateral_package value:\n{}", pretty);
+                }
+
+                // Parse as CollateralPackage
+                let collateral_package: CollateralPackage =
+                    serde_json::from_value(collateral_value.clone()).map_err(|e| {
+                        error!("❌ Failed to parse collateral package: {}", e);
+                        warn!(
+                            "Collateral value that failed to parse: {}",
+                            serde_json::to_string_pretty(collateral_value)
+                                .unwrap_or_else(|_| "Unable to serialize".to_string())
+                        );
+                        AppError::InternalError(format!("Collateral parsing failed: {}", e))
+                    })?;
+
+                // DEBUG: Log parsed collateral details
+                info!(
+                    "📋 Section {} collateral: grantor='{}', secured_party='{}', has_pledged_securities={}, article_9_accounts={}, article_9_equipment={}, article_9_inventory={}",
+                    result_idx,
+                    collateral_package.grantor_name.as_deref().unwrap_or("None"),
+                    collateral_package.secured_party_name.as_deref().unwrap_or("None"),
+                    collateral_package.pledged_securities.is_some(),
+                    collateral_package.article_9_collateral.accounts.included,
+                    collateral_package.article_9_collateral.equipment.included,
+                    collateral_package.article_9_collateral.inventory.included
+                );
+
+                // Add to collection for merging
+                all_packages.push(collateral_package);
+            } else {
+                warn!(
+                    "❌ No collateral_package found in extraction result {} additional_fields",
+                    result_idx
+                );
+            }
+        }
+
+        // MERGE all collected packages into one complete package
+        if all_packages.is_empty() {
+            warn!(
+                "No collateral packages to store for document {}. This may be expected for non-Security Agreement documents.",
+                document_id
+            );
+            return Ok(0);
+        }
+
+        info!(
+            "🔀 Merging {} collateral packages from different sections",
+            all_packages.len()
+        );
+        let merged_package = Self::merge_collateral_packages(all_packages);
+
+        info!(
+            "✅ Merged package: grantor='{}', secured_party='{}', has_pledged_securities={}, article_9_accounts={}, article_9_equipment={}, article_9_inventory={}",
+            merged_package.grantor_name.as_deref().unwrap_or("None"),
+            merged_package.secured_party_name.as_deref().unwrap_or("None"),
+            merged_package.pledged_securities.is_some(),
+            merged_package.article_9_collateral.accounts.included,
+            merged_package.article_9_collateral.equipment.included,
+            merged_package.article_9_collateral.inventory.included
+        );
+
+        // Skip if merged package has no grantor name or appears to be template/example data
+        let grantor_name = merged_package.grantor_name.as_deref().unwrap_or("");
+        if grantor_name.trim().is_empty() {
+            warn!(
+                "⚠️  Merged collateral package has empty grantor_name. Cannot store without entity identification."
+            );
+            return Ok(0);
+        }
+
+        // Skip if grantor name appears to be from extraction template examples (hallucinated)
+        let template_examples = [
+            "ABC Corporation",
+            "Test Borrower, Inc.",
+            "Sample Corp",
+            "Test Bank, N.A.",
+        ];
+        let secured_party_name = merged_package.secured_party_name.as_deref().unwrap_or("");
+
+        if template_examples.iter().any(|example| {
+            grantor_name
+                .to_lowercase()
+                .contains(&example.to_lowercase())
+        }) || template_examples.iter().any(|example| {
+            secured_party_name
+                .to_lowercase()
+                .contains(&example.to_lowercase())
+        }) {
+            warn!(
+                "⚠️  Entity names appear to be hallucinated from extraction template (grantor: '{}', secured_party: '{}'). Skipping storage.",
+                grantor_name, secured_party_name
+            );
+            return Ok(0);
+        }
+
+        // Check if there's actual collateral content beyond entity names
+        let has_collateral_content = merged_package.pledged_securities.is_some()
+            || merged_package.article_9_collateral.accounts.included
+            || merged_package.article_9_collateral.inventory.included
+            || merged_package.article_9_collateral.equipment.included
+            || merged_package.cash_collateral.included
+            || merged_package
+                .real_property_collateral
+                .as_ref()
+                .map(|rp| rp.included)
+                .unwrap_or(false);
+
+        if !has_collateral_content {
+            warn!(
+                "⚠️  Collateral package has entity names but no actual collateral content. Skipping storage."
+            );
+            return Ok(0);
+        }
+
+        // Fuzzy match grantor and secured party names
+        let grantor_match = CollateralEntityMatcher::match_entity(
+            merged_package.grantor_name.as_deref().unwrap_or(""),
+            "grantor",
+        );
+        let secured_party_match = CollateralEntityMatcher::match_entity(
+            merged_package.secured_party_name.as_deref().unwrap_or(""),
+            "secured_party",
+        );
+
+        info!(
+            "Entity matching: grantor='{}' → '{}' (confidence: {:.2}), secured_party='{}' → '{}' (confidence: {:.2})",
+            merged_package.grantor_name.as_deref().unwrap_or("None"),
+            grantor_match.normalized_name,
+            grantor_match.confidence,
+            merged_package.secured_party_name.as_deref().unwrap_or("None"),
+            secured_party_match.normalized_name,
+            secured_party_match.confidence
+        );
+
+        // Extract and store individual collateral items as the main collateral records
+        let collateral_items = CollateralItemExtractor::extract_items(
+            &document_id.to_string(),
+            user_id,
+            &grantor_match.normalized_name,
+            &secured_party_match.normalized_name,
+            &merged_package,
+        );
+
+        if collateral_items.is_empty() {
+            warn!(
+                "No collateral items extracted for document {}. This may be expected for non-Security Agreement documents.",
+                document_id
+            );
+            return Ok(0);
+        }
+
+        info!(
+            "Storing {} individual collateral items in unified collateral table",
+            collateral_items.len()
+        );
+
+        let item_count = self
+            .store_collateral_items_as_main_records(
+                &collateral_items,
+                &merged_package,
+                &grantor_match,
+                &secured_party_match,
+                document_id,
+                user_id,
+            )
+            .await?;
+
+        info!(
+            "Successfully stored {} collateral items for document {}",
+            item_count, document_id
+        );
+
+        Ok(item_count)
+    }
+
+    /// Store individual collateral items as main collateral records
+    ///
+    /// Stores individual collateral items directly in the main collaterals table,
+    /// each with complete metadata for double pledge detection and analysis.
+    ///
+    /// # Arguments
+    /// * `collateral_items` - Vector of collateral items to store
+    /// * `original_package` - The original collateral package for reference
+    /// * `grantor_match` - Grantor entity matching result
+    /// * `secured_party_match` - Secured party entity matching result
+    /// * `document_id` - Source document ID
+    /// * `user_id` - User ID
+    ///
+    /// # Returns
+    /// Number of collateral items stored
+    pub async fn store_collateral_items_as_main_records(
+        &self,
+        collateral_items: &[CollateralItem],
+        original_package: &CollateralPackage,
+        grantor_match: &EntityMatch,
+        secured_party_match: &EntityMatch,
+        document_id: &Uuid,
+        user_id: &str,
+    ) -> Result<usize, AppError> {
+        if collateral_items.is_empty() {
+            return Ok(0);
+        }
+
+        info!(
+            "Storing {} collateral items as main records in collateral table",
+            collateral_items.len()
+        );
+
+        let now = Utc::now();
+
+        // Batch insert all items as main collateral records
+        for item in collateral_items {
+            // Serialize the original package for reference
+            let package_json = serde_json::to_string(original_package).unwrap_or_else(|e| {
+                error!("Failed to serialize collateral package: {}", e);
+                "{}".to_string()
+            });
+
+            // Create record with item data + all metadata from original collateral record
+            let record = serde_json::json!({
+                // Core item data
+                "name": item.name,
+                "type": item.r#type,
+                "description": item.description,
+                "address": item.address,
+
+                // Document and user context
+                "document_id": document_id.to_string(),
+                "user_id": user_id,
+
+                // Entity information
+                "grantor_name": original_package.grantor_name,
+                "secured_party_name": original_package.secured_party_name,
+                "normalized_grantor": grantor_match.normalized_name,
+                "normalized_secured_party": secured_party_match.normalized_name,
+                "match_confidence_score": (grantor_match.confidence + secured_party_match.confidence) / 2.0,
+                "match_method": format!("{}/{}", grantor_match.match_method, secured_party_match.match_method),
+
+                // Collateral flags (computed from original package)
+                "has_pledged_securities": original_package.pledged_securities.is_some(),
+                "has_article_9_collateral": true, // Always present in schema
+                "has_real_property": original_package.real_property_collateral.is_some(),
+                "perfection_required": original_package.perfection_requirements.ucc_filing_required,
+
+                // Reference to original package (for backward compatibility)
+                "collateral_package": package_json,
+
+                // Metadata
+                "extraction_result_index": 0, // Individual items from merged package
+                "created_at": now.to_rfc3339(),
+                "updated_at": now.to_rfc3339(),
+
+                // Additional metadata from item
+                "metadata": item.metadata
+            });
+
+            let collateral_id = Uuid::new_v4();
+
+            self.db
+                .query("CREATE type::thing('collaterals', $id) CONTENT $record")
+                .bind(("id", collateral_id.to_string()))
+                .bind(("record", record))
+                .await
+                .map_err(|e| {
+                    error!("Failed to store collateral item {}: {}", collateral_id, e);
+                    AppError::InternalError(format!("Collateral item storage failed: {}", e))
+                })?;
+        }
+
+        info!(
+            "Successfully stored {} collateral items as main records",
+            collateral_items.len()
+        );
+
+        Ok(collateral_items.len())
+    }
+
+    /// Query collateral items from unified collateral table with filtering
+    ///
+    /// Now queries the main collaterals table which stores individual items
+    /// with complete metadata for double pledge detection.
+    ///
+    /// # Arguments
+    /// * `query` - CollateralItemQuery with filters
+    ///
+    /// # Returns
+    /// Tuple of (collateral item records, total count)
+    pub async fn query_collateral_items_from_table(
+        &self,
+        query: &crate::models::collateral_item::CollateralItemQuery,
+    ) -> Result<(Vec<CollateralItem>, usize), AppError> {
+        info!(
+            "Querying collateral items from unified collateral table with filters: {:?}",
+            query
+        );
+
+        // Build the query with filters - now using main collaterals table
+        let mut sql = "SELECT * FROM collaterals".to_string();
+        let mut conditions = Vec::new();
+
+        if let Some(doc_id) = &query.document_id {
+            conditions.push(format!("document_id = '{}'", doc_id));
+        }
+
+        if let Some(grantor) = &query.grantor_name {
+            conditions.push(format!("grantor_name ~ '{}'", grantor));
+        }
+
+        if let Some(secured_party) = &query.secured_party_name {
+            conditions.push(format!("secured_party_name ~ '{}'", secured_party));
+        }
+
+        if let Some(item_type) = &query.r#type {
+            conditions.push(format!("type = '{}'", item_type));
+        }
+
+        if let Some(search) = &query.search {
+            conditions.push(format!(
+                "(name ~ '{}') OR (description ~ '{}')",
+                search, search
+            ));
+        }
+
+        if !conditions.is_empty() {
+            sql.push_str(" WHERE ");
+            sql.push_str(&conditions.join(" AND "));
+        }
+
+        sql.push_str(" ORDER BY created_at DESC");
+
+        // Add pagination
+        if query.limit > 0 {
+            sql.push_str(&format!(" LIMIT {}", query.limit));
+        }
+
+        if query.offset > 0 {
+            sql.push_str(&format!(" START {}", query.offset));
+        }
+
+        debug!("Executing unified collateral items query: {}", sql);
+
+        let mut result = self.db.query(&sql).await.map_err(|e| {
+            error!("Failed to query unified collateral table: {}", e);
+            AppError::InternalError(format!("Collateral items query failed: {}", e))
+        })?;
+
+        // Parse results into CollateralItem format
+        let raw_records: Vec<serde_json::Value> = result.take(0).map_err(|e| {
+            error!("Failed to take collateral records from result: {}", e);
+            AppError::InternalError(format!("Failed to extract collateral records: {}", e))
+        })?;
+
+        let mut items = Vec::new();
+        for record in raw_records {
+            // Convert the record to CollateralItem format
+            if let Ok(item) = serde_json::from_value::<CollateralItem>(record.clone()) {
+                items.push(item);
+            } else {
+                // Handle records that might not have all CollateralItem fields
+                // (backward compatibility with old package records)
+                warn!("Skipping record that doesn't match CollateralItem format");
+            }
+        }
+
+        // Get total count for pagination
+        let count_sql = if !conditions.is_empty() {
+            format!(
+                "SELECT count() FROM collaterals WHERE {}",
+                conditions.join(" AND ")
+            )
+        } else {
+            "SELECT count() FROM collaterals".to_string()
+        };
+
+        let mut count_result = self.db.query(&count_sql).await.map_err(|e| {
+            error!("Failed to get collateral items count: {}", e);
+            AppError::InternalError(format!("Collateral items count failed: {}", e))
+        })?;
+
+        let total: Option<usize> = count_result.take(0).map_err(|e| {
+            error!("Failed to take collateral items count: {}", e);
+            AppError::InternalError(format!("Failed to extract count: {}", e))
+        })?;
+
+        let total_count = total.unwrap_or(0);
+
+        debug!(
+            "Retrieved {} collateral items (total: {}) with filters",
+            items.len(),
+            total_count
+        );
+
+        Ok((items, total_count))
+    }
+
+    /// Query collaterals from unified table with filtering
+    ///
+    /// Now returns individual collateral items (not packages) from the unified collaterals table.
+    /// Supports filtering by document_id, grantor_name, secured_party_name,
+    /// collateral type flags, and full-text search.
+    ///
+    /// # Arguments
+    /// * `query` - CollateralQuery with filters
+    ///
+    /// # Returns
+    /// Tuple of (collateral item records as JSON, total count)
+    pub async fn query_collaterals_from_table(
+        &self,
+        query: &CollateralQuery,
+    ) -> Result<(Vec<serde_json::Value>, usize), AppError> {
+        info!(
+            "Querying collaterals from dedicated table with filters: {:?}",
+            query
+        );
+
+        // Query the unified collaterals table for individual items
+        debug!("Querying unified collaterals table for individual items");
+
+        // Build the query with filters
+        let mut sql = "SELECT * FROM collaterals".to_string();
+        let mut conditions = Vec::new();
+
+        if let Some(doc_id) = &query.document_id {
+            conditions.push(format!("document_id = '{}'", doc_id));
+        }
+
+        if let Some(grantor) = &query.grantor_name {
+            conditions.push(format!("grantor_name ~ '{}'", grantor));
+        }
+
+        if let Some(secured_party) = &query.secured_party_name {
+            conditions.push(format!("secured_party_name ~ '{}'", secured_party));
+        }
+
+        if let Some(has_pledged) = query.has_pledged_securities {
+            conditions.push(format!("has_pledged_securities = {}", has_pledged));
+        }
+
+        if let Some(has_article_9) = query.has_article_9 {
+            conditions.push(format!("has_article_9_collateral = {}", has_article_9));
+        }
+
+        if let Some(has_real_property) = query.has_real_property {
+            conditions.push(format!("has_real_property = {}", has_real_property));
+        }
+
+        if let Some(search) = &query.search {
+            conditions.push(format!("(name ~ '{}') OR (description ~ '{}') OR (grantor_name ~ '{}') OR (secured_party_name ~ '{}')", search, search, search, search));
+        }
+
+        if !conditions.is_empty() {
+            sql.push_str(" WHERE ");
+            sql.push_str(&conditions.join(" AND "));
+        }
+
+        sql.push_str(" ORDER BY created_at DESC");
+
+        // Add pagination
+        if query.limit > 0 {
+            sql.push_str(&format!(" LIMIT {}", query.limit));
+        }
+
+        if query.offset > 0 {
+            sql.push_str(&format!(" START {}", query.offset));
+        }
+
+        debug!("Executing unified collaterals query: {}", sql);
+
+        let mut result = self.db.query(&sql).await.map_err(|e| {
+            error!("Failed to query unified collaterals table: {}", e);
+            AppError::InternalError(format!("Collateral query failed: {}", e))
+        })?;
+
+        // Get the raw records
+        let raw_records: Vec<serde_json::Value> = result.take(0).map_err(|e| {
+            error!("Failed to take collateral records from result: {}", e);
+            AppError::InternalError(format!("Failed to extract collateral records: {}", e))
+        })?;
+
+        debug!(
+            "Retrieved {} collateral items from database",
+            raw_records.len()
+        );
+
+        // Get total count for pagination
+        let count_sql = if !conditions.is_empty() {
+            format!(
+                "SELECT count() FROM collaterals WHERE {}",
+                conditions.join(" AND ")
+            )
+        } else {
+            "SELECT count() FROM collaterals".to_string()
+        };
+
+        let mut count_result = self.db.query(&count_sql).await.map_err(|e| {
+            error!("Failed to get collateral count: {}", e);
+            AppError::InternalError(format!("Collateral count failed: {}", e))
+        })?;
+
+        let total: Option<usize> = count_result.take(0).map_err(|e| {
+            error!("Failed to take collateral count: {}", e);
+            AppError::InternalError(format!("Failed to extract count: {}", e))
+        })?;
+
+        let total_count = total.unwrap_or(0);
+
+        debug!(
+            "Returning {} collateral items (total: {}) with filters",
+            raw_records.len(),
+            total_count
+        );
+
+        Ok((raw_records, total_count))
+    }
+
+    /// Initialize collateral table indexes for efficient querying
+    pub async fn initialize_collateral_indexes(&self) -> Result<(), AppError> {
+        info!("Creating indexes for collaterals table");
+
+        // Index on document_id for per-document queries
+        self.db
+            .query("DEFINE INDEX IF NOT EXISTS collateral_document_idx ON TABLE collaterals FIELDS document_id")
+            .await
+            .map_err(|e| {
+                error!("Failed to create collateral_document_idx: {}", e);
+                AppError::InternalError(format!("Index creation failed: {}", e))
+            })?;
+
+        // Index on user_id for multi-tenant filtering
+        self.db
+            .query("DEFINE INDEX IF NOT EXISTS collateral_user_idx ON TABLE collaterals FIELDS user_id")
+            .await
+            .map_err(|e| {
+                error!("Failed to create collateral_user_idx: {}", e);
+                AppError::InternalError(format!("Index creation failed: {}", e))
+            })?;
+
+        // Index on normalized_grantor for entity matching queries
+        self.db
+            .query("DEFINE INDEX IF NOT EXISTS collateral_grantor_idx ON TABLE collaterals FIELDS normalized_grantor")
+            .await
+            .map_err(|e| {
+                error!("Failed to create collateral_grantor_idx: {}", e);
+                AppError::InternalError(format!("Index creation failed: {}", e))
+            })?;
+
+        // Index on normalized_secured_party for entity matching queries
+        self.db
+            .query("DEFINE INDEX IF NOT EXISTS collateral_secured_party_idx ON TABLE collaterals FIELDS normalized_secured_party")
+            .await
+            .map_err(|e| {
+                error!("Failed to create collateral_secured_party_idx: {}", e);
+                AppError::InternalError(format!("Index creation failed: {}", e))
+            })?;
+
+        info!("Successfully created collateral table indexes");
+        Ok(())
     }
 }
