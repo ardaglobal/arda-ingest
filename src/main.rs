@@ -219,7 +219,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // - Embeddings: Cloudflare AI Gateway + DeepInfra
     // Note: Keeping modal_heartbeat code for backward compatibility if needed
     let modal_heartbeat = ModalHeartbeatService::new(config.modal.clone());
-    info!("Modal heartbeat service initialized (legacy - services migrated to Cloudflare/NuExtract)");
+    info!(
+        "Modal heartbeat service initialized (legacy - services migrated to Cloudflare/NuExtract)"
+    );
 
     // Initialize cleanup service
     let cleanup_config = CleanupConfig::from_env();

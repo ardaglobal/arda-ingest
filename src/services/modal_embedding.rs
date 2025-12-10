@@ -75,8 +75,14 @@ impl ModalEmbeddingClient {
             .client
             .post(&self.embedding_endpoint)
             .header("Content-Type", "application/json")
-            .header("Authorization", format!("Bearer {}", self.deepinfra_api_key))
-            .header("cf-aig-authorization", format!("Bearer {}", self.gateway_token))
+            .header(
+                "Authorization",
+                format!("Bearer {}", self.deepinfra_api_key),
+            )
+            .header(
+                "cf-aig-authorization",
+                format!("Bearer {}", self.gateway_token),
+            )
             .json(&request_payload)
             .send()
             .await
@@ -89,7 +95,10 @@ impl ModalEmbeddingClient {
             })?;
 
         let status = response.status();
-        debug!("Received response from Gateway embedding: status={}", status);
+        debug!(
+            "Received response from Gateway embedding: status={}",
+            status
+        );
 
         // Check for cache hit header
         if let Some(cache_status) = response.headers().get("cf-aig-cache-status") {
@@ -112,20 +121,22 @@ impl ModalEmbeddingClient {
                 debug!("{}", "=".repeat(80));
 
                 // Parse OpenAI-compatible response
-                let embedding_response: OpenAIEmbeddingResponse = serde_json::from_str(&response_text).map_err(|e| {
-                    error!("Failed to parse embedding response: {}", e);
-                    error!("Response text was: {}", response_text);
-                    AppError::ExternalApiError(format!(
-                        "Failed to parse Gateway embedding response: {}",
-                        e
-                    ))
-                })?;
+                let embedding_response: OpenAIEmbeddingResponse =
+                    serde_json::from_str(&response_text).map_err(|e| {
+                        error!("Failed to parse embedding response: {}", e);
+                        error!("Response text was: {}", response_text);
+                        AppError::ExternalApiError(format!(
+                            "Failed to parse Gateway embedding response: {}",
+                            e
+                        ))
+                    })?;
 
                 // Get the first embedding from data array
-                let embedding_data = embedding_response.data.into_iter().next().ok_or_else(|| {
-                    error!("Empty data array in response");
-                    AppError::ExternalApiError("Empty data array".to_string())
-                })?;
+                let embedding_data =
+                    embedding_response.data.into_iter().next().ok_or_else(|| {
+                        error!("Empty data array in response");
+                        AppError::ExternalApiError("Empty data array".to_string())
+                    })?;
 
                 let embedding = embedding_data.embedding;
 
@@ -144,8 +155,10 @@ impl ModalEmbeddingClient {
                 );
 
                 if let Some(usage) = embedding_response.usage {
-                    debug!("Token usage: {} prompt tokens, {} total tokens",
-                        usage.prompt_tokens, usage.total_tokens);
+                    debug!(
+                        "Token usage: {} prompt tokens, {} total tokens",
+                        usage.prompt_tokens, usage.total_tokens
+                    );
                 }
 
                 Ok(embedding)
@@ -201,7 +214,10 @@ impl ModalEmbeddingClient {
         chunks: Vec<String>,
     ) -> Result<BatchEmbeddingResult, AppError> {
         let total_chunks = chunks.len();
-        info!("Batch embedding {} chunks for document {}", total_chunks, document_id);
+        info!(
+            "Batch embedding {} chunks for document {}",
+            total_chunks, document_id
+        );
 
         if chunks.is_empty() {
             return Ok(BatchEmbeddingResult {
@@ -378,7 +394,10 @@ impl ModalEmbeddingClient {
             }
             _ => {
                 let error_text = response.text().await.unwrap_or_default();
-                error!("Batch embedding failed with status {}: {}", status, error_text);
+                error!(
+                    "Batch embedding failed with status {}: {}",
+                    status, error_text
+                );
                 Err(AppError::ExternalApiError(format!(
                     "Batch embedding failed: {}",
                     error_text
@@ -386,7 +405,6 @@ impl ModalEmbeddingClient {
             }
         }
     }
-
 }
 
 #[cfg(test)]

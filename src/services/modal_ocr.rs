@@ -228,10 +228,10 @@ impl ModalOcrClient {
     /// Convert PDF bytes to a vector of base64-encoded PNG images (one per page)
     /// Uses pdf2image library (wraps pdftoppm) for PDF rasterization
     fn pdf_to_images(pdf_bytes: &[u8]) -> Result<Vec<String>, AppError> {
-        use pdf2image::{RenderOptionsBuilder, PDF};
         use image::ImageFormat;
-        use std::io::Cursor;
+        use pdf2image::{RenderOptionsBuilder, PDF};
         use std::fs;
+        use std::io::Cursor;
 
         info!("Converting PDF to images using pdf2image");
 
@@ -261,11 +261,13 @@ impl ModalOcrClient {
                 AppError::InternalError(format!("Failed to configure PDF rendering: {}", e))
             })?;
 
-        let pages = pdf.render(pdf2image::Pages::All, render_options).map_err(|e| {
-            error!("Failed to render PDF pages: {}", e);
-            fs::remove_file(&temp_pdf).ok();
-            AppError::InternalError(format!("Failed to render PDF: {}", e))
-        })?;
+        let pages = pdf
+            .render(pdf2image::Pages::All, render_options)
+            .map_err(|e| {
+                error!("Failed to render PDF pages: {}", e);
+                fs::remove_file(&temp_pdf).ok();
+                AppError::InternalError(format!("Failed to render PDF: {}", e))
+            })?;
 
         // Clean up temp file
         fs::remove_file(&temp_pdf).ok();
@@ -315,11 +317,10 @@ impl ModalOcrClient {
         debug!("Waiting for global OCR request permit...");
 
         // Acquire global semaphore permit
-        let _permit = limiter.acquire().await
-            .map_err(|e| {
-                error!("Failed to acquire global OCR request limiter: {}", e);
-                AppError::InternalError(format!("Semaphore error: {}", e))
-            })?;
+        let _permit = limiter.acquire().await.map_err(|e| {
+            error!("Failed to acquire global OCR request limiter: {}", e);
+            AppError::InternalError(format!("Semaphore error: {}", e))
+        })?;
 
         debug!("Acquired permit, sending request to PaddleOCR-VL");
 
@@ -361,13 +362,10 @@ impl ModalOcrClient {
 
         match status {
             StatusCode::OK => {
-                let chat_response: ChatCompletionResponse = response
-                    .json()
-                    .await
-                    .map_err(|e| {
-                        error!("Failed to parse OCR response: {}", e);
-                        AppError::ExternalApiError(format!("Failed to parse response: {}", e))
-                    })?;
+                let chat_response: ChatCompletionResponse = response.json().await.map_err(|e| {
+                    error!("Failed to parse OCR response: {}", e);
+                    AppError::ExternalApiError(format!("Failed to parse response: {}", e))
+                })?;
 
                 if let Some(choice) = chat_response.choices.first() {
                     let text = &choice.message.content;
@@ -375,23 +373,33 @@ impl ModalOcrClient {
                     Ok(text.clone())
                 } else {
                     error!("No choices in OCR response");
-                    Err(AppError::ExternalApiError("No OCR result returned".to_string()))
+                    Err(AppError::ExternalApiError(
+                        "No OCR result returned".to_string(),
+                    ))
                 }
             }
             StatusCode::BAD_REQUEST => {
                 let error_text = response.text().await.unwrap_or_default();
                 error!("OCR bad request (400): {}", error_text);
-                Err(AppError::ValidationError(format!("Invalid OCR request: {}", error_text)))
+                Err(AppError::ValidationError(format!(
+                    "Invalid OCR request: {}",
+                    error_text
+                )))
             }
             StatusCode::UNAUTHORIZED => {
                 let error_text = response.text().await.unwrap_or_default();
                 error!("OCR unauthorized (401): {}", error_text);
-                Err(AppError::ExternalApiError("Unauthorized: Check API keys".to_string()))
+                Err(AppError::ExternalApiError(
+                    "Unauthorized: Check API keys".to_string(),
+                ))
             }
             _ => {
                 let error_text = response.text().await.unwrap_or_default();
                 error!("OCR request failed with status {}: {}", status, error_text);
-                Err(AppError::ExternalApiError(format!("OCR failed: {}", error_text)))
+                Err(AppError::ExternalApiError(format!(
+                    "OCR failed: {}",
+                    error_text
+                )))
             }
         }
     }
@@ -406,7 +414,8 @@ impl ModalOcrClient {
             &self.model,
             &self.global_request_limiter,
             image_base64,
-        ).await
+        )
+        .await
     }
 }
 
@@ -425,7 +434,9 @@ mod tests {
         };
 
         let client = ModalOcrClient::new(config);
-        assert_eq!(client.model, "custom-deepinfra/PaddlePaddle/PaddleOCR-VL-0.9B");
+        assert_eq!(
+            client.model,
+            "custom-deepinfra/PaddlePaddle/PaddleOCR-VL-0.9B"
+        );
     }
 }
-

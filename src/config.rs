@@ -154,22 +154,19 @@ impl Config {
                     .expect("DEEPINFRA_API_KEY must be set"),
                 account_id: env::var("CLOUDFLARE_ACCOUNT_ID")
                     .unwrap_or_else(|_| "2de868ad9edb1b11250bc516705e1639".to_string()),
-                gateway_id: env::var("CLOUDFLARE_GATEWAY_ID")
-                    .unwrap_or_else(|_| "aig".to_string()),
+                gateway_id: env::var("CLOUDFLARE_GATEWAY_ID").unwrap_or_else(|_| "aig".to_string()),
                 embedding_model: env::var("EMBEDDING_MODEL")
                     .unwrap_or_else(|_| "Qwen/Qwen3-Embedding-8B".to_string()),
             },
             nuextract: NuExtractConfig {
-                api_key: env::var("NUEXTRACT_API_KEY")
-                    .expect("NUEXTRACT_API_KEY must be set"),
+                api_key: env::var("NUEXTRACT_API_KEY").expect("NUEXTRACT_API_KEY must be set"),
                 base_url: env::var("NUEXTRACT_BASE_URL")
                     .unwrap_or_else(|_| "https://nuextract.ai/api".to_string()),
                 project_id: env::var("NUEXTRACT_PROJECT_ID")
                     .expect("NUEXTRACT_PROJECT_ID must be set"),
             },
             openrouter: OpenRouterConfig {
-                api_key: env::var("OPENROUTER_API_KEY")
-                    .expect("OPENROUTER_API_KEY must be set"),
+                api_key: env::var("OPENROUTER_API_KEY").expect("OPENROUTER_API_KEY must be set"),
                 model: env::var("OPENROUTER_MODEL").ok(),
             },
             default_originator_id: env::var("DEFAULT_ORIGINATOR_ID")

@@ -39,7 +39,7 @@ impl OpenAIEmbeddingRequest {
         Self {
             model,
             input: Some(serde_json::Value::Array(
-                texts.into_iter().map(serde_json::Value::String).collect()
+                texts.into_iter().map(serde_json::Value::String).collect(),
             )),
             encoding_format: Some("float".to_string()),
         }
