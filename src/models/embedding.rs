@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 
 /// Request payload for embedding endpoint (Modal format)
 #[derive(Debug, Serialize, Clone)]
+#[allow(dead_code)]
 pub struct EmbeddingRequest {
     /// Texts to generate embeddings for (array expected by API)
     pub texts: Vec<String>,
@@ -12,6 +13,7 @@ pub struct EmbeddingRequest {
 #[derive(Debug, Serialize, Clone)]
 pub struct OpenAIEmbeddingRequest {
     /// Model to use for embeddings
+    #[allow(dead_code)]
     pub model: String,
 
     /// Text input(s) to generate embeddings for
@@ -35,6 +37,7 @@ impl OpenAIEmbeddingRequest {
     }
 
     /// Create request for batch texts
+    #[allow(dead_code)]
     pub fn batch(model: String, texts: Vec<String>) -> Self {
         Self {
             model,
@@ -58,11 +61,13 @@ pub struct EmbeddingResult {
 
     /// Dimensions of the embedding
     #[serde(default)]
+    #[allow(dead_code)]
     pub dimensions: Option<usize>,
 }
 
 /// Response from embedding endpoint
 #[derive(Debug, Deserialize, Clone)]
+#[allow(dead_code)]
 pub struct EmbeddingResponse {
     /// Array of embedding results
     #[serde(default)]
@@ -78,10 +83,12 @@ pub struct EmbeddingResponse {
 
     /// Batch size
     #[serde(default)]
+    #[allow(dead_code)]
     pub batch_size: Option<usize>,
 
     /// Success flag (derived from presence of results)
     #[serde(default = "default_true")]
+    #[allow(dead_code)]
     pub success: bool,
 
     /// Error message if request failed
@@ -97,9 +104,11 @@ fn default_true() -> bool {
 #[derive(Debug, Deserialize, Clone)]
 pub struct OpenAIEmbeddingData {
     /// Object type ("embedding")
+    #[allow(dead_code)]
     pub object: String,
 
     /// Index in the list
+    #[allow(dead_code)]
     pub index: usize,
 
     /// The embedding vector
@@ -120,12 +129,14 @@ pub struct OpenAIEmbeddingUsage {
 #[derive(Debug, Deserialize, Clone)]
 pub struct OpenAIEmbeddingResponse {
     /// Object type ("list")
+    #[allow(dead_code)]
     pub object: String,
 
     /// Array of embedding data
     pub data: Vec<OpenAIEmbeddingData>,
 
     /// Model used
+    #[allow(dead_code)]
     pub model: String,
 
     /// Token usage information
@@ -142,6 +153,7 @@ pub struct BatchEmbeddingRequest {
 
 /// Batch embedding response
 #[derive(Debug, Deserialize, Clone)]
+#[allow(dead_code)]
 pub struct BatchEmbeddingResponse {
     /// List of embedding results
     #[serde(default)]
@@ -157,10 +169,12 @@ pub struct BatchEmbeddingResponse {
 
     /// Batch size
     #[serde(default)]
+    #[allow(dead_code)]
     pub batch_size: Option<usize>,
 
     /// Success flag
     #[serde(default = "default_true")]
+    #[allow(dead_code)]
     pub success: bool,
 
     /// Error message if success=false
@@ -254,14 +268,17 @@ pub struct BatchEmbeddingResult {
     pub successful: usize,
 
     /// Number of failed embeddings
+    #[allow(dead_code)]
     pub failed: usize,
 
     /// Total processing time in milliseconds
+    #[allow(dead_code)]
     pub processing_time_ms: f64,
 }
 
 impl BatchEmbeddingResult {
     /// Check if all chunks were successfully embedded
+    #[allow(dead_code)]
     pub fn is_complete(&self) -> bool {
         self.failed == 0 && self.successful == self.total_chunks
     }

@@ -10,9 +10,13 @@ use tracing::{debug, info, warn};
 /// which can take significant time to warm up.
 #[derive(Clone)]
 pub struct ModalHeartbeatService {
+    #[allow(dead_code)]
     client: Client,
+    #[allow(dead_code)]
     ocr_health_endpoint: String,
+    #[allow(dead_code)]
     extract_health_endpoint: String,
+    #[allow(dead_code)]
     embedding_health_endpoint: String,
 }
 
@@ -36,6 +40,7 @@ impl ModalHeartbeatService {
     ///
     /// This runs indefinitely, sending heartbeat requests every 10 seconds
     /// to all Modal endpoints. Should be spawned as a background task.
+    #[allow(dead_code)]
     pub async fn start_heartbeat_loop(self) {
         info!("Starting Modal heartbeat service (10 second interval)");
 
@@ -58,6 +63,7 @@ impl ModalHeartbeatService {
     }
 
     /// Send a single heartbeat request to an endpoint
+    #[allow(dead_code)]
     async fn send_heartbeat(&self, endpoint_name: &str, url: &str) {
         debug!("Heartbeat -> {} ({})", endpoint_name, url);
 
@@ -81,6 +87,7 @@ impl ModalHeartbeatService {
     }
 
     /// Perform initial warmup by sending heartbeat to all endpoints once
+    #[allow(dead_code)]
     pub async fn warmup(&self) {
         info!("Performing initial Modal endpoint warmup");
 

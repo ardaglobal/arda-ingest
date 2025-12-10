@@ -119,6 +119,7 @@ impl ModalExtractClient {
     ///
     /// # Returns
     /// ExtractionResult with structured data matching the template
+    #[allow(dead_code)]
     pub async fn extract(
         &self,
         text: &str,
@@ -410,6 +411,7 @@ impl ModalExtractClient {
     ///
     /// # Returns
     /// Vector of ExtractionResults, one per section
+    #[allow(dead_code)]
     pub async fn extract_batch(
         &self,
         sections: &[String],

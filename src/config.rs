@@ -5,12 +5,14 @@ pub struct Config {
     pub server: ServerConfig,
     pub s3: S3Config,
     pub arda_api: ArdaApiConfig,
+    #[allow(dead_code)]
     pub surrealdb: SurrealDbConfig,
     pub surrealdb_docs: SurrealDbConfig,
     pub modal: ModalConfig,
     pub cloudflare_gateway: CloudflareAIGatewayConfig,
     pub nuextract: NuExtractConfig,
     pub openrouter: OpenRouterConfig,
+    #[allow(dead_code)]
     pub default_originator_id: Option<uuid::Uuid>,
 }
 
@@ -31,8 +33,11 @@ pub struct SurrealDbConfig {
 
 #[derive(Debug, Clone)]
 pub struct ModalConfig {
+    #[allow(dead_code)]
     pub ocr_endpoint: String,
+    #[allow(dead_code)]
     pub extract_endpoint: String,
+    #[allow(dead_code)]
     pub embedding_endpoint: String,
     pub ocr_health_endpoint: String,
     pub extract_health_endpoint: String,
