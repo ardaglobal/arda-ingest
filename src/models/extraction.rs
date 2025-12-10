@@ -244,26 +244,64 @@ impl ExtractionTemplate {
     /// document type is Generic or unrecognized.
     pub fn for_document_type(doc_type: DocumentType) -> Value {
         match doc_type {
-            DocumentType::CreditAgreement => Self::credit_agreement_template(),
+            DocumentType::CreditAgreement => {
+                // Merge credit agreement template with collateral extraction
+                let mut template = Self::credit_agreement_template();
+                let collateral_template = Self::collateral_extraction_template();
+
+                if let (Some(main_obj), Some(collateral_obj)) = (template.as_object_mut(), collateral_template.as_object()) {
+                    // Merge collateral_package into the template
+                    for (k, v) in collateral_obj {
+                        main_obj.insert(k.clone(), v.clone());
+                    }
+                }
+                template
+            },
             DocumentType::FeeLetter => Self::fee_letter_template(),
-            DocumentType::SecurityAgreement => Self::security_agreement_template(),
+            DocumentType::SecurityAgreement => {
+                // Security agreements use collateral extraction template
+                Self::collateral_extraction_template()
+            },
             DocumentType::Guaranty => Self::guaranty_template(),
             DocumentType::Assignment => Self::assignment_template(),
             DocumentType::Participation => Self::participation_template(),
             DocumentType::LegalOpinion => Self::legal_opinion_template(),
             DocumentType::Generic => {
                 let mut template = serde_json::to_value(Self::default_template()).unwrap();
-                // Add covenant extraction guidance for Generic template
-                if let Some(obj) = template.as_object_mut() {
-                    obj.insert("_context".to_string(), json!(
+                let collateral_template = Self::collateral_extraction_template();
+
+                // Merge covenant AND collateral extraction guidance for Generic template
+                if let (Some(template_obj), Some(collateral_obj)) = (template.as_object_mut(), collateral_template.as_object()) {
+                    // Get the collateral context from the collateral template
+                    let collateral_context = collateral_obj.get("_context")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("");
+
+                    // Combine covenant and collateral contexts
+                    let combined_context = format!(
                         "Extract structured data. For COVENANTS: Extract ONLY actual covenant obligations/restrictions with consequences, NOT definitions.
 
 Look for covenant types: Financial (ratios/thresholds), Reporting (delivery requirements), Affirmative (must-do actions), Negative (prohibitions), Operational (collateral rules), Consent (approval requirements), Performance (metrics).
 
 For each covenant: extract complete definition text, specific subtype (e.g., 'Leverage Ratio', 'Restricted Payments'), test frequency, requirements with thresholds, and actions_on_breach.
 
-Skip: definitions ('means', 'defined as'), tax forms, items without consequences/actions_on_breach."
-                    ));
+Skip: definitions ('means', 'defined as'), tax forms, items without consequences/actions_on_breach.
+
+---
+
+{}",
+                        collateral_context
+                    );
+
+                    // Set the combined context
+                    template_obj.insert("_context".to_string(), json!(combined_context));
+
+                    // Merge collateral_package schema into template
+                    for (k, v) in collateral_obj {
+                        if k != "_context" { // Context already merged above
+                            template_obj.insert(k.clone(), v.clone());
+                        }
+                    }
                 }
                 template
             }
@@ -565,6 +603,412 @@ Now extract from the document below following these exact patterns:",
             "ltv_ratio": "Loan-to-value ratio as percentage (e.g., '75%', '0.75')",
             "dscr": "Debt service coverage ratio (e.g., '1.25', '1.25x')",
             "credit_score": "Credit score if mentioned (300-850 range)"
+        })
+    }
+
+    /// Collateral extraction template for Security Agreements and Credit Agreements
+    ///
+    /// Comprehensive template for extracting collateral information including:
+    /// - Pledged securities (equity and debt)
+    /// - Article 9 UCC collateral categories
+    /// - Perfection requirements
+    /// - Borrowing base metrics
+    /// - Exclusions and restrictions
+    pub fn collateral_extraction_template() -> Value {
+        json!({
+            "_context": "Extract comprehensive collateral information from Security Agreement or Credit Agreement.
+
+## CRITICAL EXTRACTION RULES
+
+1. DOCUMENT TYPES: Extract from BOTH Security Agreements AND Credit Agreements
+2. LOOK FOR PRIMARY COLLATERAL SECTIONS (exact or case-insensitive match):
+   - 'Pledge of Securities', 'Article II', 'ARTICLE II', 'Pledge'
+   - 'Security Interest', 'Grant of Security Interest', 'Grant of Lien'
+   - 'Article III', 'ARTICLE III', 'Security Interests in Personal Property'
+   - 'Article 9 Collateral', 'Collateral', 'Pledged Collateral'
+   - 'Schedule 5', 'Schedule 6', 'Schedule 8' (supporting schedules)
+   - 'Perfection Certificate', 'Permitted Liens'
+   - 'Collateral and Guaranty Requirements', 'Excluded Assets'
+3. EXTRACT ALL NESTED STRUCTURES - complete schema is required
+4. KEYWORDS THAT INDICATE COLLATERAL SECTIONS:
+   - Pledged Securities: 'Pledged Equity', 'stock certificates', 'equity interests', 'membership interests', 'certificated securities', 'promissory notes', 'debt securities', 'intercompany notes'
+   - UCC Categories: 'all Accounts', 'all Equipment', 'all Inventory', 'all Intellectual Property', 'all General Intangibles', 'all Investment Property', 'all Proceeds'
+   - Cash: 'Cash Collateral', 'deposit accounts', 'lockbox', 'control agreement', 'cash dominion'
+   - Real Property: 'real property', 'Material Real Property', 'mortgage', 'deed of trust'
+5. DO NOT EXTRACT covenant exceptions or permitted transaction clauses as collateral
+
+## ENTITY IDENTIFICATION (HIGHEST PRIORITY)
+
+**Grantor**: The party granting the security interest (usually the Borrower/Pledgor)
+- Look in: Signature blocks, preamble, 'GRANTOR:' headers
+- Common patterns:
+  - 'XPEL, Inc., as Borrower and Grantor'
+  - 'Dunkin' Donuts Franchising LLC (\"Grantor\")'
+  - Party signing as 'BORROWER' or 'PLEDGOR'
+- Extract exact legal entity name
+
+**Secured Party**: The party receiving the security interest (Administrative Agent/Lender)
+- Look in: Signature blocks, preamble, 'SECURED PARTY:' headers
+- Common patterns:
+  - 'JPMorgan Chase Bank, N.A., as Administrative Agent'
+  - 'Regions Bank, as Collateral Agent'
+  - 'Wells Fargo Bank, National Association, as Administrative Agent'
+- Extract full name INCLUDING bank designation (N.A., National Association, etc.)
+
+## PLEDGED SECURITIES (Article II or Schedules 5/6)
+
+**Pledged Equity**: Stock certificates, LLC interests, partnership interests
+- Look for sections: 'Pledge of Stock', 'Equity Interests', 'Schedule 5'
+- For EACH pledged equity item, extract:
+  - issuer_name: Company whose equity is pledged
+  - equity_type: 'common stock' / 'preferred stock' / 'LLC membership interest' / 'partnership interest'
+  - percentage_pledged: Percentage or amount pledged (0-100)
+  - certificate_numbers: Stock certificate numbers if listed
+  - par_value: Par value if stated
+  - schedule_reference: 'Schedule 5 to Perfection Certificate', 'Schedule A', etc.
+
+**Pledged Debt**: Promissory notes, intercompany debt
+- Look for sections: 'Pledge of Notes', 'Debt Instruments', 'Schedule 6'
+- For EACH pledged debt item, extract:
+  - obligor_name: Entity that owes the debt
+  - principal_amount: Outstanding principal amount
+  - instrument_type: 'promissory note' / 'intercompany note' / 'bond' / 'debenture'
+  - maturity_date: When debt matures
+  - intercompany_flag: true if debt is between affiliated entities
+  - schedule_reference: Schedule where debt is listed
+
+## ARTICLE 9 UCC COLLATERAL (Critical for Double-Pledge Detection)
+
+**IMPORTANT**: Extract ONLY from sections that GRANT security interests, NOT from covenant exception clauses.
+- CORRECT: 'The Grantor hereby grants a security interest in: (i) all Accounts; (ii) all Equipment...'
+- INCORRECT: 'permitted so long as proceeds of capital contributions...' (this is a covenant exception, NOT collateral)
+
+Look for GRANT LANGUAGE followed by ENUMERATED LISTS with these EXACT patterns:
+- '(i) all Accounts' or '(a) Accounts' or '(1) Accounts'
+- '(ii) all Chattel Paper'
+- '(iii) all Documents'
+- '(iv) all Equipment'
+- '(v) all General Intangibles'
+- '(vi) all Goods'
+- '(vii) all Instruments'
+- '(viii) all Inventory'
+- '(ix) all Investment Property'
+- '(x) all books and records'
+- '(xi) all Fixtures'
+- '(xii) all letter-of-credit rights' or 'Letter of Credit Rights'
+- '(xiii) all Intellectual Property' or 'Patents, Trademarks, Copyrights'
+- '(xiv) all Commercial Tort Claims'
+- '(xv) all Proceeds and products of any and all of the foregoing'
+
+**Grant language indicators**: 'hereby grants', 'hereby pledges', 'grants a security interest in', 'pledges and assigns', 'security interest in the following', 'collateral shall consist of'
+
+**NOT COLLATERAL** (skip these):
+- Covenant exceptions: 'permitted so long as', 'except for', 'other than'
+- Capital transaction descriptions: 'proceeds of equity issuances', 'capital contributions', 'Qualified Equity'
+- Permitted liens/indebtedness clauses: 'may incur', 'permitted indebtedness'
+- Definition sections without grant language
+
+For EACH category, extract:
+- included: true if category is mentioned, false otherwise
+- description: Exact text from document
+- eligibility_criteria: List of eligibility requirements (e.g., 'not more than 90 days past due', 'eligible under borrowing base')
+
+**INVENTORY** (special handling):
+- eligibility_criteria: Requirements for eligible inventory
+- eligible_locations: Permitted storage locations if specified
+- excluded_inventory: Types of inventory excluded (e.g., 'consigned inventory', 'goods in transit')
+
+**INTELLECTUAL PROPERTY** (detailed extraction):
+- patents.included: true if patents are included
+- patents.registration_required: true if must be registered
+- patents.specific_items: Patent numbers if enumerated (e.g., ['US12345678', 'US87654321'])
+- trademarks.included: true if trademarks included
+- trademarks.registration_required: true if must be registered
+- trademarks.specific_items: Trademark names/registration numbers
+- copyrights.included: true if copyrights included
+- copyrights.registration_required: true if must be registered
+- trade_secrets: true if mentioned
+- excluded_ip: List of excluded IP (e.g., 'intent-to-use trademark applications prior to filing')
+
+**DEPOSIT ACCOUNTS**:
+- included: true if deposit accounts are pledged
+- control_agreements_required: true if control agreements must be executed
+- excluded_accounts: Accounts excluded (e.g., 'payroll accounts', 'tax withholding accounts', 'zero balance accounts')
+
+**COMMERCIAL TORT CLAIMS**:
+- included: true if mentioned
+- specific_claims: List specific claims if enumerated
+
+## CASH COLLATERAL
+
+Look for: 'Cash Collateral', 'Lockbox', 'Blocked Account', 'Cash Dominion'
+Extract:
+- included: true if cash collateral provisions exist
+- cash_dominion_required: true if cash dominion event triggers control
+- lockbox_required: true if lockbox required
+- minimum_amount: Minimum cash collateral amount if specified
+
+## EXCLUDED ASSETS (Critical for Accuracy)
+
+Look for patterns:
+- 'shall not include'
+- 'excluding'
+- 'other than'
+- 'Excluded Assets'
+- 'provided that the security interest shall not extend to'
+
+For EACH exclusion, extract:
+- asset_type: Type of excluded asset
+- exclusion_reason: Why it's excluded
+- description: Full description from document
+
+Common exclusions:
+- Intent-to-use trademark applications
+- Licensed IP from third parties
+- Payroll/tax deposit accounts
+- Equipment subject to purchase money liens
+- Margin stock
+- Letter of credit rights if perfection requires consent
+
+## PERFECTION REQUIREMENTS
+
+**UCC Filings**:
+- ucc_filing_required: true if UCC financing statements required
+- ucc_filing_jurisdictions: States where filings must be made
+  Look for: 'State of incorporation', 'jurisdiction of organization', state names in perfection section
+  Common: New York, Delaware, Texas, California
+
+**Control Agreements**:
+- control_agreements_required: true for deposit accounts/securities accounts
+
+**Possession**:
+- possession_required: true if certificated securities require delivery
+
+**IP Recordation**:
+- uspto_filing_required: true if patents/trademarks must be recorded with USPTO
+- copyright_office_filing_required: true if copyrights must be recorded
+
+## BORROWING BASE (If Applicable)
+
+Look for: 'Borrowing Base', 'Eligible Accounts', 'Eligible Inventory', 'Advance Rate'
+
+Extract:
+- borrowing_base_applicable: true if borrowing base formula exists
+- advance_rates.eligible_accounts: Percentage advance rate (0-100)
+- advance_rates.eligible_inventory: Percentage advance rate
+- advance_rates.equipment: Percentage advance rate if applicable
+- concentration_limits: List of limits
+  - limit_type: 'single obligor' / 'industry' / 'geographic'
+  - maximum_percentage: Max percentage allowed
+
+## CROSS-COLLATERALIZATION
+
+Extract:
+- applies_to_multiple_facilities: true if collateral secures multiple credit facilities
+- secured_obligations_description: Description of what obligations are secured
+
+## ENFORCEMENT & RELEASE
+
+**Enforcement Rights**:
+- foreclosure_rights: true if secured party can foreclose
+- self_help_repossession: true if allowed without judicial process
+- notification_required: true if borrower notification required before sale
+- commercially_reasonable_disposition: true if required
+
+**Release Conditions**:
+- automatic_release_on_asset_sale: true if collateral auto-releases upon permitted sale
+- permitted_asset_dispositions_threshold: Dollar threshold for permitted sales
+- release_on_full_repayment: true if collateral releases upon loan repayment
+
+## EXTRACTION OUTPUT FORMAT
+
+Return collateral_package as a JSON object with ALL fields from the schema.
+Use null for optional fields that are not found.
+Use empty arrays [] for missing list fields.
+Use false for boolean fields when provision is not mentioned.
+
+Extract ALL sections of the document that mention collateral, security interests, pledges, or UCC categories.
+
+## CRITICAL DISAMBIGUATION: 'Proceeds' in Collateral vs Covenant Contexts
+
+**COLLATERAL PROCEEDS** (extract this):
+- Context: Appears at END of UCC collateral lists
+- Pattern: '(xv) all proceeds and products of any and all of the foregoing Collateral'
+- Meaning: Money/property received from selling, licensing, or disposing of the pledged collateral
+- Section: Article III, Security Interest sections, enumerated UCC lists
+- Example: 'all Equipment, Inventory, Accounts, and all Proceeds thereof' ✓
+
+**COVENANT/TRANSACTION PROCEEDS** (DO NOT extract as collateral):
+- Context: Appears in permitted transaction sections, negative covenants, or exceptions
+- Pattern: 'proceeds of equity issuances', 'proceeds of Indebtedness', 'proceeds of capital contributions'
+- Meaning: Money received from corporate actions (issuing stock, taking on debt, receiving capital)
+- Section: Negative Covenants, Restricted Payments, Permitted Indebtedness sections
+- Example: 'permitted so long as from proceeds of Qualified Equity issuances' ✗
+
+**How to distinguish**:
+1. Check section header - is it a 'Security Interest' section or a 'Covenant' section?
+2. Look for grant language - 'hereby grants security interest in' vs 'permitted to incur'
+3. Check list context - last item in UCC enumeration vs middle of exception clause
+4. Look for 'of the foregoing' (collateral) vs 'of equity/indebtedness' (covenant)",
+
+            "collateral_package": {
+                "grantor_name": "",
+                "secured_party_name": "",
+                "agreement_date": null,
+                "governing_law_jurisdiction": "",
+
+                "pledged_securities": {
+                    "pledged_equity": [{
+                        "issuer_name": "",
+                        "equity_type": "",
+                        "percentage_pledged": null,
+                        "certificate_numbers": [],
+                        "par_value": null,
+                        "schedule_reference": null
+                    }],
+                    "pledged_debt": [{
+                        "obligor_name": "",
+                        "principal_amount": null,
+                        "instrument_type": "",
+                        "maturity_date": null,
+                        "intercompany_flag": false,
+                        "schedule_reference": null
+                    }]
+                },
+
+                "article_9_collateral": {
+                    "accounts": {
+                        "included": false,
+                        "description": "",
+                        "eligibility_criteria": []
+                    },
+                    "inventory": {
+                        "included": false,
+                        "description": "",
+                        "eligibility_criteria": [],
+                        "eligible_locations": [],
+                        "excluded_inventory": []
+                    },
+                    "equipment": {
+                        "included": false,
+                        "description": "",
+                        "eligibility_criteria": []
+                    },
+                    "intellectual_property": {
+                        "included": false,
+                        "patents": {
+                            "included": false,
+                            "registration_required": false,
+                            "specific_items": []
+                        },
+                        "trademarks": {
+                            "included": false,
+                            "registration_required": false,
+                            "specific_items": []
+                        },
+                        "copyrights": {
+                            "included": false,
+                            "registration_required": false
+                        },
+                        "trade_secrets": false,
+                        "excluded_ip": []
+                    },
+                    "deposit_accounts": {
+                        "included": false,
+                        "control_agreements_required": false,
+                        "excluded_accounts": []
+                    },
+                    "investment_property": false,
+                    "general_intangibles": {
+                        "included": false,
+                        "description": "",
+                        "eligibility_criteria": []
+                    },
+                    "chattel_paper": false,
+                    "documents": false,
+                    "instruments": false,
+                    "letter_of_credit_rights": false,
+                    "commercial_tort_claims": {
+                        "included": false,
+                        "specific_claims": []
+                    }
+                },
+
+                "cash_collateral": {
+                    "included": false,
+                    "cash_dominion_required": false,
+                    "lockbox_required": false,
+                    "minimum_amount": null
+                },
+
+                "real_property_collateral": {
+                    "included": false,
+                    "properties": [{
+                        "address": "",
+                        "property_type": "",
+                        "mortgage_required": false
+                    }]
+                },
+
+                "proceeds_and_products": {
+                    "included": false,
+                    "description": ""
+                },
+
+                "excluded_assets": [{
+                    "asset_type": "",
+                    "exclusion_reason": "",
+                    "description": ""
+                }],
+
+                "perfection_requirements": {
+                    "ucc_filing_required": false,
+                    "ucc_filing_jurisdictions": [],
+                    "control_agreements_required": false,
+                    "possession_required": false,
+                    "intellectual_property_recordation": {
+                        "uspto_filing_required": false,
+                        "copyright_office_filing_required": false
+                    }
+                },
+
+                "collateral_maintenance_covenants": [{
+                    "covenant_type": "",
+                    "requirement": "",
+                    "frequency": ""
+                }],
+
+                "cross_collateralization": {
+                    "applies_to_multiple_facilities": false,
+                    "secured_obligations_description": ""
+                },
+
+                "enforcement_rights": {
+                    "foreclosure_rights": false,
+                    "self_help_repossession": false,
+                    "notification_required": false,
+                    "commercially_reasonable_disposition": false
+                },
+
+                "release_conditions": {
+                    "automatic_release_on_asset_sale": false,
+                    "permitted_asset_dispositions_threshold": null,
+                    "release_on_full_repayment": false
+                },
+
+                "collateral_value_metrics": {
+                    "borrowing_base_applicable": false,
+                    "advance_rates": {
+                        "eligible_accounts": null,
+                        "eligible_inventory": null,
+                        "equipment": null
+                    },
+                    "concentration_limits": [{
+                        "limit_type": "",
+                        "maximum_percentage": null
+                    }]
+                }
+            }
         })
     }
 }

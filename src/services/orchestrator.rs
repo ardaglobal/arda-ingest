@@ -961,51 +961,74 @@ impl PipelineOrchestrator {
             );
         }
 
-        // OPTIMIZATION: Store covenants in background task (async, non-blocking)
-        // This prevents covenant processing from blocking the extraction pipeline
+        // OPTIMIZATION: Store covenants and collaterals in background task (async, non-blocking)
+        // This prevents covenant/collateral processing from blocking the extraction pipeline
         info!(
-            "Spawning background task to store covenants for document {}",
+            "Spawning background task to store covenants and collaterals for document {}",
             document_id
         );
-        let doc_id_for_covenant_task = *document_id;
-        let document_db_for_covenant_task = self.document_db.clone();
-        let extraction_results_for_covenant_task = extraction_results.clone();
+        let doc_id_for_background_task = *document_id;
+        let document_db_for_background_task = self.document_db.clone();
+        let extraction_results_for_background_task = extraction_results.clone();
 
         tokio::spawn(async move {
             info!(
-                "Background task: Storing covenants for document {}",
-                doc_id_for_covenant_task
+                "Background task: Storing covenants and collaterals for document {}",
+                doc_id_for_background_task
             );
-            if let Ok(Some(doc)) = document_db_for_covenant_task
-                .get_document(&doc_id_for_covenant_task)
+            if let Ok(Some(doc)) = document_db_for_background_task
+                .get_document(&doc_id_for_background_task)
                 .await
             {
-                match document_db_for_covenant_task
+                // Store covenants
+                match document_db_for_background_task
                     .store_covenants(
-                        &doc_id_for_covenant_task,
+                        &doc_id_for_background_task,
                         &doc.user_id,
-                        &extraction_results_for_covenant_task,
+                        &extraction_results_for_background_task,
                     )
                     .await
                 {
                     Ok(count) => {
                         info!(
                             "Background task: Stored {} covenants for document {}",
-                            count, doc_id_for_covenant_task
+                            count, doc_id_for_background_task
                         );
                     }
                     Err(e) => {
                         warn!(
                             "Background task: Failed to store covenants for {} (non-critical): {}",
-                            doc_id_for_covenant_task, e
+                            doc_id_for_background_task, e
                         );
-                        // Don't fail pipeline - covenant storage is enhancement, not critical
+                    }
+                }
+
+                // Store collaterals
+                match document_db_for_background_task
+                    .store_collaterals(
+                        &doc_id_for_background_task,
+                        &doc.user_id,
+                        &extraction_results_for_background_task,
+                    )
+                    .await
+                {
+                    Ok(count) => {
+                        info!(
+                            "Background task: Stored {} collateral packages for document {}",
+                            count, doc_id_for_background_task
+                        );
+                    }
+                    Err(e) => {
+                        warn!(
+                            "Background task: Failed to store collaterals for {} (non-critical): {}",
+                            doc_id_for_background_task, e
+                        );
                     }
                 }
             } else {
                 warn!(
-                    "Background task: Could not retrieve document {} for covenant storage - skipping",
-                    doc_id_for_covenant_task
+                    "Background task: Could not retrieve document {} for covenant/collateral storage - skipping",
+                    doc_id_for_background_task
                 );
             }
         });
@@ -2279,41 +2302,66 @@ impl PipelineOrchestrator {
             .store_extraction_results(document_id, extraction_results.clone())
             .await?;
 
-        // OPTIMIZATION: Store covenants asynchronously in background
-        let doc_id_for_covenant_task = *document_id;
-        let user_id_for_covenant_task = document.user_id.clone();
-        let document_db_for_covenant_task = self.document_db.clone();
-        let extraction_results_for_covenant_task = extraction_results.clone();
+        // OPTIMIZATION: Store covenants and collaterals asynchronously in background
+        let doc_id_for_background_task = *document_id;
+        let user_id_for_background_task = document.user_id.clone();
+        let document_db_for_background_task = self.document_db.clone();
+        let extraction_results_for_background_task = extraction_results.clone();
 
         tokio::spawn(async move {
             info!(
-                "Background task: Storing covenants for re-extracted document {}",
-                doc_id_for_covenant_task
+                "Background task: Storing covenants and collaterals for re-extracted document {}",
+                doc_id_for_background_task
             );
-            match document_db_for_covenant_task
+
+            // Store covenants
+            match document_db_for_background_task
                 .store_covenants(
-                    &doc_id_for_covenant_task,
-                    &user_id_for_covenant_task,
-                    &extraction_results_for_covenant_task,
+                    &doc_id_for_background_task,
+                    &user_id_for_background_task,
+                    &extraction_results_for_background_task,
                 )
                 .await
             {
                 Ok(count) => {
                     info!(
                         "Background task: Stored {} covenants for re-extracted document {}",
-                        count, doc_id_for_covenant_task
+                        count, doc_id_for_background_task
                     );
                 }
                 Err(e) => {
                     warn!(
                         "Background task: Failed to store covenants for re-extracted document {}: {}",
-                        doc_id_for_covenant_task, e
+                        doc_id_for_background_task, e
+                    );
+                }
+            }
+
+            // Store collaterals
+            match document_db_for_background_task
+                .store_collaterals(
+                    &doc_id_for_background_task,
+                    &user_id_for_background_task,
+                    &extraction_results_for_background_task,
+                )
+                .await
+            {
+                Ok(count) => {
+                    info!(
+                        "Background task: Stored {} collateral packages for re-extracted document {}",
+                        count, doc_id_for_background_task
+                    );
+                }
+                Err(e) => {
+                    warn!(
+                        "Background task: Failed to store collaterals for re-extracted document {}: {}",
+                        doc_id_for_background_task, e
                     );
                 }
             }
         });
 
-        info!("Re-extraction complete (covenant storage running in background)");
+        info!("Re-extraction complete (covenant and collateral storage running in background)");
 
         Ok(extraction_results.len())
     }

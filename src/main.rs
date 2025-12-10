@@ -93,6 +93,9 @@ use crate::{
         routes::covenant::list_document_covenants,
         routes::covenant::reprocess_covenants,
         routes::covenant::reextract_document,
+        routes::collateral::list_collaterals,
+        routes::collateral::list_document_collaterals,
+        routes::collateral::reprocess_collaterals,
         health_check,
     ),
     components(
@@ -122,6 +125,7 @@ use crate::{
             crate::models::loan_tape::LoanTapeEntriesResponse,
             crate::models::loan_tape::CorrelationStatus,
             crate::models::covenant_query::CovenantQueryResponse,
+            crate::models::collateral_query::CollateralQueryResponse,
             crate::routes::document::CancelResponse,
             crate::routes::field_mapping::ConfirmDocumentMappingsRequest,
         )
@@ -133,6 +137,7 @@ use crate::{
         (name = "correlation", description = "Document-to-loan-tape correlation and matching"),
         (name = "loan-tapes", description = "Loan tape entry management"),
         (name = "covenants", description = "Covenant query and filtering"),
+        (name = "collaterals", description = "Collateral extraction and double-pledge detection"),
         (name = "health", description = "Health check endpoints")
     ),
     info(
@@ -410,6 +415,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route(
             "/api/v1/documents/:id/reextract",
             post(routes::covenant::reextract_document),
+        )
+        // Collateral routes
+        .route("/api/v1/collaterals", get(routes::collateral::list_collaterals))
+        .route(
+            "/api/v1/documents/:id/collaterals",
+            get(routes::collateral::list_document_collaterals),
+        )
+        .route(
+            "/api/v1/documents/:id/reprocess-collaterals",
+            post(routes::collateral::reprocess_collaterals),
         )
         .route("/health", get(health_check))
         .route("/metrics", get(metrics))

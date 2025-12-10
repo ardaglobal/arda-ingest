@@ -283,3 +283,31 @@ export interface CovenantRecord extends Covenant {
   created_at: string;
   updated_at: string;
 }
+
+export interface CollateralQueryResponse {
+  collaterals: CollateralRecord[];
+  total: number;
+  count: number;
+  limit: number;
+  offset: number;
+}
+
+export interface CollateralRecord {
+  id: string;
+  document_id: string;
+  user_id: string;
+  grantor_name: string;
+  secured_party_name: string;
+  normalized_grantor: string;
+  normalized_secured_party: string;
+  match_confidence_score: number;
+  match_method: string;
+  collateral_package: string; // JSON string of full CollateralPackage
+  has_pledged_securities: boolean;
+  has_article_9_collateral: boolean;
+  has_real_property: boolean;
+  perfection_required: boolean;
+  extraction_result_index: number;
+  created_at: string;
+  updated_at: string;
+}

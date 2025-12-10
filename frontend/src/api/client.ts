@@ -9,6 +9,7 @@ import type {
   ConfirmMappingsRequest,
   ConfirmExtractionResponse,
   CovenantQueryResponse,
+  CollateralQueryResponse,
 } from './types';
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5678';
@@ -199,6 +200,67 @@ export const api = {
     const url = `/api/v1/covenants${queryString ? '?' + queryString : ''}`;
 
     const response = await apiClient.get<CovenantQueryResponse>(url);
+    return response.data;
+  },
+
+  // Get collaterals for a document from dedicated collaterals table
+  getDocumentCollaterals: async (
+    documentId: string,
+    filters?: {
+      grantor_name?: string;
+      secured_party_name?: string;
+      has_pledged_securities?: boolean;
+      has_article_9?: boolean;
+      has_real_property?: boolean;
+      search?: string;
+      limit?: number;
+      offset?: number;
+    }
+  ): Promise<CollateralQueryResponse> => {
+    const params = new URLSearchParams();
+    if (filters?.grantor_name) params.append('grantor_name', filters.grantor_name);
+    if (filters?.secured_party_name) params.append('secured_party_name', filters.secured_party_name);
+    if (filters?.has_pledged_securities !== undefined) params.append('has_pledged_securities', filters.has_pledged_securities.toString());
+    if (filters?.has_article_9 !== undefined) params.append('has_article_9', filters.has_article_9.toString());
+    if (filters?.has_real_property !== undefined) params.append('has_real_property', filters.has_real_property.toString());
+    if (filters?.search) params.append('search', filters.search);
+    if (filters?.limit) params.append('limit', filters.limit.toString());
+    if (filters?.offset) params.append('offset', filters.offset.toString());
+
+    const queryString = params.toString();
+    const url = `/api/v1/documents/${documentId}/collaterals${queryString ? '?' + queryString : ''}`;
+
+    const response = await apiClient.get<CollateralQueryResponse>(url);
+    return response.data;
+  },
+
+  // Get all collaterals across documents
+  getAllCollaterals: async (filters?: {
+    document_id?: string;
+    grantor_name?: string;
+    secured_party_name?: string;
+    has_pledged_securities?: boolean;
+    has_article_9?: boolean;
+    has_real_property?: boolean;
+    search?: string;
+    limit?: number;
+    offset?: number;
+  }): Promise<CollateralQueryResponse> => {
+    const params = new URLSearchParams();
+    if (filters?.document_id) params.append('document_id', filters.document_id);
+    if (filters?.grantor_name) params.append('grantor_name', filters.grantor_name);
+    if (filters?.secured_party_name) params.append('secured_party_name', filters.secured_party_name);
+    if (filters?.has_pledged_securities !== undefined) params.append('has_pledged_securities', filters.has_pledged_securities.toString());
+    if (filters?.has_article_9 !== undefined) params.append('has_article_9', filters.has_article_9.toString());
+    if (filters?.has_real_property !== undefined) params.append('has_real_property', filters.has_real_property.toString());
+    if (filters?.search) params.append('search', filters.search);
+    if (filters?.limit) params.append('limit', filters.limit.toString());
+    if (filters?.offset) params.append('offset', filters.offset.toString());
+
+    const queryString = params.toString();
+    const url = `/api/v1/collaterals${queryString ? '?' + queryString : ''}`;
+
+    const response = await apiClient.get<CollateralQueryResponse>(url);
     return response.data;
   },
 };

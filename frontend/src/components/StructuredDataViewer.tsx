@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { ChevronDown, ChevronRight, FileJson, Database, Copy, Check, Loader2 } from 'lucide-react';
-import type { ExtractionResult, CovenantRecord } from '../api/types';
+import type { ExtractionResult, CovenantRecord, CollateralRecord } from '../api/types';
 import { api } from '../api/client';
 
 interface StructuredDataViewerProps {
@@ -18,7 +18,7 @@ export default function StructuredDataViewer({
 }: StructuredDataViewerProps) {
   const [viewMode, setViewMode] = useState<'formatted' | 'raw'>('formatted');
   const [expandedSections, setExpandedSections] = useState<Set<string>>(
-    new Set(['document_info', 'parties', 'financial_terms', 'covenants'])
+    new Set(['document_info', 'parties', 'financial_terms', 'covenants', 'collaterals'])
   );
   const [copied, setCopied] = useState(false);
 
@@ -30,6 +30,19 @@ export default function StructuredDataViewer({
     source: 'database' | 'extraction' | 'none';
   }>({
     covenants: [],
+    loading: false,
+    error: null,
+    source: 'none',
+  });
+
+  // State for collateral data from API
+  const [collateralsData, setCollateralsData] = useState<{
+    collaterals: CollateralRecord[];
+    loading: boolean;
+    error: string | null;
+    source: 'database' | 'extraction' | 'none';
+  }>({
+    collaterals: [],
     loading: false,
     error: null,
     source: 'none',
@@ -95,6 +108,47 @@ export default function StructuredDataViewer({
     };
 
     fetchCovenants();
+  }, [documentId]);
+
+  // Fetch collaterals from database when component mounts
+  useEffect(() => {
+    if (!documentId) {
+      console.warn('No documentId provided - cannot fetch collaterals from database');
+      return;
+    }
+
+    const fetchCollaterals = async () => {
+      setCollateralsData(prev => ({ ...prev, loading: true, error: null }));
+
+      try {
+        console.log('Fetching collaterals from database for document:', documentId);
+        const response = await api.getDocumentCollaterals(documentId);
+
+        console.log('Collateral API response:', {
+          count: response.count,
+          total: response.total,
+          collaterals: response.collaterals,
+        });
+
+        setCollateralsData({
+          collaterals: response.collaterals,
+          loading: false,
+          error: null,
+          source: 'database',
+        });
+      } catch (error) {
+        console.error('Failed to fetch collaterals from database:', error);
+
+        setCollateralsData({
+          collaterals: [],
+          loading: false,
+          error: `Failed to load from database: ${error instanceof Error ? error.message : String(error)}`,
+          source: 'none',
+        });
+      }
+    };
+
+    fetchCollaterals();
   }, [documentId]);
 
   const handleCopyJson = () => {
@@ -246,7 +300,7 @@ export default function StructuredDataViewer({
     return allCovenants;
   };
 
-  const allCovenants = aggregateCovenants();
+  // const allCovenants = aggregateCovenants(); // Unused - covenants fetched from API instead
 
   const toggleSection = (section: string) => {
     setExpandedSections((prev) => {
@@ -595,6 +649,173 @@ export default function StructuredDataViewer({
                 </div>
               </div>
             )}
+
+            {/* ⭐ COLLATERALS - From Database API */}
+            {collateralsData.loading ? (
+              <div className="border border-gray-200 rounded-lg p-6">
+                <div className="flex items-center justify-center gap-3">
+                  <Loader2 className="w-5 h-5 animate-spin text-indigo-600" />
+                  <span className="text-sm text-gray-600">Loading collaterals from database...</span>
+                </div>
+              </div>
+            ) : collateralsData.collaterals.length > 0 ? (
+              renderSection(
+                <div className="flex items-center justify-between w-full">
+                  <span>🏦 Collateral Packages ({collateralsData.collaterals.length})</span>
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs px-2 py-1 rounded bg-gray-100 text-gray-600">
+                      Source: 🗄️ Database
+                    </span>
+                  </div>
+                </div>,
+                'collaterals',
+                <div>
+                  <div className="space-y-6">
+                    {collateralsData.collaterals.map((collateral: CollateralRecord, index: number) => {
+                      // Parse the collateral package JSON
+                      let packageData: any = {};
+                      try {
+                        packageData = JSON.parse(collateral.collateral_package);
+                      } catch (e) {
+                        console.error('Failed to parse collateral package:', e);
+                      }
+
+                      return (
+                        <div
+                          key={collateral.id || index}
+                          className="border border-gray-200 rounded-lg p-5 hover:shadow-md transition-shadow bg-white"
+                        >
+                          {/* Header with entity names */}
+                          <div className="flex items-start justify-between mb-4">
+                            <div>
+                              <h4 className="font-semibold text-lg text-gray-900">
+                                Security Agreement #{index + 1}
+                              </h4>
+                              <div className="text-sm text-gray-600 mt-1 space-y-1">
+                                <div><span className="font-medium">Grantor:</span> {collateral.grantor_name}</div>
+                                <div><span className="font-medium">Secured Party:</span> {collateral.secured_party_name}</div>
+                                {collateral.match_confidence_score < 0.90 && (
+                                  <div className="text-xs text-yellow-700 bg-yellow-50 px-2 py-1 rounded inline-block mt-1">
+                                    ⚠️ Low confidence match ({(collateral.match_confidence_score * 100).toFixed(0)}%) - Review recommended
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                            <div className="flex flex-col items-end gap-1">
+                              {collateral.has_pledged_securities && (
+                                <span className="text-xs px-2 py-1 bg-purple-100 text-purple-700 rounded">
+                                  📜 Pledged Securities
+                                </span>
+                              )}
+                              {collateral.has_article_9_collateral && (
+                                <span className="text-xs px-2 py-1 bg-blue-100 text-blue-700 rounded">
+                                  📋 Article 9 UCC
+                                </span>
+                              )}
+                              {collateral.has_real_property && (
+                                <span className="text-xs px-2 py-1 bg-green-100 text-green-700 rounded">
+                                  🏘️ Real Property
+                                </span>
+                              )}
+                              {collateral.perfection_required && (
+                                <span className="text-xs px-2 py-1 bg-orange-100 text-orange-700 rounded">
+                                  ⚖️ UCC Filing Required
+                                </span>
+                              )}
+                            </div>
+                          </div>
+
+                          {/* Collateral Package Details */}
+                          <div className="space-y-3">
+                            {/* Key fields */}
+                            {packageData.governing_law_jurisdiction && (
+                              <div className="text-sm">
+                                <span className="font-medium text-gray-700">Governing Law:</span>{' '}
+                                <span className="text-gray-900">{packageData.governing_law_jurisdiction}</span>
+                              </div>
+                            )}
+
+                            {/* Article 9 UCC Collateral Summary */}
+                            {packageData.article_9_collateral && (
+                              <div className="bg-gray-50 p-3 rounded text-sm">
+                                <div className="font-medium text-gray-700 mb-2">Article 9 UCC Collateral:</div>
+                                <div className="grid grid-cols-2 gap-2 text-xs">
+                                  {packageData.article_9_collateral.accounts?.included && (
+                                    <div className="flex items-center gap-1">
+                                      <span className="w-2 h-2 bg-green-500 rounded-full"></span>
+                                      <span>Accounts</span>
+                                    </div>
+                                  )}
+                                  {packageData.article_9_collateral.inventory?.included && (
+                                    <div className="flex items-center gap-1">
+                                      <span className="w-2 h-2 bg-green-500 rounded-full"></span>
+                                      <span>Inventory</span>
+                                    </div>
+                                  )}
+                                  {packageData.article_9_collateral.equipment?.included && (
+                                    <div className="flex items-center gap-1">
+                                      <span className="w-2 h-2 bg-green-500 rounded-full"></span>
+                                      <span>Equipment</span>
+                                    </div>
+                                  )}
+                                  {packageData.article_9_collateral.intellectual_property?.included && (
+                                    <div className="flex items-center gap-1">
+                                      <span className="w-2 h-2 bg-green-500 rounded-full"></span>
+                                      <span>Intellectual Property</span>
+                                    </div>
+                                  )}
+                                  {packageData.article_9_collateral.deposit_accounts?.included && (
+                                    <div className="flex items-center gap-1">
+                                      <span className="w-2 h-2 bg-green-500 rounded-full"></span>
+                                      <span>Deposit Accounts</span>
+                                    </div>
+                                  )}
+                                  {packageData.article_9_collateral.general_intangibles?.included && (
+                                    <div className="flex items-center gap-1">
+                                      <span className="w-2 h-2 bg-green-500 rounded-full"></span>
+                                      <span>General Intangibles</span>
+                                    </div>
+                                  )}
+                                </div>
+                              </div>
+                            )}
+
+                            {/* View Full Package Button */}
+                            <button
+                              onClick={() => {
+                                const formatted = JSON.stringify(packageData, null, 2);
+                                const newWindow = window.open('', '_blank');
+                                if (newWindow) {
+                                  newWindow.document.write(`<pre>${formatted}</pre>`);
+                                }
+                              }}
+                              className="text-xs px-3 py-1 bg-indigo-100 hover:bg-indigo-200 text-indigo-700 rounded transition-colors"
+                            >
+                              View Full Collateral Package →
+                            </button>
+                          </div>
+
+                          {/* Metadata footer */}
+                          <div className="text-xs text-gray-400 pt-3 mt-3 border-t border-gray-100">
+                            Stored: {new Date(collateral.created_at).toLocaleString()} |
+                            Match Method: {collateral.match_method} |
+                            Confidence: {(collateral.match_confidence_score * 100).toFixed(0)}%
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )
+            ) : collateralsData.error ? (
+              <div className="border border-gray-200 rounded-lg p-6">
+                <div className="text-center text-gray-500">
+                  <Database className="w-12 h-12 mx-auto mb-2 text-gray-300" />
+                  <p>No collaterals available in database.</p>
+                  <p className="text-xs text-red-600 mt-1">{collateralsData.error}</p>
+                </div>
+              </div>
+            ) : null}
 
             {/* Parties */}
             {extraction.parties.length > 0 &&
