@@ -96,6 +96,8 @@ use crate::{
         routes::collateral::list_collaterals,
         routes::collateral::list_document_collaterals,
         routes::collateral::reprocess_collaterals,
+        routes::collateral::list_collateral_items,
+        routes::collateral::list_document_collateral_items,
         health_check,
     ),
     components(
@@ -417,7 +419,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             post(routes::covenant::reextract_document),
         )
         // Collateral routes
-        .route("/api/v1/collaterals", get(routes::collateral::list_collaterals))
+        .route(
+            "/api/v1/collaterals",
+            get(routes::collateral::list_collaterals),
+        )
         .route(
             "/api/v1/documents/:id/collaterals",
             get(routes::collateral::list_document_collaterals),
@@ -425,6 +430,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route(
             "/api/v1/documents/:id/reprocess-collaterals",
             post(routes::collateral::reprocess_collaterals),
+        )
+        // Collateral item routes (for double pledge detection)
+        .route(
+            "/api/v1/collateral-items",
+            get(routes::collateral::list_collateral_items),
+        )
+        .route(
+            "/api/v1/documents/:id/collateral-items",
+            get(routes::collateral::list_document_collateral_items),
         )
         .route("/health", get(health_check))
         .route("/metrics", get(metrics))

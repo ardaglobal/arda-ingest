@@ -249,19 +249,21 @@ impl ExtractionTemplate {
                 let mut template = Self::credit_agreement_template();
                 let collateral_template = Self::collateral_extraction_template();
 
-                if let (Some(main_obj), Some(collateral_obj)) = (template.as_object_mut(), collateral_template.as_object()) {
+                if let (Some(main_obj), Some(collateral_obj)) =
+                    (template.as_object_mut(), collateral_template.as_object())
+                {
                     // Merge collateral_package into the template
                     for (k, v) in collateral_obj {
                         main_obj.insert(k.clone(), v.clone());
                     }
                 }
                 template
-            },
+            }
             DocumentType::FeeLetter => Self::fee_letter_template(),
             DocumentType::SecurityAgreement => {
                 // Security agreements use collateral extraction template
                 Self::collateral_extraction_template()
-            },
+            }
             DocumentType::Guaranty => Self::guaranty_template(),
             DocumentType::Assignment => Self::assignment_template(),
             DocumentType::Participation => Self::participation_template(),
@@ -271,9 +273,12 @@ impl ExtractionTemplate {
                 let collateral_template = Self::collateral_extraction_template();
 
                 // Merge covenant AND collateral extraction guidance for Generic template
-                if let (Some(template_obj), Some(collateral_obj)) = (template.as_object_mut(), collateral_template.as_object()) {
+                if let (Some(template_obj), Some(collateral_obj)) =
+                    (template.as_object_mut(), collateral_template.as_object())
+                {
                     // Get the collateral context from the collateral template
-                    let collateral_context = collateral_obj.get("_context")
+                    let collateral_context = collateral_obj
+                        .get("_context")
                         .and_then(|v| v.as_str())
                         .unwrap_or("");
 
@@ -298,7 +303,8 @@ Skip: definitions ('means', 'defined as'), tax forms, items without consequences
 
                     // Merge collateral_package schema into template
                     for (k, v) in collateral_obj {
-                        if k != "_context" { // Context already merged above
+                        if k != "_context" {
+                            // Context already merged above
                             template_obj.insert(k.clone(), v.clone());
                         }
                     }
@@ -637,23 +643,15 @@ Now extract from the document below following these exact patterns:",
    - Real Property: 'real property', 'Material Real Property', 'mortgage', 'deed of trust'
 5. DO NOT EXTRACT covenant exceptions or permitted transaction clauses as collateral
 
-## ENTITY IDENTIFICATION (HIGHEST PRIORITY)
+## ENTITY IDENTIFICATION
 
-**Grantor**: The party granting the security interest (usually the Borrower/Pledgor)
-- Look in: Signature blocks, preamble, 'GRANTOR:' headers
-- Common patterns:
-  - 'XPEL, Inc., as Borrower and Grantor'
-  - 'Dunkin' Donuts Franchising LLC (\"Grantor\")'
-  - Party signing as 'BORROWER' or 'PLEDGOR'
-- Extract exact legal entity name
+**IMPORTANT**: Only extract entity names that appear in actual grant language. Do NOT hallucinate or create entity names from examples or templates. If no clear grantor/secured party is found in grant language, leave these fields empty.
 
-**Secured Party**: The party receiving the security interest (Administrative Agent/Lender)
-- Look in: Signature blocks, preamble, 'SECURED PARTY:' headers
-- Common patterns:
-  - 'JPMorgan Chase Bank, N.A., as Administrative Agent'
-  - 'Regions Bank, as Collateral Agent'
-  - 'Wells Fargo Bank, National Association, as Administrative Agent'
-- Extract full name INCLUDING bank designation (N.A., National Association, etc.)
+**Grantor**: Look for the party granting the security interest in actual grant clauses containing phrases like \"hereby grants a security interest\" or \"hereby pledges and assigns\". Extract only the name that appears immediately before these phrases.
+
+**Secured Party**: Look for the party receiving the security interest in grant clauses containing phrases like \"pledges to [BANK NAME]\" or \"grants to [BANK NAME]\". Extract only the name that appears immediately after these phrases.
+
+**If no clear entity names are found in grant language, leave grantor_name and secured_party_name empty rather than guessing.**
 
 ## PLEDGED SECURITIES (Article II or Schedules 5/6)
 

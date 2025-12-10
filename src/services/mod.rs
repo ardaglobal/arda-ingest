@@ -2,6 +2,7 @@ pub mod arda_api;
 pub mod batch_processor;
 pub mod cleanup;
 pub mod collateral_entity_matcher;
+pub mod collateral_item_extractor;
 pub mod company_service;
 pub mod correlation_service;
 pub mod covenant_matcher;

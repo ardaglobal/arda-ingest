@@ -1,4 +1,5 @@
 pub mod collateral;
+pub mod collateral_item;
 pub mod collateral_query;
 pub mod correlation;
 pub mod covenant;

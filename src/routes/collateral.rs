@@ -8,7 +8,10 @@ use tracing::info;
 
 use crate::{
     error::AppError,
-    models::collateral_query::{CollateralQuery, CollateralQueryResponse},
+    models::{
+        collateral_item::{CollateralItemQuery, CollateralItemQueryResponse},
+        collateral_query::{CollateralQuery, CollateralQueryResponse},
+    },
     state::AppState,
 };
 
@@ -180,5 +183,111 @@ pub async fn reprocess_collaterals(
             "document_id": id,
             "collaterals_stored": count
         })),
+    ))
+}
+
+/// List all collateral items with filtering and pagination
+///
+/// This endpoint queries individual collateral items across all documents
+/// with support for filtering by entity names, collateral types, and full-text search.
+/// Used for double pledge detection and collateral analysis.
+#[utoipa::path(
+    get,
+    path = "/api/v1/collateral-items",
+    params(
+        CollateralItemQuery
+    ),
+    responses(
+        (status = 200, description = "Collateral items retrieved successfully", body = CollateralItemQueryResponse),
+        (status = 400, description = "Invalid query parameters"),
+        (status = 500, description = "Internal server error"),
+    ),
+    tag = "collateral_items"
+)]
+pub async fn list_collateral_items(
+    State(state): State<Arc<AppState>>,
+    Query(query): Query<CollateralItemQuery>,
+) -> Result<(StatusCode, Json<CollateralItemQueryResponse>), AppError> {
+    info!("Listing collateral items with filters: {:?}", query);
+
+    // Query collateral items with all filters from dedicated table
+    let (items, total) = state
+        .document_db
+        .query_collateral_items_from_table(&query)
+        .await?;
+
+    let count = items.len();
+
+    info!(
+        "Retrieved {} collateral items (total: {}) with filters",
+        count, total
+    );
+
+    Ok((
+        StatusCode::OK,
+        Json(CollateralItemQueryResponse {
+            items,
+            total,
+            count,
+            limit: query.limit,
+            offset: query.offset,
+        }),
+    ))
+}
+
+/// List collateral items for a specific document
+///
+/// This endpoint queries individual collateral items for a specific document
+/// with support for filtering by collateral types and full-text search.
+#[utoipa::path(
+    get,
+    path = "/api/v1/documents/{id}/collateral-items",
+    params(
+        ("id" = String, Path, description = "Document ID"),
+        CollateralItemQuery
+    ),
+    responses(
+        (status = 200, description = "Document collateral items retrieved successfully", body = CollateralItemQueryResponse),
+        (status = 400, description = "Invalid query parameters"),
+        (status = 404, description = "Document not found"),
+        (status = 500, description = "Internal server error"),
+    ),
+    tag = "collateral_items"
+)]
+pub async fn list_document_collateral_items(
+    State(state): State<Arc<AppState>>,
+    Path(document_id): Path<String>,
+    Query(mut query): Query<CollateralItemQuery>,
+) -> Result<(StatusCode, Json<CollateralItemQueryResponse>), AppError> {
+    info!(
+        "Listing collateral items for document {} with filters: {:?}",
+        document_id, query
+    );
+
+    // Override document_id from path parameter
+    query.document_id = Some(document_id.clone());
+
+    // Query collateral items with all filters from dedicated table
+    let (items, total) = state
+        .document_db
+        .query_collateral_items_from_table(&query)
+        .await?;
+
+    let count = items.len();
+
+    info!(
+        "Retrieved {} collateral items (total: {}) for document {}",
+        count, total, document_id
+    );
+
+    Ok((
+        StatusCode::OK,
+        Json(CollateralItemQueryResponse {
+            items,
+            total,
+            count,
+            limit: query.limit,
+            offset: query.offset,
+        }),
     ))
 }
