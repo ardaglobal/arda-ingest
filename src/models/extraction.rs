@@ -425,30 +425,6 @@ Each covenant MUST have: covenant_type, subtype, definition, and actions_on_brea
         })
     }
 
-    /// Security Agreement extraction template
-    fn security_agreement_template() -> Value {
-        json!({
-            "doc_type": "",
-            "linked_documents": [""],
-            "escalations": [],
-            "document_id": "",
-            "doc_hash_security_agreement": "",
-            "grantor_name": "",
-            "secured_party_name": "",
-            "collateral_scope": "",
-            "collateral_exclusions": "",
-            "perfection_method": "",
-            "jurisdiction_of_perfection": "",
-            "cross_collateralization_flag": null,
-            "obligations_secured": "",
-            "enforcement_rights": "",
-            "release_conditions": "",
-            "governing_law": "",
-            "ucc_filing_flag": null,
-            "attached_exhibits": [""]
-        })
-    }
-
     /// Guaranty Agreement extraction template
     fn guaranty_template() -> Value {
         json!({

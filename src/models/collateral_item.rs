@@ -152,9 +152,4 @@ impl CollateralItem {
         self.metadata = Some(metadata);
         self
     }
-
-    /// Update the timestamp
-    pub fn update_timestamp(&mut self) {
-        self.updated_at = chrono::Utc::now().to_rfc3339();
-    }
 }

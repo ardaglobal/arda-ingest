@@ -67,28 +67,6 @@ where
     }
 }
 
-/// Database collateral record with Thing ID
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct CollateralRecord {
-    id: Thing,
-    document_id: String,
-    user_id: String,
-    grantor_name: String,
-    secured_party_name: String,
-    normalized_grantor: String,
-    normalized_secured_party: String,
-    match_confidence_score: f64,
-    match_method: String,
-    collateral_package: String, // Serialized CollateralPackage JSON
-    has_pledged_securities: bool,
-    has_article_9_collateral: bool,
-    has_real_property: bool,
-    perfection_required: bool,
-    extraction_result_index: usize,
-    created_at: String,
-    updated_at: String,
-}
-
 /// SurrealDB service for tracking document processing status
 ///
 /// Stores documents in the `arda_documents` database to track
@@ -2463,7 +2441,7 @@ impl DocumentDbService {
                 &merged_package,
                 &grantor_match,
                 &secured_party_match,
-                &document_id,
+                document_id,
                 user_id,
             )
             .await?;
