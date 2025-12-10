@@ -1,5 +1,5 @@
 use crate::{
-    config::ModalConfig,
+    config::CloudflareAIGatewayConfig,
     error::AppError,
     models::pipeline::{OcrMetadata, OcrResult},
 };
@@ -9,100 +9,127 @@ use std::sync::Arc;
 use tokio::sync::Semaphore;
 use tracing::{debug, error, info, warn};
 
-/// Modal OCR client for DeepSeek multimodal OCR model
+/// OCR client using PaddleOCR-VL via Cloudflare AI Gateway
 ///
-/// Streams PDF bytes to Modal-hosted DeepSeek OCR endpoint
-/// and returns extracted text with metadata.
+/// Converts PDF pages to images and processes them through PaddleOCR-VL
+/// (PaddlePaddle/PaddleOCR-VL-0.9B) model hosted on DeepInfra, accessed
+/// via Cloudflare AI Gateway for caching, rate limiting, and logging.
 ///
 /// Uses a global semaphore to limit total concurrent requests across
-/// all documents, preventing Modal service overload during batch processing.
+/// all documents, preventing service overload during batch processing.
 #[derive(Clone)]
 pub struct ModalOcrClient {
     client: Client,
-    ocr_endpoint: String,
+    gateway_url: String,
+    deepinfra_api_key: String,
+    gateway_token: String,
+    model: String,
     /// Global semaphore limiting total concurrent OCR API requests
     /// across all documents and all client instances
     global_request_limiter: Arc<Semaphore>,
 }
 
-/// Request payload for OCR endpoint
+/// OpenAI-compatible chat completion request for vision/OCR
 #[derive(Debug, Serialize)]
-struct OcrRequest {
-    /// Base64-encoded PDF document
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pdf_base64: Option<String>,
-
-    /// Image base64 (if processing image instead of PDF)
-    #[serde(skip_serializing_if = "Option::is_none")]
-    image_base64: Option<String>,
-
-    /// PDF URL (if providing URL instead of base64)
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pdf_url: Option<String>,
-
-    /// Image URL (if providing URL instead of base64)
-    #[serde(skip_serializing_if = "Option::is_none")]
-    image_url: Option<String>,
+struct ChatCompletionRequest {
+    model: String,
+    messages: Vec<ChatMessage>,
+    max_tokens: Option<i32>,
 }
 
-/// Response from OCR endpoint
+/// Chat message with multimodal content
+#[derive(Debug, Serialize)]
+struct ChatMessage {
+    role: String,
+    content: Vec<MessageContent>,
+}
+
+/// Message content (text or image)
+#[derive(Debug, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum MessageContent {
+    Text { text: String },
+    ImageUrl { image_url: ImageUrl },
+}
+
+/// Image URL structure
+#[derive(Debug, Serialize)]
+struct ImageUrl {
+    url: String,
+}
+
+/// OpenAI-compatible chat completion response
 #[derive(Debug, Deserialize)]
-struct OcrResponse {
-    /// Extracted text
-    text: String,
+struct ChatCompletionResponse {
+    id: String,
+    choices: Vec<Choice>,
+    usage: Option<Usage>,
+}
 
-    /// Number of pages
-    #[serde(default)]
-    page_count: Option<usize>,
+/// Chat completion choice
+#[derive(Debug, Deserialize)]
+struct Choice {
+    message: AssistantMessage,
+    finish_reason: String,
+}
 
-    /// Detected language
-    #[serde(default)]
-    language: Option<String>,
+/// Assistant message
+#[derive(Debug, Deserialize)]
+struct AssistantMessage {
+    content: String,
+}
 
-    /// Confidence score
-    #[serde(default)]
-    confidence: Option<f64>,
-
-    /// Processing time in milliseconds
-    #[serde(default)]
-    processing_time_ms: Option<f64>,
-
-    /// Model version
-    #[serde(default)]
-    model_version: Option<String>,
-
-    /// Warnings
-    #[serde(default)]
-    warnings: Vec<String>,
+/// Token usage information
+#[derive(Debug, Deserialize)]
+struct Usage {
+    prompt_tokens: i32,
+    completion_tokens: i32,
+    total_tokens: i32,
 }
 
 impl ModalOcrClient {
-    /// Create a new Modal OCR client
-    pub fn new(config: ModalConfig) -> Self {
+    /// Create a new OCR client using Cloudflare AI Gateway + PaddleOCR-VL
+    pub fn new(config: CloudflareAIGatewayConfig) -> Self {
         // Global limit for concurrent OCR requests across ALL documents
         let max_concurrent_requests = std::env::var("MAX_CONCURRENT_OCR_REQUESTS")
             .ok()
             .and_then(|v| v.parse().ok())
-            .unwrap_or(3); // Default to 3 concurrent OCR requests (OCR is more resource-intensive)
+            .unwrap_or(100); // Default to 100 concurrent OCR requests (DeepInfra supports 200)
 
         let client = Client::builder()
-            .timeout(std::time::Duration::from_secs(600)) // 10 minutes (for cold starts and slow OCR processing)
+            .timeout(std::time::Duration::from_secs(180)) // 3 minutes per page
             .build()
             .expect("Failed to build HTTP client");
 
+        // Cloudflare AI Gateway URL for chat completions
+        let gateway_url = format!(
+            "https://gateway.ai.cloudflare.com/v1/{}/{}/compat/chat/completions",
+            config.account_id, config.gateway_id
+        );
+
+        let model = "custom-deepinfra/PaddlePaddle/PaddleOCR-VL-0.9B".to_string();
+
         info!(
-            "Initialized Modal OCR client: {} (max concurrent requests: {})",
-            config.ocr_endpoint, max_concurrent_requests
+            "Initialized OCR client via Cloudflare AI Gateway: {} with model: {} (max concurrent requests: {})",
+            gateway_url,
+            model,
+            max_concurrent_requests
         );
 
         Self {
             client,
-            ocr_endpoint: config.ocr_endpoint,
+            gateway_url,
+            deepinfra_api_key: config.deepinfra_api_key,
+            gateway_token: config.gateway_token,
+            model,
             global_request_limiter: Arc::new(Semaphore::new(max_concurrent_requests)),
         }
     }
 
     /// Process a PDF document and extract text via OCR
+    ///
+    /// Converts each PDF page to an image and processes through PaddleOCR-VL
+    /// via Cloudflare AI Gateway.
     ///
     /// # Arguments
     /// * `pdf_bytes` - Raw PDF file bytes
@@ -116,178 +143,270 @@ impl ModalOcrClient {
         filename: &str,
     ) -> Result<OcrResult, AppError> {
         info!(
-            "Processing document via Modal OCR: {} ({} bytes)",
+            "Processing document via PaddleOCR-VL (Cloudflare AI Gateway): {} ({} bytes)",
             filename,
             pdf_bytes.len()
         );
 
-        debug!(
-            "Request details: endpoint={}, filename={}",
-            self.ocr_endpoint, filename
+        // Convert PDF pages to images
+        let page_images = Self::pdf_to_images(&pdf_bytes)?;
+        let page_count = page_images.len();
+
+        info!("Converted PDF to {} page images", page_count);
+
+        // Process all pages in parallel using tokio tasks
+        // Semaphore will limit actual concurrency based on MAX_CONCURRENT_OCR_REQUESTS
+        let mut tasks = Vec::new();
+
+        for (page_num, image_base64) in page_images.into_iter().enumerate() {
+            let image = image_base64.clone();
+            let client = self.client.clone();
+            let gateway_url = self.gateway_url.clone();
+            let deepinfra_api_key = self.deepinfra_api_key.clone();
+            let gateway_token = self.gateway_token.clone();
+            let model = self.model.clone();
+            let limiter = self.global_request_limiter.clone();
+
+            let task = tokio::spawn(async move {
+                info!("Processing page {}/{}", page_num + 1, page_count);
+
+                // Process OCR for this page
+                let result = Self::process_single_page_ocr(
+                    &client,
+                    &gateway_url,
+                    &deepinfra_api_key,
+                    &gateway_token,
+                    &model,
+                    &limiter,
+                    &image,
+                )
+                .await;
+
+                (page_num, result)
+            });
+
+            tasks.push(task);
+        }
+
+        // Wait for all tasks to complete
+        let results = futures::future::join_all(tasks).await;
+
+        // Collect results in order
+        let mut all_text = vec![String::new(); page_count];
+        for task_result in results {
+            let (page_num, ocr_result) = task_result.map_err(|e| {
+                error!("Task join error: {}", e);
+                AppError::InternalError(format!("Task execution failed: {}", e))
+            })?;
+
+            let page_text = ocr_result?;
+            all_text[page_num] = format!("--- Page {} ---\n{}", page_num + 1, page_text);
+        }
+
+        // Combine all pages
+        let full_text = all_text.join("\n\n");
+
+        info!(
+            "OCR completed: {} pages, {} characters extracted",
+            page_count,
+            full_text.len()
         );
 
-        // Base64 encode the PDF
-        debug!("Encoding PDF to base64...");
-        let pdf_base64 =
-            base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &pdf_bytes);
+        Ok(OcrResult {
+            text: full_text,
+            metadata: OcrMetadata {
+                page_count: Some(page_count),
+                language: None,
+                confidence: None,
+                processing_time_ms: None,
+                model_version: Some(self.model.clone()),
+                warnings: Vec::new(),
+            },
+        })
+    }
 
-        debug!("Base64 encoded size: {} characters", pdf_base64.len());
+    /// Convert PDF bytes to a vector of base64-encoded PNG images (one per page)
+    /// Uses pdf2image library (wraps pdftoppm) for PDF rasterization
+    fn pdf_to_images(pdf_bytes: &[u8]) -> Result<Vec<String>, AppError> {
+        use pdf2image::{RenderOptionsBuilder, PDF};
+        use image::{ImageFormat, DynamicImage};
+        use std::io::Cursor;
+        use std::fs;
 
-        // Create JSON request payload
-        let request_payload = OcrRequest {
-            pdf_base64: Some(pdf_base64),
-            image_base64: None,
-            pdf_url: None,
-            image_url: None,
-        };
+        info!("Converting PDF to images using pdf2image");
 
-        debug!("Waiting for global OCR request permit...");
+        // Write PDF to temporary file (pdf2image requires file path)
+        let temp_dir = std::env::temp_dir();
+        let temp_pdf = temp_dir.join(format!("ocr_{}.pdf", uuid::Uuid::new_v4()));
 
-        // Acquire global semaphore permit to limit concurrent requests across all documents
-        let _permit = self.global_request_limiter.acquire().await.map_err(|e| {
-            error!("Failed to acquire global OCR request limiter: {}", e);
-            AppError::InternalError(format!("Semaphore error: {}", e))
+        fs::write(&temp_pdf, pdf_bytes).map_err(|e| {
+            error!("Failed to write temporary PDF: {}", e);
+            AppError::InternalError(format!("Failed to write PDF: {}", e))
         })?;
 
-        info!("Acquired global OCR request permit, sending POST request to Modal OCR endpoint");
+        // Load PDF
+        let pdf = PDF::from_file(&temp_pdf).map_err(|e| {
+            error!("Failed to load PDF: {}", e);
+            fs::remove_file(&temp_pdf).ok();
+            AppError::ValidationError(format!("Invalid PDF document: {}", e))
+        })?;
 
-        // Send request to Modal OCR endpoint
-        let response = self
-            .client
-            .post(&self.ocr_endpoint)
+        // Render all pages at 150 DPI
+        let render_options = RenderOptionsBuilder::default()
+            .resolution(pdf2image::DPI::Uniform(150))
+            .build()
+            .map_err(|e| {
+                error!("Failed to build render options: {}", e);
+                fs::remove_file(&temp_pdf).ok();
+                AppError::InternalError(format!("Failed to configure PDF rendering: {}", e))
+            })?;
+
+        let pages = pdf.render(pdf2image::Pages::All, render_options).map_err(|e| {
+            error!("Failed to render PDF pages: {}", e);
+            fs::remove_file(&temp_pdf).ok();
+            AppError::InternalError(format!("Failed to render PDF: {}", e))
+        })?;
+
+        // Clean up temp file
+        fs::remove_file(&temp_pdf).ok();
+
+        debug!("PDF has {} pages", pages.len());
+
+        let mut images = Vec::new();
+
+        // Convert each page to base64-encoded PNG
+        for (page_index, page) in pages.into_iter().enumerate() {
+            // Encode as PNG
+            let mut png_bytes = Vec::new();
+            page.write_to(&mut Cursor::new(&mut png_bytes), ImageFormat::Png)
+                .map_err(|e| {
+                    error!("Failed to encode page {} as PNG: {}", page_index + 1, e);
+                    AppError::InternalError(format!("Failed to encode image: {}", e))
+                })?;
+
+            // Base64 encode
+            let base64_image =
+                base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &png_bytes);
+
+            debug!(
+                "Converted page {} to PNG image ({} bytes, {} base64)",
+                page_index + 1,
+                png_bytes.len(),
+                base64_image.len()
+            );
+
+            images.push(base64_image);
+        }
+
+        info!("Successfully converted {} pages to images", images.len());
+        Ok(images)
+    }
+
+    /// Process a single page through PaddleOCR-VL (static method for parallel processing)
+    async fn process_single_page_ocr(
+        client: &Client,
+        gateway_url: &str,
+        deepinfra_api_key: &str,
+        gateway_token: &str,
+        model: &str,
+        limiter: &Arc<Semaphore>,
+        image_base64: &str,
+    ) -> Result<String, AppError> {
+        debug!("Waiting for global OCR request permit...");
+
+        // Acquire global semaphore permit
+        let _permit = limiter.acquire().await
+            .map_err(|e| {
+                error!("Failed to acquire global OCR request limiter: {}", e);
+                AppError::InternalError(format!("Semaphore error: {}", e))
+            })?;
+
+        debug!("Acquired permit, sending request to PaddleOCR-VL");
+
+        // Create data URL for image
+        let image_url = format!("data:image/png;base64,{}", image_base64);
+
+        // Create chat completion request
+        let request = ChatCompletionRequest {
+            model: model.to_string(),
+            messages: vec![ChatMessage {
+                role: "user".to_string(),
+                content: vec![
+                    MessageContent::Text {
+                        text: "Extract all text from this image. Return only the extracted text, no explanations.".to_string(),
+                    },
+                    MessageContent::ImageUrl {
+                        image_url: ImageUrl { url: image_url },
+                    },
+                ],
+            }],
+            max_tokens: Some(16384), // PaddleOCR-VL supports 16K context window
+        };
+
+        // Send request via Cloudflare AI Gateway
+        let response = client
+            .post(gateway_url)
             .header("Content-Type", "application/json")
-            .json(&request_payload)
+            .header("Authorization", format!("Bearer {}", deepinfra_api_key))
+            .header("cf-aig-authorization", format!("Bearer {}", gateway_token))
+            .json(&request)
             .send()
             .await
             .map_err(|e| {
-                error!("Failed to send OCR request to {}: {}", self.ocr_endpoint, e);
-                AppError::ExternalApiError(format!("Modal OCR request failed: {}", e))
+                error!("Failed to send OCR request: {}", e);
+                AppError::ExternalApiError(format!("PaddleOCR-VL request failed: {}", e))
             })?;
 
-        // Note: _permit is automatically dropped here, releasing the semaphore
-
         let status = response.status();
-        debug!("Received response from Modal OCR: status={}", status);
 
         match status {
             StatusCode::OK => {
-                debug!("OCR request successful");
+                let chat_response: ChatCompletionResponse = response
+                    .json()
+                    .await
+                    .map_err(|e| {
+                        error!("Failed to parse OCR response: {}", e);
+                        AppError::ExternalApiError(format!("Failed to parse response: {}", e))
+                    })?;
 
-                let ocr_response: OcrResponse = response.json().await.map_err(|e| {
-                    error!("Failed to parse OCR response: {}", e);
-                    AppError::ExternalApiError(format!("Failed to parse Modal OCR response: {}", e))
-                })?;
-
-                // Debug: Log OCR response metadata
-                debug!("OCR response metadata: page_count={:?}, language={:?}, confidence={:?}, processing_time_ms={:?}",
-                    ocr_response.page_count,
-                    ocr_response.language,
-                    ocr_response.confidence,
-                    ocr_response.processing_time_ms
-                );
-
-                // Clean up the OCR text to remove special tokens
-                let cleaned_text = Self::clean_ocr_text(&ocr_response.text);
-
-                info!(
-                    "OCR completed: {} pages, {} characters extracted (cleaned: {})",
-                    ocr_response.page_count.unwrap_or(0),
-                    ocr_response.text.len(),
-                    cleaned_text.len()
-                );
-
-                // Warn if page_count is missing
-                if ocr_response.page_count.is_none() {
-                    warn!("⚠️  Modal OCR response did not include page_count - check Modal service configuration");
+                if let Some(choice) = chat_response.choices.first() {
+                    let text = &choice.message.content;
+                    debug!("Extracted {} characters", text.len());
+                    Ok(text.clone())
+                } else {
+                    error!("No choices in OCR response");
+                    Err(AppError::ExternalApiError("No OCR result returned".to_string()))
                 }
-
-                Ok(OcrResult {
-                    text: cleaned_text,
-                    metadata: OcrMetadata {
-                        page_count: ocr_response.page_count,
-                        language: ocr_response.language,
-                        confidence: ocr_response.confidence,
-                        processing_time_ms: ocr_response.processing_time_ms,
-                        model_version: ocr_response.model_version,
-                        warnings: ocr_response.warnings,
-                    },
-                })
             }
             StatusCode::BAD_REQUEST => {
-                let headers = format!("{:?}", response.headers());
                 let error_text = response.text().await.unwrap_or_default();
-                error!("OCR bad request (400)");
-                error!("Response headers: {}", headers);
-                error!("Response body: {}", error_text);
-                Err(AppError::ValidationError(format!(
-                    "Invalid document for OCR: {}",
-                    error_text
-                )))
+                error!("OCR bad request (400): {}", error_text);
+                Err(AppError::ValidationError(format!("Invalid OCR request: {}", error_text)))
             }
             StatusCode::UNAUTHORIZED => {
-                let headers = format!("{:?}", response.headers());
                 let error_text = response.text().await.unwrap_or_default();
-                error!("OCR unauthorized (401)");
-                error!("Response headers: {}", headers);
-                error!("Response body: {}", error_text);
-                Err(AppError::ExternalApiError(
-                    "Unauthorized: Check Modal API key".to_string(),
-                ))
-            }
-            StatusCode::INTERNAL_SERVER_ERROR => {
-                let headers = format!("{:?}", response.headers());
-                let error_text = response.text().await.unwrap_or_default();
-                error!("OCR server error (500)");
-                error!("Response headers: {}", headers);
-                error!("Response body: {}", error_text);
-                error!("This error typically indicates an issue on the Modal OCR service side");
-                Err(AppError::ExternalApiError(format!(
-                    "Modal OCR server error (500): {}",
-                    error_text
-                )))
+                error!("OCR unauthorized (401): {}", error_text);
+                Err(AppError::ExternalApiError("Unauthorized: Check API keys".to_string()))
             }
             _ => {
-                let headers = format!("{:?}", response.headers());
                 let error_text = response.text().await.unwrap_or_default();
-                error!("Unexpected OCR response status {}", status);
-                error!("Response headers: {}", headers);
-                error!("Response body: {}", error_text);
-                Err(AppError::ExternalApiError(format!(
-                    "Unexpected response status {}: {}",
-                    status, error_text
-                )))
+                error!("OCR request failed with status {}: {}", status, error_text);
+                Err(AppError::ExternalApiError(format!("OCR failed: {}", error_text)))
             }
         }
     }
 
-    /// Clean OCR text by removing special tokens and artifacts from DeepSeek model
-    ///
-    /// Removes:
-    /// - Special tokens like <|ref|>, <|box|>, <|...|>, etc.
-    /// - Model control tokens
-    /// - Excessive whitespace while preserving document structure
-    fn clean_ocr_text(text: &str) -> String {
-        use regex::Regex;
-
-        // Remove special tokens commonly found in DeepSeek OCR output
-        // Pattern matches: <|...anything...|>
-        let special_token_pattern = Regex::new(r"<\|[^|]*\|>").unwrap();
-        let mut cleaned = special_token_pattern.replace_all(text, "").to_string();
-
-        // Remove standalone angle brackets with pipe symbols
-        let angle_pipe_pattern = Regex::new(r"<\||\|>").unwrap();
-        cleaned = angle_pipe_pattern.replace_all(&cleaned, "").to_string();
-
-        // Clean up excessive newlines (more than 2 consecutive)
-        let excessive_newlines = Regex::new(r"\n{3,}").unwrap();
-        cleaned = excessive_newlines.replace_all(&cleaned, "\n\n").to_string();
-
-        // Clean up spaces before punctuation
-        let space_before_punct = Regex::new(r"\s+([.,;:!?)])").unwrap();
-        cleaned = space_before_punct.replace_all(&cleaned, "$1").to_string();
-
-        // Trim leading/trailing whitespace
-        cleaned.trim().to_string()
+    /// Process a single image through PaddleOCR-VL (convenience wrapper)
+    async fn process_image_ocr(&self, image_base64: &str) -> Result<String, AppError> {
+        Self::process_single_page_ocr(
+            &self.client,
+            &self.gateway_url,
+            &self.deepinfra_api_key,
+            &self.gateway_token,
+            &self.model,
+            &self.global_request_limiter,
+            image_base64,
+        ).await
     }
 }
 
@@ -297,49 +416,16 @@ mod tests {
 
     #[test]
     fn test_ocr_client_creation() {
-        let config = ModalConfig {
-            ocr_endpoint: "https://test.modal.run/ocr".to_string(),
-            extract_endpoint: "https://test.modal.run/extract".to_string(),
-            embedding_endpoint: "https://test.modal.run/embed".to_string(),
-            ocr_health_endpoint: "https://test.modal.run/ocr-health".to_string(),
-            extract_health_endpoint: "https://test.modal.run/extract-health".to_string(),
-            embedding_health_endpoint: "https://test.modal.run/embed-health".to_string(),
+        let config = CloudflareAIGatewayConfig {
+            gateway_token: "test_token".to_string(),
+            deepinfra_api_key: "test_key".to_string(),
+            account_id: "test_account".to_string(),
+            gateway_id: "test_gateway".to_string(),
+            embedding_model: "test_model".to_string(),
         };
 
         let client = ModalOcrClient::new(config);
-        assert_eq!(client.ocr_endpoint, "https://test.modal.run/ocr");
-    }
-
-    #[test]
-    fn test_clean_ocr_text() {
-        // Test removing special tokens (realistic DeepSeek tokens)
-        let dirty_text = "<|ref|>This is some text<|box|> with special tokens<|end|>";
-        let cleaned = ModalOcrClient::clean_ocr_text(dirty_text);
-        assert_eq!(cleaned, "This is some text with special tokens");
-
-        // Test removing ellipsis token
-        let dirty_text2 = "<|...|>This is text with more content";
-        let cleaned2 = ModalOcrClient::clean_ocr_text(dirty_text2);
-        assert_eq!(cleaned2, "This is text with more content");
-
-        // Test cleaning excessive newlines
-        let dirty_text3 = "Line 1\n\n\n\n\nLine 2";
-        let cleaned3 = ModalOcrClient::clean_ocr_text(dirty_text3);
-        assert_eq!(cleaned3, "Line 1\n\nLine 2");
-
-        // Test cleaning spaces before punctuation
-        let dirty_text4 = "Hello , world !";
-        let cleaned4 = ModalOcrClient::clean_ocr_text(dirty_text4);
-        assert_eq!(cleaned4, "Hello, world!");
-
-        // Test combination (realistic example from DeepSeek OCR)
-        let dirty_text5 = "<|ref|>Hello , world !\n\n\n\nNext line<|end|>";
-        let cleaned5 = ModalOcrClient::clean_ocr_text(dirty_text5);
-        assert_eq!(cleaned5, "Hello, world!\n\nNext line");
-
-        // Test with incomplete tokens (edge case)
-        let dirty_text6 = "Text with <| incomplete token";
-        let cleaned6 = ModalOcrClient::clean_ocr_text(dirty_text6);
-        assert_eq!(cleaned6, "Text with  incomplete token");
+        assert_eq!(client.model, "custom-deepinfra/PaddlePaddle/PaddleOCR-VL-0.9B");
     }
 }
+

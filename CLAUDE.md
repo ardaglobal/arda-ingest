@@ -15,11 +15,13 @@ The ARDA Ingestion Pipeline is a critical backend service that processes documen
 - Triggers the entire ingestion pipeline
 - Documents can be in various formats (PDF, images, etc.)
 
-#### 2. OCR Processing: DeepSeek OCR Model
-- **Location**: Hosted on Modal
+#### 2. OCR Processing: PaddleOCR-VL
+- **Location**: DeepInfra (accessed via Cloudflare AI Gateway)
+- **Model**: PaddlePaddle/PaddleOCR-VL-0.9B (900M parameters)
+- **Context Window**: 16,384 tokens
 - **Purpose**: Extract text content from uploaded documents
 - **Output**: Raw text with metadata about document structure
-- **Integration**: Stream documents to Modal endpoint, receive OCR results
+- **Integration**: OpenAI-compatible vision API with base64-encoded images
 
 #### 3. Text Processing Service
 - **Location**: Internal service (Rust)
@@ -27,8 +29,8 @@ The ARDA Ingestion Pipeline is a critical backend service that processes documen
 - **Logic**: Identify document sections (headers, paragraphs, tables, etc.)
 - **Output**: Structured sections ready for extraction
 
-#### 4. Extract Model
-- **Location**: Hosted on Modal
+#### 4. Extract Model: NuExtract
+- **Location**: NuExtract Direct API
 - **Purpose**: Transform text sections into structured ARDA taxonomy data
 - **Input**: Individual document sections
 - **Output**: Structured data conforming to ARDA taxonomy in BAML format
@@ -41,10 +43,11 @@ The ARDA Ingestion Pipeline is a critical backend service that processes documen
 - **Database**: Writes to SurrealDB
 
 #### 6. Text Embedding Model
-- **Location**: Hosted on Modal
+- **Location**: DeepInfra (accessed via Cloudflare AI Gateway)
+- **Model**: Qwen/Qwen3-Embedding-8B (4096 dimensions)
 - **Purpose**: Generate vector embeddings for semantic search
 - **Input**: OCR text output
-- **Output**: High-dimensional vector embeddings
+- **Output**: High-dimensional vector embeddings (4096-d)
 - **Use Case**: Enable similarity search and semantic queries
 
 #### 7. SurrealDB Storage
@@ -73,10 +76,12 @@ Document → OCR → [Fork]
 - Provides memory safety, performance, and concurrency benefits
 - Ideal for high-throughput document processing pipelines
 
-### Why Modal?
-- Hosts ML models (OCR, Extract, Embeddings) with serverless infrastructure
-- Scalable and cost-effective for AI workloads
-- Reduces operational overhead for model serving
+### Why Cloudflare AI Gateway + DeepInfra?
+- Unified proxy for multiple AI providers with BYOK (Bring Your Own Key)
+- Caching and rate limiting at the gateway level
+- Cloudflare AI Gateway provides observability and cost tracking
+- DeepInfra offers competitive pricing and model selection
+- OpenAI-compatible API for easy integration
 
 ### Why SurrealDB?
 - Multi-model database supporting both vector and relational data
@@ -89,26 +94,28 @@ Document → OCR → [Fork]
 
 ## External Service Integration
 
-### Modal Services
-The pipeline interacts with three Modal-hosted models:
+### AI Service Integrations
 
-1. **DeepSeek OCR Model**
-   - Endpoint: TBD
-   - Authentication: Modal API token
-   - Input format: Document stream
-   - Output format: JSON with text and metadata
+1. **PaddleOCR-VL (via Cloudflare AI Gateway + DeepInfra)**
+   - Endpoint: `https://gateway.ai.cloudflare.com/v1/{account_id}/{gateway_id}/compat/chat/completions`
+   - Model: `custom-deepinfra/PaddlePaddle/PaddleOCR-VL-0.9B`
+   - Authentication: DeepInfra API key + Cloudflare Gateway token
+   - Input format: OpenAI vision API (base64-encoded images)
+   - Output format: Chat completion with extracted text
+   - Max tokens: 16,384
 
-2. **Extract Model**
-   - Endpoint: TBD
-   - Authentication: Modal API token
-   - Input format: Text sections
+2. **NuExtract Direct API**
+   - Endpoint: `https://nuextract.ai/api`
+   - Authentication: NuExtract API key + Project ID
+   - Input format: Text sections with schema
    - Output format: BAML-structured JSON
 
-3. **Text Embedding Model**
-   - Endpoint: TBD
-   - Authentication: Modal API token
+3. **Text Embeddings (via Cloudflare AI Gateway + DeepInfra)**
+   - Endpoint: `https://gateway.ai.cloudflare.com/v1/{account_id}/{gateway_id}/embeddings`
+   - Model: `Qwen/Qwen3-Embedding-8B`
+   - Authentication: DeepInfra API key + Cloudflare Gateway token
    - Input format: Text string
-   - Output format: Vector array
+   - Output format: Vector array (4096 dimensions)
 
 ### ARDA Credit Server APIs
 - Base URL: Configured via environment variable
@@ -139,7 +146,8 @@ Expected collections/tables:
 - Implement basic HTTP server
 
 ### Phase 2: Service Integrations
-- Modal client for OCR, Extract, Embedding models
+- Cloudflare AI Gateway client for OCR and embeddings (DeepInfra)
+- NuExtract Direct API client for extraction
 - ARDA Credit Server API client
 - SurrealDB connection and operations
 - OpenRouter client
@@ -192,14 +200,18 @@ Expected collections/tables:
 
 1. **Parallel Processing**: OCR result feeds two parallel paths (extraction and embedding)
 2. **BAML Format**: Structured JSON format used by ARDA taxonomy (implementation details in ARDA Credit Server)
-3. **Modal Models**: All three ML models are hosted on Modal and accessed via API
-4. **Error Resilience**: Pipeline must handle failures gracefully (model timeouts, API errors, etc.)
-5. **Streaming**: Consider streaming large documents to avoid memory issues
+3. **Cloudflare AI Gateway**: Uses BYOK (Bring Your Own Key) pattern with `custom-deepinfra/` prefix
+4. **Concurrency Control**: Semaphore-based rate limiting for OCR and extraction APIs
+5. **Server-Side Throttling**: DeepInfra processes ~1-1.5 pages/second regardless of client concurrency
+6. **Error Resilience**: Pipeline must handle failures gracefully (model timeouts, API errors, etc.)
+7. **PDF Processing**: Uses pdf2image crate (wraps pdftoppm) for PDF rasterization at 150 DPI
 
 ## Related Resources
 
 - ARDA Credit Server repository: [Link TBD]
-- Modal documentation: https://modal.com/docs
+- Cloudflare AI Gateway documentation: https://developers.cloudflare.com/ai-gateway/
+- DeepInfra documentation: https://deepinfra.com/docs
+- NuExtract documentation: https://nuextract.ai/docs
 - SurrealDB documentation: https://surrealdb.com/docs
 - OpenRouter documentation: https://openrouter.ai/docs
 - BAML documentation: [Link TBD]

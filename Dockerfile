@@ -4,6 +4,13 @@ FROM rustlang/rust:nightly-bookworm AS builder
 
 WORKDIR /app
 
+# Install build dependencies for pdfium-render static linking
+RUN apt-get update && apt-get install -y \
+    clang \
+    cmake \
+    pkg-config \
+    && rm -rf /var/lib/apt/lists/*
+
 # Copy the entire project
 COPY . .
 
@@ -13,20 +20,13 @@ RUN cargo build --release
 # Stage 2: Create the runtime image
 FROM debian:bookworm-slim
 
-# Install runtime dependencies with retry logic to handle mirror sync issues
-RUN apt-get clean && \
-    rm -rf /var/lib/apt/lists/* && \
-    apt-get update && \
-    (apt-get install -y --no-install-recommends \
+# Install runtime dependencies
+RUN apt-get update && \
+    apt-get install -y \
     ca-certificates \
     libssl3 \
     curl \
-    || apt-get install -y --no-install-recommends --fix-missing \
-    ca-certificates \
-    libssl3 \
-    curl) \
-    && apt-get clean && \
-    rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/*
 
 # Create a non-root user to run the application
 RUN useradd -m -u 1000 -s /bin/bash arda && \

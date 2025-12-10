@@ -197,36 +197,29 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         );
     }
 
-    // Initialize Modal OCR client
-    let modal_ocr = ModalOcrClient::new(config.modal.clone());
-    info!("Modal OCR client initialized");
+    // Initialize OCR client via Cloudflare AI Gateway with PaddleOCR-VL
+    let modal_ocr = ModalOcrClient::new(config.cloudflare_gateway.clone());
+    info!("OCR client initialized via Cloudflare AI Gateway with PaddleOCR-VL");
 
-    // Initialize Modal NuExtract client
-    let modal_extract = ModalExtractClient::new(config.modal.clone());
-    info!("Modal NuExtract client initialized");
+    // Initialize NuExtract API client
+    let modal_extract = ModalExtractClient::new(config.nuextract.clone());
+    info!("NuExtract API client initialized");
 
-    // Initialize Modal Embedding client
-    let modal_embedding = ModalEmbeddingClient::new(config.modal.clone());
-    info!("Modal Embedding client initialized");
+    // Initialize Embedding client via Cloudflare AI Gateway
+    let modal_embedding = ModalEmbeddingClient::new(config.cloudflare_gateway.clone());
+    info!("Embedding client initialized via Cloudflare AI Gateway");
 
     // Initialize ARDA Credit Server API client
     let arda_api = ArdaApiClient::new(config.arda_api.clone());
     info!("ARDA Credit Server API client initialized");
 
-    // Initialize Modal heartbeat service to keep serverless functions warm
+    // Modal heartbeat service no longer needed - all services migrated:
+    // - OCR: Cloudflare AI Gateway + PaddleOCR-VL (DeepInfra)
+    // - Extraction: NuExtract Direct API
+    // - Embeddings: Cloudflare AI Gateway + DeepInfra
+    // Note: Keeping modal_heartbeat code for backward compatibility if needed
     let modal_heartbeat = ModalHeartbeatService::new(config.modal.clone());
-    info!("Modal heartbeat service initialized");
-
-    // Perform initial warmup of Modal endpoints
-    info!("Warming up Modal endpoints...");
-    modal_heartbeat.warmup().await;
-
-    // Spawn heartbeat loop as background task
-    let heartbeat_clone = modal_heartbeat.clone();
-    tokio::spawn(async move {
-        heartbeat_clone.start_heartbeat_loop().await;
-    });
-    info!("Modal heartbeat loop started (10 second interval)");
+    info!("Modal heartbeat service initialized (legacy - services migrated to Cloudflare/NuExtract)");
 
     // Initialize cleanup service
     let cleanup_config = CleanupConfig::from_env();
