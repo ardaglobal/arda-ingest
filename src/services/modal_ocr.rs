@@ -107,11 +107,11 @@ impl ModalOcrClient {
 
         // Cloudflare AI Gateway URL for chat completions
         let gateway_url = format!(
-            "https://gateway.ai.cloudflare.com/v1/{}/{}/compat/chat/completions",
-            config.account_id, config.gateway_id
+            "https://{}/v1/{}/{}/compat/chat/completions",
+            config.gateway_base_url, config.account_id, config.gateway_id
         );
 
-        let model = "custom-deepinfra/PaddlePaddle/PaddleOCR-VL-0.9B".to_string();
+        let model = config.ocr_model.clone();
 
         info!(
             "Initialized OCR client via Cloudflare AI Gateway: {} with model: {} (max concurrent requests: {})",
@@ -436,6 +436,8 @@ mod tests {
             account_id: "test_account".to_string(),
             gateway_id: "test_gateway".to_string(),
             embedding_model: "test_model".to_string(),
+            ocr_model: "custom-deepinfra/PaddlePaddle/PaddleOCR-VL-0.9B".to_string(),
+            gateway_base_url: "gateway.ai.cloudflare.com".to_string(),
         };
 
         let client = ModalOcrClient::new(config);

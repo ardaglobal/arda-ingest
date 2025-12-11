@@ -36,8 +36,8 @@ impl ModalEmbeddingClient {
 
         // Construct Cloudflare AI Gateway endpoint for embeddings
         let embedding_endpoint = format!(
-            "https://gateway.ai.cloudflare.com/v1/{}/{}/custom-deepinfra/embeddings",
-            config.account_id, config.gateway_id
+            "https://{}/v1/{}/{}/custom-deepinfra/embeddings",
+            config.gateway_base_url, config.account_id, config.gateway_id
         );
 
         info!(
@@ -418,6 +418,8 @@ mod tests {
             account_id: "test-account".to_string(),
             gateway_id: "test-gateway".to_string(),
             embedding_model: "Qwen/Qwen3-Embedding-8B".to_string(),
+            ocr_model: "custom-deepinfra/PaddlePaddle/PaddleOCR-VL-0.9B".to_string(),
+            gateway_base_url: "gateway.ai.cloudflare.com".to_string(),
         };
 
         let client = ModalEmbeddingClient::new(config);

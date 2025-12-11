@@ -51,6 +51,8 @@ pub struct CloudflareAIGatewayConfig {
     pub account_id: String,
     pub gateway_id: String,
     pub embedding_model: String,
+    pub ocr_model: String,
+    pub gateway_base_url: String,
 }
 
 #[derive(Debug, Clone)]
@@ -162,6 +164,11 @@ impl Config {
                 gateway_id: env::var("CLOUDFLARE_GATEWAY_ID").unwrap_or_else(|_| "aig".to_string()),
                 embedding_model: env::var("EMBEDDING_MODEL")
                     .unwrap_or_else(|_| "Qwen/Qwen3-Embedding-8B".to_string()),
+                ocr_model: env::var("OCR_MODEL").unwrap_or_else(|_| {
+                    "custom-deepinfra/PaddlePaddle/PaddleOCR-VL-0.9B".to_string()
+                }),
+                gateway_base_url: env::var("CLOUDFLARE_AI_GATEWAY_BASE_URL")
+                    .unwrap_or_else(|_| "gateway.ai.cloudflare.com".to_string()),
             },
             nuextract: NuExtractConfig {
                 api_key: env::var("NUEXTRACT_API_KEY").expect("NUEXTRACT_API_KEY must be set"),
