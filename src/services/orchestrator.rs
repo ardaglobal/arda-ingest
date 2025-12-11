@@ -10,8 +10,8 @@ use crate::{
         arda_api::ArdaApiClient, deal_tape_parser::DealTapeParser,
         deal_tape_validator::DealTapeValidator, document_db::DocumentDbService,
         format_detector::FormatDetector, loan_tape_transformer::LoanTapeTransformer,
-        modal_embedding::ModalEmbeddingClient, modal_extract::ModalExtractClient,
-        modal_ocr::ModalOcrClient, text_preprocessor::TextPreprocessor,
+        embedding::EmbeddingClient, extract::ExtractClient,
+        ocr::OcrClient, text_preprocessor::TextPreprocessor,
     },
 };
 use std::{str::FromStr, time::Duration};
@@ -25,9 +25,9 @@ use uuid::Uuid;
 #[derive(Clone)]
 pub struct PipelineOrchestrator {
     document_db: DocumentDbService,
-    modal_ocr: ModalOcrClient,
-    modal_extract: ModalExtractClient,
-    modal_embedding: ModalEmbeddingClient,
+    ocr_client: OcrClient,
+    extract_client: ExtractClient,
+    embedding_client: EmbeddingClient,
     arda_api: ArdaApiClient,
     text_preprocessor: TextPreprocessor,
 }
@@ -40,17 +40,17 @@ impl PipelineOrchestrator {
     /// Create a new pipeline orchestrator
     pub fn new(
         document_db: DocumentDbService,
-        modal_ocr: ModalOcrClient,
-        modal_extract: ModalExtractClient,
-        modal_embedding: ModalEmbeddingClient,
+        ocr_client: OcrClient,
+        extract_client: ExtractClient,
+        embedding_client: EmbeddingClient,
         arda_api: ArdaApiClient,
     ) -> Self {
         info!("Initialized Pipeline Orchestrator with embedding and deal extraction support");
         Self {
             document_db,
-            modal_ocr,
-            modal_extract,
-            modal_embedding,
+            ocr_client,
+            extract_client,
+            embedding_client,
             arda_api,
             text_preprocessor: TextPreprocessor::new(),
         }
@@ -656,7 +656,7 @@ impl PipelineOrchestrator {
         // Step 1: Process document via Modal OCR
         info!("Sending document to Modal OCR: {}", filename);
         let ocr_result = self
-            .modal_ocr
+            .ocr_client
             .process_document(pdf_bytes.to_vec(), filename)
             .await?;
 
@@ -860,9 +860,6 @@ impl PipelineOrchestrator {
 
         let template = ExtractionTemplate::for_document_type(DocumentType::Generic);
 
-        // Use sequential extraction to avoid Modal cold starts
-        info!("Using sequential extraction to keep Modal container warm");
-
         // Convert template to JSON Value for the API
         let template_json = serde_json::to_value(&template).map_err(|e| {
             error!("Failed to serialize extraction template: {}", e);
@@ -907,7 +904,7 @@ impl PipelineOrchestrator {
         };
 
         let extraction_results = self
-            .modal_extract
+            .extract_client
             .extract_batch_with_json_template_and_progress(
                 &sections,
                 &template_json,
@@ -1290,7 +1287,7 @@ impl PipelineOrchestrator {
         // Step 3: Generate embeddings for all chunks
         info!("Generating embeddings for {} chunks", chunks.len());
         let embedding_result = self
-            .modal_embedding
+            .embedding_client
             .embed_batch(&document_id.to_string(), chunks)
             .await?;
 
@@ -1543,7 +1540,7 @@ impl PipelineOrchestrator {
 
         // Extract deal information from sections using NuExtract
         let extraction_results = self
-            .modal_extract
+            .extract_client
             .extract_batch_with_json_template(&relevant_sections, &template)
             .await?;
 
@@ -2291,7 +2288,7 @@ impl PipelineOrchestrator {
 
         info!("Starting extraction with updated template");
         let extraction_results = self
-            .modal_extract
+            .extract_client
             .extract_batch_with_json_template(&sections, &template_json)
             .await?;
 

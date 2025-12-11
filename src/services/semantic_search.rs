@@ -4,7 +4,7 @@ use surrealdb::engine::any::Any;
 use surrealdb::Surreal;
 use tracing::{debug, error, info};
 
-use crate::services::modal_embedding::ModalEmbeddingClient;
+use crate::services::embedding::EmbeddingClient;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SearchResult {
@@ -27,11 +27,11 @@ pub struct ChunkMetadata {
 #[derive(Clone)]
 pub struct SemanticSearchService {
     db: Surreal<Any>,
-    embedding_client: ModalEmbeddingClient,
+    embedding_client: EmbeddingClient,
 }
 
 impl SemanticSearchService {
-    pub fn new(db: Surreal<Any>, embedding_client: ModalEmbeddingClient) -> Self {
+    pub fn new(db: Surreal<Any>, embedding_client: EmbeddingClient) -> Self {
         Self {
             db,
             embedding_client,

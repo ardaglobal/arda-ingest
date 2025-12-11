@@ -20,12 +20,13 @@ RUN cargo build --release
 # Stage 2: Create the runtime image
 FROM debian:bookworm-slim
 
-# Install runtime dependencies
+# Install runtime dependencies including poppler-utils for PDF processing
 RUN apt-get update && \
     apt-get install -y \
     ca-certificates \
     libssl3 \
     curl \
+    poppler-utils \
     && rm -rf /var/lib/apt/lists/*
 
 # Create a non-root user to run the application

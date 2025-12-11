@@ -1,6 +1,6 @@
 use crate::{
     config::SurrealDbConfig, error::AppError, models::field_mapping::*,
-    services::modal_extract::ModalExtractClient,
+    services::extract::ExtractClient,
 };
 use chrono::Utc;
 use serde_json::json;
@@ -13,14 +13,14 @@ use uuid::Uuid;
 #[derive(Clone)]
 pub struct FieldMapperService {
     db: Surreal<Any>,
-    extract_service: ModalExtractClient,
+    extract_service: ExtractClient,
 }
 
 impl FieldMapperService {
     /// Create a new field mapper service
     pub async fn new(
         db_config: SurrealDbConfig,
-        extract_service: ModalExtractClient,
+        extract_service: ExtractClient,
     ) -> Result<Self, AppError> {
         info!("Initializing FieldMapperService");
 

@@ -18,7 +18,7 @@ pub const EXPECTED_EMBEDDING_DIMENSIONS: usize = 4096;
 /// Qwen/Qwen3-Embedding-8B model (4096 dimensions) for semantic search.
 /// Benefits from gateway caching, rate limiting, and logging.
 #[derive(Clone)]
-pub struct ModalEmbeddingClient {
+pub struct EmbeddingClient {
     client: Client,
     embedding_endpoint: String,
     gateway_token: String,
@@ -26,7 +26,7 @@ pub struct ModalEmbeddingClient {
     model: String,
 }
 
-impl ModalEmbeddingClient {
+impl EmbeddingClient {
     /// Create a new embedding client using Cloudflare AI Gateway
     pub fn new(config: CloudflareAIGatewayConfig) -> Self {
         let client = Client::builder()
@@ -422,7 +422,7 @@ mod tests {
             gateway_base_url: "gateway.ai.cloudflare.com".to_string(),
         };
 
-        let client = ModalEmbeddingClient::new(config);
+        let client = EmbeddingClient::new(config);
         assert_eq!(
             client.embedding_endpoint,
             "https://gateway.ai.cloudflare.com/v1/test-account/test-gateway/custom-deepinfra/embeddings"
