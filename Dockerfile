@@ -26,6 +26,7 @@ RUN apt-get update && \
     ca-certificates \
     libssl3 \
     curl \
+    poppler-utils \
     && rm -rf /var/lib/apt/lists/*
 
 # Create a non-root user to run the application
