@@ -3,7 +3,7 @@ replicaCount: 1
 image:
   repository: arda-ingest
   pullPolicy: IfNotPresent
-  tag: ""  # defaults to .Chart.AppVersion
+  tag: "latest"  
 
 imagePullSecrets: []
 nameOverride: ""
@@ -35,10 +35,16 @@ service:
 
 ingress:
   enabled: false
-  className: ""
-  annotations: {}
+  className: "alb"
+  annotations:
+    alb.ingress.kubernetes.io/scheme: internet-facing
+    alb.ingress.kubernetes.io/target-type: ip
+    alb.ingress.kubernetes.io/listen-ports: '[{"HTTP": 80}, {"HTTPS": 443}]'
+    alb.ingress.kubernetes.io/ssl-redirect: '443'
+  # AWS ACM Certificate ARN for TLS (leave empty to disable HTTPS)
+  certificateArn: ""
   hosts:
-    - host: arda-ingest.local
+    - host: ingest.arda.credit
       paths:
         - path: /
           pathType: Prefix
@@ -89,16 +95,15 @@ env:
   SURREALDB_DOCS_URL: "wss://proud-galaxy-06d1403t6pqbn8lsiermaos8os.aws-use1.surreal.cloud"
   SURREALDB_DOCS_NAMESPACE: "production"
   SURREALDB_DOCS_DATABASE: "documents"
-  MODAL_OCR_ENDPOINT: "https://ardaglobal--process-image.modal.run"
-  MODAL_EXTRACT_ENDPOINT: "https://ardaglobal--extract.modal.run"
-  MODAL_EMBEDDING_ENDPOINT: "https://ardaglobal--embed.modal.run"
-  MODAL_OCR_HEALTH_ENDPOINT: "https://ardaglobal--ocr-health.modal.run"
-  MODAL_EXTRACT_HEALTH_ENDPOINT: "https://ardaglobal--nuextract-health.modal.run"
-  MODAL_EMBEDDING_HEALTH_ENDPOINT: "https://ardaglobal--health.modal.run"
+  # Cloudflare AI Gateway Configuration (for OCR and embeddings via DeepInfra)
+  # CLOUDFLARE_ACCOUNT_ID: defaults to configured value in code
+  # CLOUDFLARE_GATEWAY_ID: defaults to 'aig'
+  # EMBEDDING_MODEL: defaults to Qwen/Qwen3-Embedding-8B
+  # NuExtract Configuration
+  # NUEXTRACT_BASE_URL: defaults to https://nuextract.ai/api
   DOCUMENT_CONCURRENCY: "5"
-  MAX_CONCURRENT_OCR_REQUESTS: "3"
+  MAX_CONCURRENT_OCR_REQUESTS: "10"
   MAX_CONCURRENT_EXTRACT_REQUESTS: "10"
-  EXTRACTION_CONCURRENCY: "10"
   RUST_LOG: "arda_ingest=info,tower_http=info"
 
 # Secrets - these should be provided via values override or external secrets
@@ -109,6 +114,10 @@ secrets:
   SURREALDB_USERNAME: ""
   SURREALDB_PASSWORD: ""
   OPENROUTER_API_KEY: ""
+  CLOUDFLARE_AI_GATEWAY_TOKEN: ""
+  DEEPINFRA_API_KEY: ""
+  NUEXTRACT_API_KEY: ""
+  NUEXTRACT_PROJECT_ID: ""
 
 # External Secrets Operator integration (optional)
 externalSecrets:
