@@ -260,11 +260,19 @@ impl OcrClient {
 
         // Verify file was written
         if !temp_pdf.exists() {
-            error!("Temporary PDF file does not exist after write: {:?}", temp_pdf);
-            return Err(AppError::InternalError("Failed to create temporary PDF file".to_string()));
+            error!(
+                "Temporary PDF file does not exist after write: {:?}",
+                temp_pdf
+            );
+            return Err(AppError::InternalError(
+                "Failed to create temporary PDF file".to_string(),
+            ));
         }
 
-        debug!("Temporary PDF written successfully, size: {} bytes", fs::metadata(&temp_pdf).map(|m| m.len()).unwrap_or(0));
+        debug!(
+            "Temporary PDF written successfully, size: {} bytes",
+            fs::metadata(&temp_pdf).map(|m| m.len()).unwrap_or(0)
+        );
 
         // Load PDF - convert PathBuf to string for pdf2image
         let temp_pdf_str = temp_pdf.to_str().ok_or_else(|| {

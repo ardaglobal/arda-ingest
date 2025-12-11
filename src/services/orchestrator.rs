@@ -9,9 +9,9 @@ use crate::{
     services::{
         arda_api::ArdaApiClient, deal_tape_parser::DealTapeParser,
         deal_tape_validator::DealTapeValidator, document_db::DocumentDbService,
-        format_detector::FormatDetector, loan_tape_transformer::LoanTapeTransformer,
-        embedding::EmbeddingClient, extract::ExtractClient,
-        ocr::OcrClient, text_preprocessor::TextPreprocessor,
+        embedding::EmbeddingClient, extract::ExtractClient, format_detector::FormatDetector,
+        loan_tape_transformer::LoanTapeTransformer, ocr::OcrClient,
+        text_preprocessor::TextPreprocessor,
     },
 };
 use std::{str::FromStr, time::Duration};
