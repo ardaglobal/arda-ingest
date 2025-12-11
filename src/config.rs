@@ -140,19 +140,19 @@ impl Config {
                     .filter(|s| !s.is_empty()),
             },
             modal: ModalConfig {
-                ocr_endpoint: env::var("MODAL_OCR_ENDPOINT")
-                    .expect("MODAL_OCR_ENDPOINT must be set"),
+                // Legacy Modal endpoints - no longer required after migration to Cloudflare AI Gateway
+                // Kept for backwards compatibility but defaults to empty strings
+                ocr_endpoint: env::var("MODAL_OCR_ENDPOINT").unwrap_or_else(|_| String::new()),
                 extract_endpoint: env::var("MODAL_EXTRACT_ENDPOINT")
-                    .expect("MODAL_EXTRACT_ENDPOINT must be set"),
+                    .unwrap_or_else(|_| String::new()),
                 embedding_endpoint: env::var("MODAL_EMBEDDING_ENDPOINT")
-                    .expect("MODAL_EMBEDDING_ENDPOINT must be set"),
+                    .unwrap_or_else(|_| String::new()),
                 ocr_health_endpoint: env::var("MODAL_OCR_HEALTH_ENDPOINT")
-                    .unwrap_or_else(|_| "https://ardaglobal--ocr-health.modal.run".to_string()),
-                extract_health_endpoint: env::var("MODAL_EXTRACT_HEALTH_ENDPOINT").unwrap_or_else(
-                    |_| "https://ardaglobal--nuextract-health.modal.run".to_string(),
-                ),
+                    .unwrap_or_else(|_| String::new()),
+                extract_health_endpoint: env::var("MODAL_EXTRACT_HEALTH_ENDPOINT")
+                    .unwrap_or_else(|_| String::new()),
                 embedding_health_endpoint: env::var("MODAL_EMBEDDING_HEALTH_ENDPOINT")
-                    .unwrap_or_else(|_| "https://ardaglobal--health.modal.run".to_string()),
+                    .unwrap_or_else(|_| String::new()),
             },
             cloudflare_gateway: CloudflareAIGatewayConfig {
                 gateway_token: env::var("CLOUDFLARE_AI_GATEWAY_TOKEN")
