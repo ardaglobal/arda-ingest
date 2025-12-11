@@ -8,7 +8,6 @@ pub struct Config {
     #[allow(dead_code)]
     pub surrealdb: SurrealDbConfig,
     pub surrealdb_docs: SurrealDbConfig,
-    pub modal: ModalConfig,
     pub cloudflare_gateway: CloudflareAIGatewayConfig,
     pub nuextract: NuExtractConfig,
     pub openrouter: OpenRouterConfig,
@@ -29,19 +28,6 @@ pub struct SurrealDbConfig {
     pub database: String,
     pub username: Option<String>,
     pub password: Option<String>,
-}
-
-#[derive(Debug, Clone)]
-pub struct ModalConfig {
-    #[allow(dead_code)]
-    pub ocr_endpoint: String,
-    #[allow(dead_code)]
-    pub extract_endpoint: String,
-    #[allow(dead_code)]
-    pub embedding_endpoint: String,
-    pub ocr_health_endpoint: String,
-    pub extract_health_endpoint: String,
-    pub embedding_health_endpoint: String,
 }
 
 #[derive(Debug, Clone)]
@@ -138,21 +124,6 @@ impl Config {
                     .or_else(|_| env::var("SURREALDB_PASSWORD"))
                     .ok()
                     .filter(|s| !s.is_empty()),
-            },
-            modal: ModalConfig {
-                // Legacy Modal endpoints - no longer required after migration to Cloudflare AI Gateway
-                // Kept for backwards compatibility but defaults to empty strings
-                ocr_endpoint: env::var("MODAL_OCR_ENDPOINT").unwrap_or_else(|_| String::new()),
-                extract_endpoint: env::var("MODAL_EXTRACT_ENDPOINT")
-                    .unwrap_or_else(|_| String::new()),
-                embedding_endpoint: env::var("MODAL_EMBEDDING_ENDPOINT")
-                    .unwrap_or_else(|_| String::new()),
-                ocr_health_endpoint: env::var("MODAL_OCR_HEALTH_ENDPOINT")
-                    .unwrap_or_else(|_| String::new()),
-                extract_health_endpoint: env::var("MODAL_EXTRACT_HEALTH_ENDPOINT")
-                    .unwrap_or_else(|_| String::new()),
-                embedding_health_endpoint: env::var("MODAL_EMBEDDING_HEALTH_ENDPOINT")
-                    .unwrap_or_else(|_| String::new()),
             },
             cloudflare_gateway: CloudflareAIGatewayConfig {
                 gateway_token: env::var("CLOUDFLARE_AI_GATEWAY_TOKEN")

@@ -18,7 +18,7 @@ use tracing::{debug, error, info};
 /// Uses a global semaphore to limit total concurrent requests across
 /// all documents, preventing service overload during batch processing.
 #[derive(Clone)]
-pub struct ModalOcrClient {
+pub struct OcrClient {
     client: Client,
     gateway_url: String,
     deepinfra_api_key: String,
@@ -91,7 +91,7 @@ struct Usage {
     total_tokens: i32,
 }
 
-impl ModalOcrClient {
+impl OcrClient {
     /// Create a new OCR client using Cloudflare AI Gateway + PaddleOCR-VL
     pub fn new(config: CloudflareAIGatewayConfig) -> Self {
         // Global limit for concurrent OCR requests across ALL documents
@@ -239,18 +239,52 @@ impl ModalOcrClient {
 
         info!("Converting PDF to images using pdf2image");
 
+        // Validate PDF bytes
+        if pdf_bytes.is_empty() {
+            error!("PDF bytes are empty");
+            return Err(AppError::ValidationError("PDF file is empty".to_string()));
+        }
+
+        debug!("PDF bytes length: {}", pdf_bytes.len());
+
         // Write PDF to temporary file (pdf2image requires file path)
         let temp_dir = std::env::temp_dir();
         let temp_pdf = temp_dir.join(format!("ocr_{}.pdf", uuid::Uuid::new_v4()));
+
+        debug!("Temp PDF path: {:?}", temp_pdf);
 
         fs::write(&temp_pdf, pdf_bytes).map_err(|e| {
             error!("Failed to write temporary PDF: {}", e);
             AppError::InternalError(format!("Failed to write PDF: {}", e))
         })?;
 
-        // Load PDF
-        let pdf = PDF::from_file(&temp_pdf).map_err(|e| {
-            error!("Failed to load PDF: {}", e);
+        // Verify file was written
+        if !temp_pdf.exists() {
+            error!(
+                "Temporary PDF file does not exist after write: {:?}",
+                temp_pdf
+            );
+            return Err(AppError::InternalError(
+                "Failed to create temporary PDF file".to_string(),
+            ));
+        }
+
+        debug!(
+            "Temporary PDF written successfully, size: {} bytes",
+            fs::metadata(&temp_pdf).map(|m| m.len()).unwrap_or(0)
+        );
+
+        // Load PDF - convert PathBuf to string for pdf2image
+        let temp_pdf_str = temp_pdf.to_str().ok_or_else(|| {
+            error!("Failed to convert temp PDF path to string: {:?}", temp_pdf);
+            fs::remove_file(&temp_pdf).ok();
+            AppError::InternalError("Invalid file path encoding".to_string())
+        })?;
+
+        debug!("Loading PDF from: {}", temp_pdf_str);
+
+        let pdf = PDF::from_file(temp_pdf_str).map_err(|e| {
+            error!("Failed to load PDF from {}: {}", temp_pdf_str, e);
             fs::remove_file(&temp_pdf).ok();
             AppError::ValidationError(format!("Invalid PDF document: {}", e))
         })?;
@@ -440,7 +474,7 @@ mod tests {
             gateway_base_url: "gateway.ai.cloudflare.com".to_string(),
         };
 
-        let client = ModalOcrClient::new(config);
+        let client = OcrClient::new(config);
         assert_eq!(
             client.model,
             "custom-deepinfra/PaddlePaddle/PaddleOCR-VL-0.9B"

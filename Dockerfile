@@ -20,7 +20,7 @@ RUN cargo build --release
 # Stage 2: Create the runtime image
 FROM debian:bookworm-slim
 
-# Install runtime dependencies
+# Install runtime dependencies including poppler-utils for PDF processing
 RUN apt-get update && \
     apt-get install -y \
     ca-certificates \

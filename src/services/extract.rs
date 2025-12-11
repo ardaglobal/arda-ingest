@@ -21,7 +21,7 @@ use tracing::{debug, error, info, warn};
 /// Uses a global semaphore to limit total concurrent requests across
 /// all documents, preventing service overload during batch processing.
 #[derive(Clone)]
-pub struct ModalExtractClient {
+pub struct ExtractClient {
     client: Client,
     base_url: String,
     project_id: String,
@@ -55,7 +55,7 @@ struct ExtractResponse {
     logprobs: Option<f64>,
 }
 
-impl ModalExtractClient {
+impl ExtractClient {
     /// Create a new NuExtract API client
     pub fn new(config: NuExtractConfig) -> Self {
         // Global limit for concurrent extract requests across ALL documents
@@ -590,7 +590,7 @@ mod tests {
             project_id: "test-project-id".to_string(),
         };
 
-        let client = ModalExtractClient::new(config);
+        let client = ExtractClient::new(config);
         assert_eq!(client.base_url, "https://nuextract.ai/api");
         assert_eq!(client.project_id, "test-project-id");
     }

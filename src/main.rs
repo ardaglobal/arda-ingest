@@ -50,11 +50,10 @@ use crate::{
         batch_processor::BatchProcessor,
         cleanup::{CleanupConfig, CleanupService},
         document_db::DocumentDbService,
+        embedding::EmbeddingClient,
+        extract::ExtractClient,
         field_mapper::FieldMapperService,
-        modal_embedding::ModalEmbeddingClient,
-        modal_extract::ModalExtractClient,
-        modal_heartbeat::ModalHeartbeatService,
-        modal_ocr::ModalOcrClient,
+        ocr::OcrClient,
         openrouter::OpenRouterClient,
         orchestrator::PipelineOrchestrator,
         s3::S3Service,
@@ -205,30 +204,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     // Initialize OCR client via Cloudflare AI Gateway with PaddleOCR-VL
-    let modal_ocr = ModalOcrClient::new(config.cloudflare_gateway.clone());
+    let ocr_client = OcrClient::new(config.cloudflare_gateway.clone());
     info!("OCR client initialized via Cloudflare AI Gateway with PaddleOCR-VL");
 
     // Initialize NuExtract API client
-    let modal_extract = ModalExtractClient::new(config.nuextract.clone());
+    let extract_client = ExtractClient::new(config.nuextract.clone());
     info!("NuExtract API client initialized");
 
     // Initialize Embedding client via Cloudflare AI Gateway
-    let modal_embedding = ModalEmbeddingClient::new(config.cloudflare_gateway.clone());
+    let embedding_client = EmbeddingClient::new(config.cloudflare_gateway.clone());
     info!("Embedding client initialized via Cloudflare AI Gateway");
 
     // Initialize ARDA Credit Server API client
     let arda_api = ArdaApiClient::new(config.arda_api.clone());
     info!("ARDA Credit Server API client initialized");
-
-    // Modal heartbeat service no longer needed - all services migrated:
-    // - OCR: Cloudflare AI Gateway + PaddleOCR-VL (DeepInfra)
-    // - Extraction: NuExtract Direct API
-    // - Embeddings: Cloudflare AI Gateway + DeepInfra
-    // Note: Keeping modal_heartbeat code for backward compatibility if needed
-    let _modal_heartbeat = ModalHeartbeatService::new(config.modal.clone());
-    info!(
-        "Modal heartbeat service initialized (legacy - services migrated to Cloudflare/NuExtract)"
-    );
 
     // Initialize cleanup service
     let cleanup_config = CleanupConfig::from_env();
@@ -256,9 +245,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Initialize pipeline orchestrator
     let orchestrator = PipelineOrchestrator::new(
         document_db.clone(),
-        modal_ocr.clone(),
-        modal_extract.clone(),
-        modal_embedding.clone(),
+        ocr_client.clone(),
+        extract_client.clone(),
+        embedding_client.clone(),
         arda_api.clone(),
     );
     info!("Pipeline orchestrator initialized");
@@ -283,12 +272,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Initialize semantic search service
     let semantic_search =
-        SemanticSearchService::new(document_db.get_db_client(), modal_embedding.clone());
+        SemanticSearchService::new(document_db.get_db_client(), embedding_client.clone());
     info!("Semantic search service initialized");
 
     // Initialize field mapper service
     let field_mapper =
-        FieldMapperService::new(config.surrealdb_docs.clone(), modal_extract.clone()).await?;
+        FieldMapperService::new(config.surrealdb_docs.clone(), extract_client.clone()).await?;
     info!("Field mapper service initialized");
 
     // Initialize correlation service for document-to-loan-tape matching
