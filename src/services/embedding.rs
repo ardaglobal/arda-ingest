@@ -2,8 +2,8 @@ use crate::{
     config::CloudflareAIGatewayConfig,
     error::AppError,
     models::embedding::{
-        BatchEmbeddingRequest, BatchEmbeddingResponse, BatchEmbeddingResult, EmbeddingChunk,
-        EmbeddingMetadata, OpenAIEmbeddingRequest, OpenAIEmbeddingResponse,
+        BatchEmbeddingResult, EmbeddingChunk, EmbeddingMetadata, OpenAIEmbeddingRequest,
+        OpenAIEmbeddingResponse,
     },
 };
 use reqwest::{Client, StatusCode};
@@ -66,7 +66,7 @@ impl EmbeddingClient {
         info!("Generating embedding for text ({} characters)", text.len());
 
         // Create OpenAI-compatible request
-        let request_payload = OpenAIEmbeddingRequest::single(self.model.clone(), text.to_string());
+        let request_payload = OpenAIEmbeddingRequest::single(text.to_string());
 
         debug!("Sending POST request to Cloudflare AI Gateway embedding endpoint");
 
@@ -223,8 +223,6 @@ impl EmbeddingClient {
                 chunks: vec![],
                 total_chunks: 0,
                 successful: 0,
-                failed: 0,
-                processing_time_ms: 0.0,
             });
         }
 
@@ -285,8 +283,6 @@ impl EmbeddingClient {
             chunks: embedding_chunks,
             total_chunks,
             successful,
-            failed,
-            processing_time_ms,
         };
 
         // If any chunks failed, return an error since embedding failures block the pipeline
@@ -302,107 +298,6 @@ impl EmbeddingClient {
         }
 
         Ok(result)
-    }
-
-    /// Generate embeddings using batch API if supported
-    ///
-    /// This method attempts to use a batch embedding endpoint if available.
-    /// Falls back to individual requests if batch endpoint is not available.
-    #[allow(dead_code)]
-    async fn embed_batch_api(
-        &self,
-        document_id: &str,
-        chunks: Vec<String>,
-    ) -> Result<BatchEmbeddingResult, AppError> {
-        let total_chunks = chunks.len();
-        info!(
-            "Batch embedding {} chunks using batch API for document {}",
-            total_chunks, document_id
-        );
-
-        let request_payload = BatchEmbeddingRequest {
-            texts: chunks.clone(),
-        };
-
-        let response = self
-            .client
-            .post(&self.embedding_endpoint)
-            .header("Content-Type", "application/json")
-            .json(&request_payload)
-            .send()
-            .await
-            .map_err(|e| {
-                error!("Failed to send batch embedding request: {}", e);
-                AppError::ExternalApiError(format!("Batch embedding request failed: {}", e))
-            })?;
-
-        let status = response.status();
-
-        match status {
-            StatusCode::OK => {
-                let batch_response: BatchEmbeddingResponse =
-                    response.json().await.map_err(|e| {
-                        error!("Failed to parse batch embedding response: {}", e);
-                        AppError::ExternalApiError(format!(
-                            "Failed to parse batch embedding response: {}",
-                            e
-                        ))
-                    })?;
-
-                // Check for error
-                if let Some(error_msg) = batch_response.error {
-                    return Err(AppError::ExternalApiError(format!(
-                        "Batch embedding failed: {}",
-                        error_msg
-                    )));
-                }
-
-                // Extract results
-                let results = batch_response.results.ok_or_else(|| {
-                    AppError::ExternalApiError("No results in batch response".to_string())
-                })?;
-
-                // Create EmbeddingChunks from batch response
-                let mut embedding_chunks = Vec::new();
-                for (index, (chunk_text, result)) in chunks.iter().zip(results.iter()).enumerate() {
-                    let metadata = EmbeddingMetadata {
-                        model_version: result.model.clone(),
-                        processing_time_ms: batch_response.total_request_time_ms,
-                        page_number: None,
-                        char_count: chunk_text.len(),
-                    };
-
-                    let chunk = EmbeddingChunk::new(
-                        document_id.to_string(),
-                        index,
-                        chunk_text.clone(),
-                        result.embedding.clone(),
-                        metadata,
-                    );
-
-                    embedding_chunks.push(chunk);
-                }
-
-                Ok(BatchEmbeddingResult {
-                    total_chunks,
-                    successful: embedding_chunks.len(),
-                    failed: 0,
-                    processing_time_ms: batch_response.total_request_time_ms.unwrap_or(0.0),
-                    chunks: embedding_chunks,
-                })
-            }
-            _ => {
-                let error_text = response.text().await.unwrap_or_default();
-                error!(
-                    "Batch embedding failed with status {}: {}",
-                    status, error_text
-                );
-                Err(AppError::ExternalApiError(format!(
-                    "Batch embedding failed: {}",
-                    error_text
-                )))
-            }
-        }
     }
 }
 

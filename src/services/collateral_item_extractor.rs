@@ -47,14 +47,25 @@ impl CollateralItemExtractor {
                 .article_9_collateral
                 .intellectual_property
                 .included
-            || collateral_package.article_9_collateral.investment_property.included
-            || collateral_package.cash_collateral.as_ref().map(|cc| cc.included).unwrap_or(false)
+            || collateral_package
+                .article_9_collateral
+                .investment_property
+                .included
+            || collateral_package
+                .cash_collateral
+                .as_ref()
+                .map(|cc| cc.included)
+                .unwrap_or(false)
             || collateral_package
                 .real_property_collateral
                 .as_ref()
                 .map(|rp| rp.included)
                 .unwrap_or(false)
-            || collateral_package.proceeds_and_products.as_ref().map(|pp| pp.included).unwrap_or(false);
+            || collateral_package
+                .proceeds_and_products
+                .as_ref()
+                .map(|pp| pp.included)
+                .unwrap_or(false);
 
         if !has_any_collateral {
             info!("No collateral data found in package, skipping item extraction");
@@ -158,9 +169,7 @@ impl CollateralItemExtractor {
         if let Some(excluded_assets) = &collateral_package.excluded_assets {
             for excluded_asset in excluded_assets {
                 // Only create items for excluded assets that have at least an asset_type or description
-                if excluded_asset.asset_type.is_some()
-                    || excluded_asset.description.is_some()
-                {
+                if excluded_asset.asset_type.is_some() || excluded_asset.description.is_some() {
                     if let Some(item) = Self::extract_excluded_asset_item(
                         document_id,
                         user_id,

@@ -61,34 +61,19 @@ struct ImageUrl {
 /// OpenAI-compatible chat completion response
 #[derive(Debug, Deserialize)]
 struct ChatCompletionResponse {
-    #[allow(dead_code)]
-    id: String,
     choices: Vec<Choice>,
-    #[allow(dead_code)]
-    usage: Option<Usage>,
 }
 
 /// Chat completion choice
 #[derive(Debug, Deserialize)]
 struct Choice {
     message: AssistantMessage,
-    #[allow(dead_code)]
-    finish_reason: String,
 }
 
 /// Assistant message
 #[derive(Debug, Deserialize)]
 struct AssistantMessage {
     content: String,
-}
-
-/// Token usage information
-#[derive(Debug, Deserialize)]
-#[allow(dead_code)]
-struct Usage {
-    prompt_tokens: i32,
-    completion_tokens: i32,
-    total_tokens: i32,
 }
 
 impl OcrClient {
@@ -440,21 +425,6 @@ impl OcrClient {
                 )))
             }
         }
-    }
-
-    /// Process a single image through PaddleOCR-VL (convenience wrapper)
-    #[allow(dead_code)]
-    async fn process_image_ocr(&self, image_base64: &str) -> Result<String, AppError> {
-        Self::process_single_page_ocr(
-            &self.client,
-            &self.gateway_url,
-            &self.deepinfra_api_key,
-            &self.gateway_token,
-            &self.model,
-            &self.global_request_limiter,
-            image_base64,
-        )
-        .await
     }
 }
 

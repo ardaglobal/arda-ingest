@@ -5,14 +5,10 @@ pub struct Config {
     pub server: ServerConfig,
     pub s3: S3Config,
     pub arda_api: ArdaApiConfig,
-    #[allow(dead_code)]
     pub surrealdb: SurrealDbConfig,
-    pub surrealdb_docs: SurrealDbConfig,
     pub cloudflare_gateway: CloudflareAIGatewayConfig,
     pub nuextract: NuExtractConfig,
     pub openrouter: OpenRouterConfig,
-    #[allow(dead_code)]
-    pub default_originator_id: Option<uuid::Uuid>,
 }
 
 #[derive(Debug, Clone)]
@@ -107,24 +103,6 @@ impl Config {
                     .ok()
                     .filter(|s| !s.is_empty()),
             },
-            surrealdb_docs: SurrealDbConfig {
-                url: env::var("SURREALDB_DOCS_URL")
-                    .or_else(|_| env::var("SURREALDB_URL"))
-                    .unwrap_or_else(|_| "ws://localhost:8000".to_string()),
-                namespace: env::var("SURREALDB_DOCS_NAMESPACE")
-                    .or_else(|_| env::var("SURREALDB_NAMESPACE"))
-                    .unwrap_or_else(|_| "local".to_string()),
-                database: env::var("SURREALDB_DOCS_DATABASE")
-                    .unwrap_or_else(|_| "documents".to_string()),
-                username: env::var("SURREALDB_DOCS_USERNAME")
-                    .or_else(|_| env::var("SURREALDB_USERNAME"))
-                    .ok()
-                    .filter(|s| !s.is_empty()),
-                password: env::var("SURREALDB_DOCS_PASSWORD")
-                    .or_else(|_| env::var("SURREALDB_PASSWORD"))
-                    .ok()
-                    .filter(|s| !s.is_empty()),
-            },
             cloudflare_gateway: CloudflareAIGatewayConfig {
                 gateway_token: env::var("CLOUDFLARE_AI_GATEWAY_TOKEN")
                     .expect("CLOUDFLARE_AI_GATEWAY_TOKEN must be set"),
@@ -152,9 +130,6 @@ impl Config {
                 api_key: env::var("OPENROUTER_API_KEY").expect("OPENROUTER_API_KEY must be set"),
                 model: env::var("OPENROUTER_MODEL").ok(),
             },
-            default_originator_id: env::var("DEFAULT_ORIGINATOR_ID")
-                .ok()
-                .and_then(|s| uuid::Uuid::parse_str(&s).ok()),
         })
     }
 }

@@ -2,8 +2,7 @@ use crate::{
     config::NuExtractConfig,
     error::AppError,
     models::extraction::{
-        DocumentInfo, ExtractionMetadata, ExtractionResult, ExtractionTemplate,
-        GeneralExtractionSchema,
+        DocumentInfo, ExtractionMetadata, ExtractionResult, GeneralExtractionSchema,
     },
 };
 use reqwest::{Client, StatusCode};
@@ -48,11 +47,6 @@ struct ExtractResponse {
     /// Total tokens used
     #[serde(rename = "totalTokens")]
     total_tokens: usize,
-
-    /// Log probabilities (optional)
-    #[serde(default)]
-    #[allow(dead_code)]
-    logprobs: Option<f64>,
 }
 
 impl ExtractClient {
@@ -110,7 +104,10 @@ impl ExtractClient {
             // If there's a collateral_package, show its structure
             if let Some(collateral_pkg) = obj.get("collateral_package") {
                 if let Some(pkg_obj) = collateral_pkg.as_object() {
-                    info!("   collateral_package keys: {:?}", pkg_obj.keys().collect::<Vec<_>>());
+                    info!(
+                        "   collateral_package keys: {:?}",
+                        pkg_obj.keys().collect::<Vec<_>>()
+                    );
                 }
             }
 
@@ -118,7 +115,8 @@ impl ExtractClient {
             if let Some(context) = obj.get("_context") {
                 if let Some(context_str) = context.as_str() {
                     info!("   _context length: {} characters", context_str.len());
-                    info!("   _context preview: {}...",
+                    info!(
+                        "   _context preview: {}...",
                         if context_str.len() > 100 {
                             &context_str[..100]
                         } else {
@@ -139,36 +137,6 @@ impl ExtractClient {
         self.perform_extraction(text, schema).await
     }
 
-    /// Extract structured information from text using NuExtract
-    ///
-    /// # Arguments
-    /// * `text` - Preprocessed text to extract from
-    /// * `template` - Extraction schema template (defines what to extract)
-    ///
-    /// # Returns
-    /// ExtractionResult with structured data matching the template
-    #[allow(dead_code)]
-    pub async fn extract(
-        &self,
-        text: &str,
-        template: &ExtractionTemplate,
-    ) -> Result<ExtractionResult, AppError> {
-        info!(
-            "Extracting structured data from text ({} characters)",
-            text.len()
-        );
-
-        debug!("Using extraction template: {:?}", template);
-
-        // Serialize template to JSON
-        let schema = serde_json::to_value(template).map_err(|e| {
-            error!("Failed to serialize extraction template: {}", e);
-            AppError::InternalError(format!("Template serialization failed: {}", e))
-        })?;
-
-        self.perform_extraction(text, schema).await
-    }
-
     /// Internal method to perform the actual extraction with a schema Value
     async fn perform_extraction(
         &self,
@@ -177,7 +145,8 @@ impl ExtractClient {
     ) -> Result<ExtractionResult, AppError> {
         info!("🔄 Starting NuExtract extraction");
         info!("   Text length: {} characters", text.len());
-        info!("   Text preview (first 200 chars): {}",
+        info!(
+            "   Text preview (first 200 chars): {}",
             if text.len() > 200 {
                 format!("{}...", &text[..200])
             } else {
@@ -258,7 +227,8 @@ impl ExtractClient {
 
                 // Check if result is empty and warn
                 let is_empty = extracted_json.is_null()
-                    || (extracted_json.is_object() && extracted_json.as_object().unwrap().is_empty())
+                    || (extracted_json.is_object()
+                        && extracted_json.as_object().unwrap().is_empty())
                     || (extracted_json.is_array() && extracted_json.as_array().unwrap().is_empty());
 
                 if is_empty {
@@ -267,7 +237,10 @@ impl ExtractClient {
                     warn!("   1. NuExtract project schema doesn't match the template structure");
                     warn!("   2. Or the text doesn't contain extractable information");
                     warn!("   3. Or NuExtract couldn't parse the template");
-                    warn!("   Output tokens: {} (should be much higher for successful extraction)", extract_response.output_tokens);
+                    warn!(
+                        "   Output tokens: {} (should be much higher for successful extraction)",
+                        extract_response.output_tokens
+                    );
                 }
 
                 // Log the raw extraction response for debugging
@@ -455,57 +428,6 @@ impl ExtractClient {
         Ok(results)
     }
 
-    /// Extract structured information from multiple text sections in batch
-    ///
-    /// Processes each section independently and aggregates results.
-    ///
-    /// # Arguments
-    /// * `sections` - Vector of preprocessed text sections
-    /// * `template` - Extraction schema template
-    ///
-    /// # Returns
-    /// Vector of ExtractionResults, one per section
-    #[allow(dead_code)]
-    pub async fn extract_batch(
-        &self,
-        sections: &[String],
-        template: &ExtractionTemplate,
-    ) -> Result<Vec<ExtractionResult>, AppError> {
-        info!("Batch extracting from {} sections", sections.len());
-
-        let mut results = Vec::new();
-
-        for (i, section) in sections.iter().enumerate() {
-            debug!("Processing section {}/{}", i + 1, sections.len());
-
-            match self.extract(section, template).await {
-                Ok(result) => {
-                    results.push(result);
-                }
-                Err(e) => {
-                    warn!("Failed to extract section {}: {}", i + 1, e);
-                    // Continue with other sections even if one fails
-                    // We could make this configurable (fail fast vs. best effort)
-                }
-            }
-        }
-
-        if results.is_empty() {
-            error!("All extraction attempts failed");
-            return Err(AppError::ExternalApiError(
-                "All extraction attempts failed".to_string(),
-            ));
-        }
-
-        info!(
-            "Batch extraction completed: {}/{} sections successful",
-            results.len(),
-            sections.len()
-        );
-
-        Ok(results)
-    }
-
     /// Extract structured information and return raw JSON Value (for custom schemas)
     ///
     /// Note: With NuExtract API, the schema must be pre-configured in the project settings.
@@ -647,19 +569,5 @@ mod tests {
         let client = ExtractClient::new(config);
         assert_eq!(client.base_url, "https://nuextract.ai/api");
         assert_eq!(client.project_id, "test-project-id");
-    }
-
-    #[test]
-    fn test_template_serialization() {
-        let template = ExtractionTemplate::default_template();
-        let json = serde_json::to_value(&template).unwrap();
-
-        // Should be valid JSON
-        assert!(json.is_object());
-
-        // Should have the expected structure
-        assert!(json.get("document_info").is_some());
-        assert!(json.get("parties").is_some());
-        assert!(json.get("financial_terms").is_some());
     }
 }
