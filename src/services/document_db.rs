@@ -2477,7 +2477,7 @@ impl DocumentDbService {
         let secured_party_name = merged_package.secured_party_name.as_deref().unwrap_or("");
 
         // Check for template examples in grantor_name, issuer_name, and secured_party_name
-        let entity_names_to_check = vec![grantor_name, issuer_name, secured_party_name];
+        let entity_names_to_check = [grantor_name, issuer_name, secured_party_name];
         let has_template_example = entity_names_to_check.iter().any(|name| {
             !name.trim().is_empty()
                 && template_examples
