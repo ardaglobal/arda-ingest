@@ -1,4 +1,12 @@
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
+
+/// Helper function to deserialize null as false for boolean fields
+fn deserialize_null_as_false<'de, D>(deserializer: D) -> Result<bool, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Ok(Option::<bool>::deserialize(deserializer)?.unwrap_or(false))
+}
 
 /// Complete collateral package extracted from Security Agreements and Credit Agreements
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -12,27 +20,32 @@ pub struct CollateralPackage {
     // Main collateral categories
     pub pledged_securities: Option<PledgedSecurities>,
     pub article_9_collateral: Article9Collateral,
-    pub cash_collateral: CashCollateral,
+    pub cash_collateral: Option<CashCollateral>,
     pub real_property_collateral: Option<RealPropertyCollateral>,
-    pub proceeds_and_products: ProceedsAndProducts,
+    pub proceeds_and_products: Option<ProceedsAndProducts>,
 
     // Exclusions
-    pub excluded_assets: Vec<ExcludedAsset>,
+    pub excluded_assets: Option<Vec<ExcludedAsset>>,
 
     // Perfection requirements
-    pub perfection_requirements: PerfectionRequirements,
-
-    // Covenants
-    pub collateral_maintenance_covenants: Vec<CollateralCovenant>,
+    pub perfection_requirements: Option<PerfectionRequirements>,
 
     // Cross-collateralization
     pub cross_collateralization: CrossCollateralization,
 
-    // Enforcement
-    pub enforcement_rights: EnforcementRights,
-    pub release_conditions: ReleaseConditions,
-
     // Borrowing base (if applicable)
+    pub borrowing_base: Option<BorrowingBase>,
+
+    // Enforcement and release (combined)
+    pub enforcement_and_release: Option<EnforcementAndRelease>,
+
+    // OLD FIELDS - Kept for backward compatibility during migration
+    // Will be removed in future cleanup after data migration
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub enforcement_rights: Option<EnforcementRights>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub release_conditions: Option<ReleaseConditions>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub collateral_value_metrics: Option<CollateralValueMetrics>,
 }
 
@@ -61,6 +74,7 @@ pub struct PledgedDebt {
     pub principal_amount: Option<f64>,
     pub instrument_type: Option<String>, // "promissory note", "bond", "debenture"
     pub maturity_date: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_null_as_false")]
     pub intercompany_flag: bool,
     pub schedule_reference: Option<String>,
 }
@@ -73,18 +87,22 @@ pub struct Article9Collateral {
     pub equipment: CollateralCategory,
     pub intellectual_property: IntellectualProperty,
     pub deposit_accounts: DepositAccounts,
-    pub investment_property: bool,
+    pub investment_property: CollateralCategory,
     pub general_intangibles: CollateralCategory,
-    pub chattel_paper: bool,
-    pub documents: bool,
-    pub instruments: bool,
-    pub letter_of_credit_rights: bool,
+    pub chattel_paper: CollateralCategory,
+    pub documents: CollateralCategory,
+    pub goods: CollateralCategory,
+    pub instruments: CollateralCategory,
+    pub books_and_records: CollateralCategory,
+    pub fixtures: CollateralCategory,
+    pub letter_of_credit_rights: CollateralCategory,
     pub commercial_tort_claims: CommercialTortClaims,
 }
 
 /// Standard collateral category
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CollateralCategory {
+    #[serde(default, deserialize_with = "deserialize_null_as_false")]
     pub included: bool,
     pub description: Option<String>,
     pub eligibility_criteria: Option<Vec<String>>,
@@ -93,6 +111,7 @@ pub struct CollateralCategory {
 /// Inventory collateral with location tracking
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct InventoryCollateral {
+    #[serde(default, deserialize_with = "deserialize_null_as_false")]
     pub included: bool,
     pub description: Option<String>,
     pub eligibility_criteria: Option<Vec<String>>,
@@ -103,10 +122,12 @@ pub struct InventoryCollateral {
 /// Intellectual property collateral
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct IntellectualProperty {
+    #[serde(default, deserialize_with = "deserialize_null_as_false")]
     pub included: bool,
     pub patents: IpCategory,
     pub trademarks: IpCategory,
     pub copyrights: IpCategory,
+    #[serde(default, deserialize_with = "deserialize_null_as_false")]
     pub trade_secrets: bool,
     pub excluded_ip: Option<Vec<String>>,
 }
@@ -114,7 +135,9 @@ pub struct IntellectualProperty {
 /// Intellectual property category
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct IpCategory {
+    #[serde(default, deserialize_with = "deserialize_null_as_false")]
     pub included: bool,
+    #[serde(default, deserialize_with = "deserialize_null_as_false")]
     pub registration_required: bool,
     pub specific_items: Option<Vec<String>>, // Patent/trademark numbers if enumerated
 }
@@ -122,7 +145,9 @@ pub struct IpCategory {
 /// Deposit accounts collateral
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DepositAccounts {
+    #[serde(default, deserialize_with = "deserialize_null_as_false")]
     pub included: bool,
+    #[serde(default, deserialize_with = "deserialize_null_as_false")]
     pub control_agreements_required: bool,
     pub excluded_accounts: Option<Vec<String>>,
 }
@@ -130,6 +155,7 @@ pub struct DepositAccounts {
 /// Commercial tort claims
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CommercialTortClaims {
+    #[serde(default, deserialize_with = "deserialize_null_as_false")]
     pub included: bool,
     pub specific_claims: Option<Vec<String>>,
 }
@@ -137,8 +163,11 @@ pub struct CommercialTortClaims {
 /// Cash collateral provisions
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CashCollateral {
+    #[serde(default, deserialize_with = "deserialize_null_as_false")]
     pub included: bool,
+    #[serde(default, deserialize_with = "deserialize_null_as_false")]
     pub cash_dominion_required: bool,
+    #[serde(default, deserialize_with = "deserialize_null_as_false")]
     pub lockbox_required: bool,
     pub minimum_amount: Option<f64>,
 }
@@ -146,6 +175,7 @@ pub struct CashCollateral {
 /// Proceeds and products of collateral
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProceedsAndProducts {
+    #[serde(default, deserialize_with = "deserialize_null_as_false")]
     pub included: bool,
     pub description: Option<String>, // "all proceeds and products of any and all of the foregoing"
 }
@@ -153,6 +183,7 @@ pub struct ProceedsAndProducts {
 /// Real property collateral
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RealPropertyCollateral {
+    #[serde(default, deserialize_with = "deserialize_null_as_false")]
     pub included: bool,
     pub properties: Vec<Property>,
 }
@@ -162,6 +193,7 @@ pub struct RealPropertyCollateral {
 pub struct Property {
     pub address: Option<String>,
     pub property_type: Option<String>, // "owned", "leasehold"
+    #[serde(default, deserialize_with = "deserialize_null_as_false")]
     pub mortgage_required: bool,
 }
 
@@ -176,31 +208,21 @@ pub struct ExcludedAsset {
 /// Perfection requirements for security interest
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PerfectionRequirements {
+    #[serde(default, deserialize_with = "deserialize_null_as_false")]
     pub ucc_filing_required: bool,
     pub ucc_filing_jurisdictions: Option<Vec<String>>,
+    #[serde(default, deserialize_with = "deserialize_null_as_false")]
     pub control_agreements_required: bool,
+    #[serde(default, deserialize_with = "deserialize_null_as_false")]
     pub possession_required: bool,
-    pub intellectual_property_recordation: IpRecordation,
-}
-
-/// IP recordation requirements
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct IpRecordation {
-    pub uspto_filing_required: bool,
-    pub copyright_office_filing_required: bool,
-}
-
-/// Collateral maintenance covenant
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct CollateralCovenant {
-    pub covenant_type: Option<String>, // "eligibility", "concentration", "appraisal"
-    pub requirement: Option<String>,
-    pub frequency: Option<String>, // "daily", "monthly", "quarterly"
+    #[serde(default, deserialize_with = "deserialize_null_as_false")]
+    pub intellectual_property_recordation: bool,
 }
 
 /// Cross-collateralization provisions
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CrossCollateralization {
+    #[serde(default, deserialize_with = "deserialize_null_as_false")]
     pub applies_to_multiple_facilities: bool,
     pub secured_obligations_description: Option<String>,
 }
@@ -208,23 +230,30 @@ pub struct CrossCollateralization {
 /// Enforcement rights of secured party
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EnforcementRights {
+    #[serde(default, deserialize_with = "deserialize_null_as_false")]
     pub foreclosure_rights: bool,
+    #[serde(default, deserialize_with = "deserialize_null_as_false")]
     pub self_help_repossession: bool,
+    #[serde(default, deserialize_with = "deserialize_null_as_false")]
     pub notification_required: bool,
+    #[serde(default, deserialize_with = "deserialize_null_as_false")]
     pub commercially_reasonable_disposition: bool,
 }
 
 /// Release conditions for collateral
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ReleaseConditions {
+    #[serde(default, deserialize_with = "deserialize_null_as_false")]
     pub automatic_release_on_asset_sale: bool,
     pub permitted_asset_dispositions_threshold: Option<f64>,
+    #[serde(default, deserialize_with = "deserialize_null_as_false")]
     pub release_on_full_repayment: bool,
 }
 
 /// Collateral value metrics (borrowing base)
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CollateralValueMetrics {
+    #[serde(default, deserialize_with = "deserialize_null_as_false")]
     pub borrowing_base_applicable: bool,
     pub advance_rates: AdvanceRates,
     pub concentration_limits: Vec<ConcentrationLimit>,
@@ -243,4 +272,20 @@ pub struct AdvanceRates {
 pub struct ConcentrationLimit {
     pub limit_type: Option<String>, // "single obligor", "industry"
     pub maximum_percentage: Option<f32>,
+}
+
+/// Borrowing base collateral value metrics (replaces CollateralValueMetrics)
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BorrowingBase {
+    #[serde(default, deserialize_with = "deserialize_null_as_false")]
+    pub borrowing_base_applicable: bool,
+    pub advance_rates: AdvanceRates,
+    pub concentration_limits: Vec<ConcentrationLimit>,
+}
+
+/// Combined enforcement rights and release conditions
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EnforcementAndRelease {
+    pub enforcement_rights: EnforcementRights,
+    pub release_conditions: ReleaseConditions,
 }

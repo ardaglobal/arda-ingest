@@ -192,7 +192,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     // Initialize document database service
-    let document_db = DocumentDbService::new(config.surrealdb_docs.clone()).await?;
+    let document_db = DocumentDbService::new(config.surrealdb.clone()).await?;
     info!("Document database service initialized");
 
     // Initialize covenant table indexes
@@ -277,7 +277,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Initialize field mapper service
     let field_mapper =
-        FieldMapperService::new(config.surrealdb_docs.clone(), extract_client.clone()).await?;
+        FieldMapperService::new(config.surrealdb.clone(), extract_client.clone()).await?;
     info!("Field mapper service initialized");
 
     // Initialize correlation service for document-to-loan-tape matching

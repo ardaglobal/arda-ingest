@@ -47,13 +47,25 @@ impl CollateralItemExtractor {
                 .article_9_collateral
                 .intellectual_property
                 .included
-            || collateral_package.cash_collateral.included
+            || collateral_package
+                .article_9_collateral
+                .investment_property
+                .included
+            || collateral_package
+                .cash_collateral
+                .as_ref()
+                .map(|cc| cc.included)
+                .unwrap_or(false)
             || collateral_package
                 .real_property_collateral
                 .as_ref()
                 .map(|rp| rp.included)
                 .unwrap_or(false)
-            || collateral_package.proceeds_and_products.included;
+            || collateral_package
+                .proceeds_and_products
+                .as_ref()
+                .map(|pp| pp.included)
+                .unwrap_or(false);
 
         if !has_any_collateral {
             info!("No collateral data found in package, skipping item extraction");
@@ -107,15 +119,17 @@ impl CollateralItemExtractor {
         ));
 
         // Extract cash collateral
-        if collateral_package.cash_collateral.included {
-            if let Some(item) = Self::extract_cash_collateral_item(
-                document_id,
-                user_id,
-                grantor_name,
-                secured_party_name,
-                &collateral_package.cash_collateral,
-            ) {
-                items.push(item);
+        if let Some(cash_collateral) = &collateral_package.cash_collateral {
+            if cash_collateral.included {
+                if let Some(item) = Self::extract_cash_collateral_item(
+                    document_id,
+                    user_id,
+                    grantor_name,
+                    secured_party_name,
+                    cash_collateral,
+                ) {
+                    items.push(item);
+                }
             }
         }
 
@@ -137,15 +151,35 @@ impl CollateralItemExtractor {
         }
 
         // Extract proceeds and products
-        if collateral_package.proceeds_and_products.included {
-            if let Some(item) = Self::extract_proceeds_item(
-                document_id,
-                user_id,
-                grantor_name,
-                secured_party_name,
-                &collateral_package.proceeds_and_products,
-            ) {
-                items.push(item);
+        if let Some(proceeds_and_products) = &collateral_package.proceeds_and_products {
+            if proceeds_and_products.included {
+                if let Some(item) = Self::extract_proceeds_item(
+                    document_id,
+                    user_id,
+                    grantor_name,
+                    secured_party_name,
+                    proceeds_and_products,
+                ) {
+                    items.push(item);
+                }
+            }
+        }
+
+        // Extract excluded assets
+        if let Some(excluded_assets) = &collateral_package.excluded_assets {
+            for excluded_asset in excluded_assets {
+                // Only create items for excluded assets that have at least an asset_type or description
+                if excluded_asset.asset_type.is_some() || excluded_asset.description.is_some() {
+                    if let Some(item) = Self::extract_excluded_asset_item(
+                        document_id,
+                        user_id,
+                        grantor_name,
+                        secured_party_name,
+                        excluded_asset,
+                    ) {
+                        items.push(item);
+                    }
+                }
             }
         }
 
@@ -370,17 +404,17 @@ impl CollateralItemExtractor {
         }
 
         // Investment Property
-        if article_9.investment_property {
-            let item = CollateralItem::new(
-                document_id.to_string(),
-                user_id.to_string(),
-                grantor_name.to_string(),
-                secured_party_name.to_string(),
-                "Investment Property".to_string(),
-                "investment_property".to_string(),
-                "All investment property and financial assets".to_string(),
-            );
-            items.push(item);
+        if article_9.investment_property.included {
+            if let Some(item) = Self::extract_article_9_category_item(
+                document_id,
+                user_id,
+                grantor_name,
+                secured_party_name,
+                "investment_property",
+                &article_9.investment_property,
+            ) {
+                items.push(item);
+            }
         }
 
         // General Intangibles
@@ -397,41 +431,100 @@ impl CollateralItemExtractor {
             }
         }
 
-        // Other Article 9 categories
-        let other_categories = vec![
-            (
+        // Chattel Paper
+        if article_9.chattel_paper.included {
+            if let Some(item) = Self::extract_article_9_category_item(
+                document_id,
+                user_id,
+                grantor_name,
+                secured_party_name,
                 "chattel_paper",
-                article_9.chattel_paper,
-                "All chattel paper and related rights",
-            ),
-            (
-                "documents",
-                article_9.documents,
-                "All documents and document rights",
-            ),
-            (
-                "instruments",
-                article_9.instruments,
-                "All instruments and negotiable instruments",
-            ),
-            (
-                "letter_of_credit_rights",
-                article_9.letter_of_credit_rights,
-                "All letter of credit rights",
-            ),
-        ];
+                &article_9.chattel_paper,
+            ) {
+                items.push(item);
+            }
+        }
 
-        for (category_type, included, description) in other_categories {
-            if included {
-                let item = CollateralItem::new(
-                    document_id.to_string(),
-                    user_id.to_string(),
-                    grantor_name.to_string(),
-                    secured_party_name.to_string(),
-                    Self::format_category_name(category_type),
-                    category_type.to_string(),
-                    description.to_string(),
-                );
+        // Documents
+        if article_9.documents.included {
+            if let Some(item) = Self::extract_article_9_category_item(
+                document_id,
+                user_id,
+                grantor_name,
+                secured_party_name,
+                "documents",
+                &article_9.documents,
+            ) {
+                items.push(item);
+            }
+        }
+
+        // Goods
+        if article_9.goods.included {
+            if let Some(item) = Self::extract_article_9_category_item(
+                document_id,
+                user_id,
+                grantor_name,
+                secured_party_name,
+                "goods",
+                &article_9.goods,
+            ) {
+                items.push(item);
+            }
+        }
+
+        // Instruments
+        if article_9.instruments.included {
+            if let Some(item) = Self::extract_article_9_category_item(
+                document_id,
+                user_id,
+                grantor_name,
+                secured_party_name,
+                "instruments",
+                &article_9.instruments,
+            ) {
+                items.push(item);
+            }
+        }
+
+        // Books and Records
+        if article_9.books_and_records.included {
+            if let Some(item) = Self::extract_article_9_category_item(
+                document_id,
+                user_id,
+                grantor_name,
+                secured_party_name,
+                "books_and_records",
+                &article_9.books_and_records,
+            ) {
+                items.push(item);
+            }
+        }
+
+        // Fixtures
+        if article_9.fixtures.included {
+            if let Some(item) = Self::extract_article_9_category_item(
+                document_id,
+                user_id,
+                grantor_name,
+                secured_party_name,
+                "fixtures",
+                &article_9.fixtures,
+            ) {
+                items.push(item);
+            }
+        }
+
+        // Letter of Credit Rights
+        if article_9.letter_of_credit_rights.included {
+            if let Some(item) = Self::extract_article_9_category_item(
+                document_id,
+                user_id,
+                grantor_name,
+                secured_party_name,
+                "letter_of_credit_rights",
+                &article_9.letter_of_credit_rights,
+            ) {
                 items.push(item);
             }
         }
@@ -817,9 +910,66 @@ impl CollateralItemExtractor {
             "general_intangibles" => "General Intangibles".to_string(),
             "chattel_paper" => "Chattel Paper".to_string(),
             "documents" => "Documents".to_string(),
+            "goods" => "Goods".to_string(),
             "instruments" => "Instruments".to_string(),
+            "books_and_records" => "Books and Records".to_string(),
+            "fixtures" => "Fixtures".to_string(),
+            "investment_property" => "Investment Property".to_string(),
             "letter_of_credit_rights" => "Letter of Credit Rights".to_string(),
             _ => Self::capitalize_first(category_type),
         }
+    }
+
+    /// Extract excluded asset item
+    fn extract_excluded_asset_item(
+        document_id: &str,
+        user_id: &str,
+        grantor_name: &str,
+        secured_party_name: &str,
+        excluded_asset: &crate::models::collateral::ExcludedAsset,
+    ) -> Option<CollateralItem> {
+        let asset_type = excluded_asset
+            .asset_type
+            .as_deref()
+            .unwrap_or("excluded asset");
+
+        // Create name from asset type
+        let name = format!("Excluded: {}", Self::capitalize_first(asset_type));
+
+        // Build description from available fields
+        let mut description_parts = Vec::new();
+
+        description_parts.push(format!("{} (excluded from collateral)", asset_type));
+
+        if let Some(exclusion_reason) = &excluded_asset.exclusion_reason {
+            if !exclusion_reason.trim().is_empty() {
+                description_parts.push(format!("Reason: {}", exclusion_reason));
+            }
+        }
+
+        if let Some(description) = &excluded_asset.description {
+            if !description.trim().is_empty() {
+                description_parts.push(description.clone());
+            }
+        }
+
+        let description = description_parts.join(" - ");
+
+        Some(
+            CollateralItem::new(
+                document_id.to_string(),
+                user_id.to_string(),
+                grantor_name.to_string(),
+                secured_party_name.to_string(),
+                name,
+                "excluded_asset".to_string(),
+                description,
+            )
+            .with_metadata(serde_json::json!({
+                "asset_type": excluded_asset.asset_type,
+                "exclusion_reason": excluded_asset.exclusion_reason,
+                "description": excluded_asset.description
+            })),
+        )
     }
 }

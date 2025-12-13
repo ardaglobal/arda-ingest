@@ -2294,10 +2294,54 @@ impl PipelineOrchestrator {
 
         info!("Extraction complete: {} results", extraction_results.len());
 
-        // Store new extraction results
-        self.document_db
-            .store_extraction_results(document_id, extraction_results.clone())
-            .await?;
+        // Check if any collateral was extracted from the Generic template
+        let has_collateral = extraction_results.iter().any(|result| {
+            result
+                .extraction
+                .additional_fields
+                .as_object()
+                .and_then(|obj| obj.get("collateral_package"))
+                .is_some()
+        });
+
+        let extraction_results = if !has_collateral {
+            info!("No collateral found with Generic template, retrying with SecurityAgreement template for better collateral extraction");
+
+            // Retry with SecurityAgreement template specifically for collateral
+            let security_template =
+                ExtractionTemplate::for_document_type(DocumentType::SecurityAgreement);
+            let security_template_json = serde_json::to_value(&security_template).map_err(|e| {
+                error!("Failed to serialize SecurityAgreement template: {}", e);
+                AppError::InternalError(format!(
+                    "SecurityAgreement template serialization failed: {}",
+                    e
+                ))
+            })?;
+
+            let security_results = self
+                .extract_client
+                .extract_batch_with_json_template(&sections, &security_template_json)
+                .await?;
+
+            info!(
+                "SecurityAgreement template extraction complete: {} results",
+                security_results.len()
+            );
+
+            // Store the new results
+            self.document_db
+                .store_extraction_results(document_id, security_results.clone())
+                .await?;
+
+            security_results
+        } else {
+            // Store the original results
+            self.document_db
+                .store_extraction_results(document_id, extraction_results.clone())
+                .await?;
+
+            extraction_results
+        };
 
         // OPTIMIZATION: Store covenants and collaterals asynchronously in background
         let doc_id_for_background_task = *document_id;
