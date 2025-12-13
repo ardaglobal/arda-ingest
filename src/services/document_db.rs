@@ -2909,10 +2909,17 @@ impl DocumentDbService {
             AppError::InternalError(format!("Collateral count failed: {}", e))
         })?;
 
-        let total: Option<usize> = count_result.take(0).map_err(|e| {
-            error!("Failed to take collateral count: {}", e);
-            AppError::InternalError(format!("Failed to extract count: {}", e))
+        // For count queries, we need to handle the scalar result differently
+        // SurrealDB returns count() as a single value in a result set
+        let count_records: Vec<serde_json::Value> = count_result.take(0).map_err(|e| {
+            error!("Failed to take collateral count result: {}", e);
+            AppError::InternalError(format!("Failed to extract count result: {}", e))
         })?;
+
+        let total: Option<usize> = count_records
+            .first()
+            .and_then(|v| v.as_u64())
+            .map(|v| v as usize);
 
         let total_count = total.unwrap_or(0);
 
