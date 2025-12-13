@@ -103,7 +103,35 @@ impl ExtractClient {
             text.len()
         );
 
-        debug!("Using JSON template for extraction");
+        info!("📋 Template structure:");
+        if let Some(obj) = template_value.as_object() {
+            info!("   Top-level keys: {:?}", obj.keys().collect::<Vec<_>>());
+
+            // If there's a collateral_package, show its structure
+            if let Some(collateral_pkg) = obj.get("collateral_package") {
+                if let Some(pkg_obj) = collateral_pkg.as_object() {
+                    info!("   collateral_package keys: {:?}", pkg_obj.keys().collect::<Vec<_>>());
+                }
+            }
+
+            // Check for _context field
+            if let Some(context) = obj.get("_context") {
+                if let Some(context_str) = context.as_str() {
+                    info!("   _context length: {} characters", context_str.len());
+                    info!("   _context preview: {}...",
+                        if context_str.len() > 100 {
+                            &context_str[..100]
+                        } else {
+                            context_str
+                        }
+                    );
+                } else {
+                    info!("   _context: NOT a string (unexpected)");
+                }
+            } else {
+                info!("   _context: NOT present");
+            }
+        }
 
         // Use the template Value directly
         let schema = template_value.clone();
@@ -147,6 +175,16 @@ impl ExtractClient {
         text: &str,
         _schema: Value, // Schema is ignored - must be pre-configured in NuExtract project
     ) -> Result<ExtractionResult, AppError> {
+        info!("🔄 Starting NuExtract extraction");
+        info!("   Text length: {} characters", text.len());
+        info!("   Text preview (first 200 chars): {}",
+            if text.len() > 200 {
+                format!("{}...", &text[..200])
+            } else {
+                text.to_string()
+            }
+        );
+
         debug!("Waiting for global extract request permit...");
 
         // Acquire global semaphore permit to limit concurrent requests across all documents
@@ -159,6 +197,8 @@ impl ExtractClient {
         let extract_url = format!("{}/projects/{}/extract", self.base_url, self.project_id);
 
         debug!("Acquired global extract request permit, sending POST request to NuExtract API");
+        info!("   API endpoint: {}", extract_url);
+        info!("   Project ID: {}", self.project_id);
 
         // Send request to NuExtract API with text/plain content type
         let response = self
@@ -215,6 +255,20 @@ impl ExtractClient {
 
                 // The extracted data is in the "result" field
                 let extracted_json = extract_response.result;
+
+                // Check if result is empty and warn
+                let is_empty = extracted_json.is_null()
+                    || (extracted_json.is_object() && extracted_json.as_object().unwrap().is_empty())
+                    || (extracted_json.is_array() && extracted_json.as_array().unwrap().is_empty());
+
+                if is_empty {
+                    warn!("⚠️  NuExtract returned EMPTY result!");
+                    warn!("   This likely means:");
+                    warn!("   1. NuExtract project schema doesn't match the template structure");
+                    warn!("   2. Or the text doesn't contain extractable information");
+                    warn!("   3. Or NuExtract couldn't parse the template");
+                    warn!("   Output tokens: {} (should be much higher for successful extraction)", extract_response.output_tokens);
+                }
 
                 // Log the raw extraction response for debugging
                 info!("NuExtract extracted data:");

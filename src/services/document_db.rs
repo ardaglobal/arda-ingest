@@ -2108,8 +2108,20 @@ impl DocumentDbService {
                 package.article_9_collateral.intellectual_property.included;
             merged.article_9_collateral.deposit_accounts.included |=
                 package.article_9_collateral.deposit_accounts.included;
-            merged.article_9_collateral.investment_property |=
-                package.article_9_collateral.investment_property;
+            merged.article_9_collateral.investment_property.included |=
+                package.article_9_collateral.investment_property.included;
+            if merged
+                .article_9_collateral
+                .investment_property
+                .description
+                .is_none()
+            {
+                merged.article_9_collateral.investment_property.description = package
+                    .article_9_collateral
+                    .investment_property
+                    .description
+                    .clone();
+            }
             merged.article_9_collateral.general_intangibles.included |=
                 package.article_9_collateral.general_intangibles.included;
             if merged
@@ -2124,11 +2136,82 @@ impl DocumentDbService {
                     .description
                     .clone();
             }
-            merged.article_9_collateral.chattel_paper |= package.article_9_collateral.chattel_paper;
-            merged.article_9_collateral.documents |= package.article_9_collateral.documents;
-            merged.article_9_collateral.instruments |= package.article_9_collateral.instruments;
-            merged.article_9_collateral.letter_of_credit_rights |=
-                package.article_9_collateral.letter_of_credit_rights;
+            merged.article_9_collateral.chattel_paper.included |=
+                package.article_9_collateral.chattel_paper.included;
+            if merged
+                .article_9_collateral
+                .chattel_paper
+                .description
+                .is_none()
+            {
+                merged.article_9_collateral.chattel_paper.description = package
+                    .article_9_collateral
+                    .chattel_paper
+                    .description
+                    .clone();
+            }
+            merged.article_9_collateral.documents.included |=
+                package.article_9_collateral.documents.included;
+            if merged.article_9_collateral.documents.description.is_none() {
+                merged.article_9_collateral.documents.description =
+                    package.article_9_collateral.documents.description.clone();
+            }
+            merged.article_9_collateral.goods.included |=
+                package.article_9_collateral.goods.included;
+            if merged.article_9_collateral.goods.description.is_none() {
+                merged.article_9_collateral.goods.description =
+                    package.article_9_collateral.goods.description.clone();
+            }
+            merged.article_9_collateral.instruments.included |=
+                package.article_9_collateral.instruments.included;
+            if merged
+                .article_9_collateral
+                .instruments
+                .description
+                .is_none()
+            {
+                merged.article_9_collateral.instruments.description =
+                    package.article_9_collateral.instruments.description.clone();
+            }
+            merged.article_9_collateral.books_and_records.included |=
+                package.article_9_collateral.books_and_records.included;
+            if merged
+                .article_9_collateral
+                .books_and_records
+                .description
+                .is_none()
+            {
+                merged.article_9_collateral.books_and_records.description = package
+                    .article_9_collateral
+                    .books_and_records
+                    .description
+                    .clone();
+            }
+            merged.article_9_collateral.fixtures.included |=
+                package.article_9_collateral.fixtures.included;
+            if merged.article_9_collateral.fixtures.description.is_none() {
+                merged.article_9_collateral.fixtures.description =
+                    package.article_9_collateral.fixtures.description.clone();
+            }
+            merged.article_9_collateral.letter_of_credit_rights.included |= package
+                .article_9_collateral
+                .letter_of_credit_rights
+                .included;
+            if merged
+                .article_9_collateral
+                .letter_of_credit_rights
+                .description
+                .is_none()
+            {
+                merged
+                    .article_9_collateral
+                    .letter_of_credit_rights
+                    .description = package
+                    .article_9_collateral
+                    .letter_of_credit_rights
+                    .description
+                    .clone();
+            }
             merged.article_9_collateral.commercial_tort_claims.included |=
                 package.article_9_collateral.commercial_tort_claims.included;
 
@@ -2147,42 +2230,56 @@ impl DocumentDbService {
             }
 
             // Merge cash collateral
-            merged.cash_collateral.included |= package.cash_collateral.included;
-            merged.cash_collateral.cash_dominion_required |=
-                package.cash_collateral.cash_dominion_required;
-            merged.cash_collateral.lockbox_required |= package.cash_collateral.lockbox_required;
-            if merged.cash_collateral.minimum_amount.is_none() {
-                merged.cash_collateral.minimum_amount = package.cash_collateral.minimum_amount;
+            if let Some(package_cash) = &package.cash_collateral {
+                if let Some(merged_cash) = &mut merged.cash_collateral {
+                    merged_cash.included |= package_cash.included;
+                    merged_cash.cash_dominion_required |= package_cash.cash_dominion_required;
+                    merged_cash.lockbox_required |= package_cash.lockbox_required;
+                    if merged_cash.minimum_amount.is_none() {
+                        merged_cash.minimum_amount = package_cash.minimum_amount;
+                    }
+                } else {
+                    merged.cash_collateral = package.cash_collateral.clone();
+                }
             }
 
             // Merge perfection requirements
-            merged.perfection_requirements.ucc_filing_required |=
-                package.perfection_requirements.ucc_filing_required;
-            merged.perfection_requirements.control_agreements_required |=
-                package.perfection_requirements.control_agreements_required;
-            merged.perfection_requirements.possession_required |=
-                package.perfection_requirements.possession_required;
-            if let Some(ref jurisdictions) =
-                package.perfection_requirements.ucc_filing_jurisdictions
-            {
-                merged
-                    .perfection_requirements
-                    .ucc_filing_jurisdictions
-                    .get_or_insert_with(Vec::new)
-                    .extend(jurisdictions.clone());
+            if let Some(package_perfection) = &package.perfection_requirements {
+                if let Some(merged_perfection) = &mut merged.perfection_requirements {
+                    merged_perfection.ucc_filing_required |= package_perfection.ucc_filing_required;
+                    merged_perfection.control_agreements_required |=
+                        package_perfection.control_agreements_required;
+                    merged_perfection.possession_required |= package_perfection.possession_required;
+                    if let Some(ref jurisdictions) = package_perfection.ucc_filing_jurisdictions {
+                        merged_perfection
+                            .ucc_filing_jurisdictions
+                            .get_or_insert_with(Vec::new)
+                            .extend(jurisdictions.clone());
+                    }
+                } else {
+                    merged.perfection_requirements = package.perfection_requirements.clone();
+                }
             }
 
             // Merge proceeds and products
-            merged.proceeds_and_products.included |= package.proceeds_and_products.included;
-            if merged.proceeds_and_products.description.is_none() {
-                merged.proceeds_and_products.description =
-                    package.proceeds_and_products.description.clone();
+            if let Some(package_proceeds) = &package.proceeds_and_products {
+                if let Some(merged_proceeds) = &mut merged.proceeds_and_products {
+                    merged_proceeds.included |= package_proceeds.included;
+                    if merged_proceeds.description.is_none() {
+                        merged_proceeds.description = package_proceeds.description.clone();
+                    }
+                } else {
+                    merged.proceeds_and_products = package.proceeds_and_products.clone();
+                }
             }
 
             // Merge excluded assets
-            merged
-                .excluded_assets
-                .extend(package.excluded_assets.clone());
+            if let Some(package_excluded) = &package.excluded_assets {
+                merged
+                    .excluded_assets
+                    .get_or_insert_with(Vec::new)
+                    .extend(package_excluded.clone());
+            }
 
             // Merge cross-collateralization
             merged
@@ -2202,13 +2299,25 @@ impl DocumentDbService {
                     .secured_obligations_description
                     .clone();
             }
+
+            // Merge borrowing_base (use first non-None)
+            if merged.borrowing_base.is_none() && package.borrowing_base.is_some() {
+                merged.borrowing_base = package.borrowing_base.clone();
+            }
+
+            // Merge enforcement_and_release (use first non-None)
+            if merged.enforcement_and_release.is_none() && package.enforcement_and_release.is_some()
+            {
+                merged.enforcement_and_release = package.enforcement_and_release.clone();
+            }
         }
 
         // Deduplicate arrays
-        if let Some(ref mut jurisdictions) = merged.perfection_requirements.ucc_filing_jurisdictions
-        {
-            jurisdictions.sort();
-            jurisdictions.dedup();
+        if let Some(ref mut perfection_reqs) = merged.perfection_requirements {
+            if let Some(ref mut jurisdictions) = perfection_reqs.ucc_filing_jurisdictions {
+                jurisdictions.sort();
+                jurisdictions.dedup();
+            }
         }
 
         info!("✅ Merge complete");
@@ -2340,36 +2449,46 @@ impl DocumentDbService {
             merged_package.article_9_collateral.inventory.included
         );
 
-        // Skip if merged package has no grantor name or appears to be template/example data
-        let grantor_name = merged_package.grantor_name.as_deref().unwrap_or("");
-        if grantor_name.trim().is_empty() {
-            warn!(
-                "⚠️  Merged collateral package has empty grantor_name. Cannot store without entity identification."
+        // Check for entity identification - use grantor_name or issuer_name from pledged securities
+        let mut grantor_name = merged_package.grantor_name.as_deref().unwrap_or("");
+        let issuer_name = merged_package
+            .pledged_securities
+            .as_ref()
+            .and_then(|ps| ps.pledged_equity.first())
+            .and_then(|pe| pe.issuer_name.as_deref())
+            .unwrap_or("");
+
+        // Use "Borrower" as fallback if both grantor_name and issuer_name are empty
+        if grantor_name.trim().is_empty() && issuer_name.trim().is_empty() {
+            grantor_name = "Borrower";
+            info!(
+                "Using 'Borrower' as fallback entity name for collateral package with no grantor_name or issuer_name"
             );
-            return Ok(0);
         }
 
         // Skip if grantor name appears to be from extraction template examples (hallucinated)
         let template_examples = [
             "ABC Corporation",
-            "Test Borrower, Inc.",
             "Sample Corp",
             "Test Bank, N.A.",
+            "Example Company",
+            "XYZ Corp",
         ];
         let secured_party_name = merged_package.secured_party_name.as_deref().unwrap_or("");
 
-        if template_examples.iter().any(|example| {
-            grantor_name
-                .to_lowercase()
-                .contains(&example.to_lowercase())
-        }) || template_examples.iter().any(|example| {
-            secured_party_name
-                .to_lowercase()
-                .contains(&example.to_lowercase())
-        }) {
+        // Check for template examples in grantor_name, issuer_name, and secured_party_name
+        let entity_names_to_check = vec![grantor_name, issuer_name, secured_party_name];
+        let has_template_example = entity_names_to_check.iter().any(|name| {
+            !name.trim().is_empty()
+                && template_examples
+                    .iter()
+                    .any(|example| name.to_lowercase().contains(&example.to_lowercase()))
+        });
+
+        if has_template_example {
             warn!(
-                "⚠️  Entity names appear to be hallucinated from extraction template (grantor: '{}', secured_party: '{}'). Skipping storage.",
-                grantor_name, secured_party_name
+                "⚠️  Entity names appear to be hallucinated from extraction template (grantor: '{}', issuer: '{}', secured_party: '{}'). Skipping storage.",
+                grantor_name, issuer_name, secured_party_name
             );
             return Ok(0);
         }
@@ -2379,7 +2498,44 @@ impl DocumentDbService {
             || merged_package.article_9_collateral.accounts.included
             || merged_package.article_9_collateral.inventory.included
             || merged_package.article_9_collateral.equipment.included
-            || merged_package.cash_collateral.included
+            || merged_package
+                .article_9_collateral
+                .investment_property
+                .included
+            || merged_package
+                .article_9_collateral
+                .general_intangibles
+                .included
+            || merged_package.article_9_collateral.chattel_paper.included
+            || merged_package.article_9_collateral.documents.included
+            || merged_package.article_9_collateral.goods.included
+            || merged_package.article_9_collateral.instruments.included
+            || merged_package
+                .article_9_collateral
+                .books_and_records
+                .included
+            || merged_package.article_9_collateral.fixtures.included
+            || merged_package
+                .article_9_collateral
+                .letter_of_credit_rights
+                .included
+            || merged_package
+                .article_9_collateral
+                .deposit_accounts
+                .included
+            || merged_package
+                .article_9_collateral
+                .intellectual_property
+                .included
+            || merged_package
+                .article_9_collateral
+                .commercial_tort_claims
+                .included
+            || merged_package
+                .cash_collateral
+                .as_ref()
+                .map(|cc| cc.included)
+                .unwrap_or(false)
             || merged_package
                 .real_property_collateral
                 .as_ref()
@@ -2521,7 +2677,7 @@ impl DocumentDbService {
                 "has_pledged_securities": original_package.pledged_securities.is_some(),
                 "has_article_9_collateral": true, // Always present in schema
                 "has_real_property": original_package.real_property_collateral.is_some(),
-                "perfection_required": original_package.perfection_requirements.ucc_filing_required,
+                "perfection_required": original_package.perfection_requirements.as_ref().map(|pr| pr.ucc_filing_required).unwrap_or(false),
 
                 // Reference to original package (for backward compatibility)
                 "collateral_package": package_json,
@@ -2575,8 +2731,8 @@ impl DocumentDbService {
             query
         );
 
-        // Build the query with filters - now using main collaterals table
-        let mut sql = "SELECT * FROM collaterals".to_string();
+        // Build the query with filters - now using main collaterals table - cast type field to string to avoid enum serialization issues
+        let mut sql = "SELECT id, name, type.string() as type, description, address, document_id, user_id, grantor_name, secured_party_name, normalized_grantor, normalized_secured_party, match_confidence_score, match_method, has_pledged_securities, has_article_9_collateral, has_real_property, perfection_required, collateral_package, extraction_result_index, created_at, updated_at, metadata FROM collaterals".to_string();
         let mut conditions = Vec::new();
 
         if let Some(doc_id) = &query.document_id {
@@ -2697,8 +2853,8 @@ impl DocumentDbService {
         // Query the unified collaterals table for individual items
         debug!("Querying unified collaterals table for individual items");
 
-        // Build the query with filters
-        let mut sql = "SELECT * FROM collaterals".to_string();
+        // Build the query with filters - cast type field to string to avoid enum serialization issues
+        let mut sql = "SELECT id, name, type.string() as type, description, address, document_id, user_id, grantor_name, secured_party_name, normalized_grantor, normalized_secured_party, match_confidence_score, match_method, has_pledged_securities, has_article_9_collateral, has_real_property, perfection_required, collateral_package, extraction_result_index, created_at, updated_at, metadata FROM collaterals".to_string();
         let mut conditions = Vec::new();
 
         if let Some(doc_id) = &query.document_id {
