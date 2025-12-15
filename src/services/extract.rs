@@ -23,7 +23,6 @@ use tracing::{debug, error, info, warn};
 pub struct ExtractClient {
     client: Client,
     base_url: String,
-    project_id: String,
     api_key: String,
     /// Global semaphore limiting total concurrent extract API requests
     /// across all documents and all client instances
@@ -64,16 +63,14 @@ impl ExtractClient {
             .expect("Failed to build HTTP client");
 
         info!(
-            "Initialized NuExtract API client: {}/projects/{}/extract (max concurrent requests: {})",
+            "Initialized NuExtract API client: {} (max concurrent requests: {})",
             config.base_url,
-            config.project_id,
             max_concurrent_requests
         );
 
         Self {
             client,
             base_url: config.base_url,
-            project_id: config.project_id,
             api_key: config.api_key,
             global_request_limiter: Arc::new(Semaphore::new(max_concurrent_requests)),
         }
@@ -84,6 +81,7 @@ impl ExtractClient {
     /// # Arguments
     /// * `text` - Preprocessed text to extract from
     /// * `template_value` - Extraction schema as JSON Value (for document-specific schemas)
+    /// * `project_id` - NuExtract project ID to use for extraction
     ///
     /// # Returns
     /// ExtractionResult with structured data matching the template
@@ -91,6 +89,7 @@ impl ExtractClient {
         &self,
         text: &str,
         template_value: &Value,
+        project_id: &str,
     ) -> Result<ExtractionResult, AppError> {
         info!(
             "Extracting structured data from text ({} characters)",
@@ -134,7 +133,7 @@ impl ExtractClient {
         // Use the template Value directly
         let schema = template_value.clone();
 
-        self.perform_extraction(text, schema).await
+        self.perform_extraction(text, schema, project_id).await
     }
 
     /// Internal method to perform the actual extraction with a schema Value
@@ -142,6 +141,7 @@ impl ExtractClient {
         &self,
         text: &str,
         _schema: Value, // Schema is ignored - must be pre-configured in NuExtract project
+        project_id: &str,
     ) -> Result<ExtractionResult, AppError> {
         info!("🔄 Starting NuExtract extraction");
         info!("   Text length: {} characters", text.len());
@@ -163,11 +163,11 @@ impl ExtractClient {
         })?;
 
         // Build NuExtract API endpoint URL
-        let extract_url = format!("{}/projects/{}/extract", self.base_url, self.project_id);
+        let extract_url = format!("{}/projects/{}/extract", self.base_url, project_id);
 
         debug!("Acquired global extract request permit, sending POST request to NuExtract API");
         info!("   API endpoint: {}", extract_url);
-        info!("   Project ID: {}", self.project_id);
+        info!("   Project ID: {}", project_id);
 
         // Send request to NuExtract API with text/plain content type
         let response = self
@@ -360,6 +360,7 @@ impl ExtractClient {
     /// # Arguments
     /// * `sections` - Vector of preprocessed text sections
     /// * `template_value` - Extraction schema as JSON Value
+    /// * `project_id` - NuExtract project ID to use for extraction
     ///
     /// # Returns
     /// Vector of ExtractionResults, one per section
@@ -367,10 +368,12 @@ impl ExtractClient {
         &self,
         sections: &[String],
         template_value: &Value,
+        project_id: &str,
     ) -> Result<Vec<ExtractionResult>, AppError> {
         self.extract_batch_with_json_template_and_progress::<fn(usize, usize)>(
             sections,
             template_value,
+            project_id,
             None,
         )
         .await
@@ -381,6 +384,7 @@ impl ExtractClient {
         &self,
         sections: &[String],
         template_value: &Value,
+        project_id: &str,
         mut progress_callback: Option<F>,
     ) -> Result<Vec<ExtractionResult>, AppError>
     where
@@ -394,7 +398,7 @@ impl ExtractClient {
             debug!("Processing section {}/{}", i + 1, sections.len());
 
             match self
-                .extract_with_json_template(section, template_value)
+                .extract_with_json_template(section, template_value, project_id)
                 .await
             {
                 Ok(result) => {
@@ -436,10 +440,11 @@ impl ExtractClient {
     /// # Arguments
     /// * `text` - Text to extract information from
     /// * `_schema` - Ignored (schema must be pre-configured in NuExtract project)
+    /// * `project_id` - NuExtract project ID to use for extraction
     ///
     /// # Returns
     /// Raw JSON Value containing the extracted data
-    pub async fn extract_raw_json(&self, text: &str, _schema: Value) -> Result<Value, AppError> {
+    pub async fn extract_raw_json(&self, text: &str, _schema: Value, project_id: &str) -> Result<Value, AppError> {
         info!(
             "Extracting structured data (raw JSON) from text ({} characters)",
             text.len()
@@ -454,7 +459,7 @@ impl ExtractClient {
         })?;
 
         // Build NuExtract API endpoint URL
-        let extract_url = format!("{}/projects/{}/extract", self.base_url, self.project_id);
+        let extract_url = format!("{}/projects/{}/extract", self.base_url, project_id);
 
         debug!("Acquired global extract request permit, sending POST request to NuExtract API");
 

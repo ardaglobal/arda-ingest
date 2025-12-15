@@ -9,6 +9,7 @@ pub mod covenant_matcher;
 pub mod deal_tape_parser;
 pub mod deal_tape_validator;
 pub mod deal_transformer;
+pub mod document_classifier;
 pub mod document_db;
 pub mod embedding;
 pub mod extract;

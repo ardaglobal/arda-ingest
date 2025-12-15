@@ -317,9 +317,28 @@ Skip: definitions ('means', 'defined as'), tax forms, items without consequences
     /// Credit Agreement extraction template
     fn credit_agreement_template() -> Value {
         json!({
-            "_context": "Extract all covenants from the following credit agreement text.
+            "_context": "Extract credit agreement information and covenants from the following text.
 
-COVENANT TYPES TO DETECT:
+CREDIT AGREEMENT EXTRACTION:
+1. borrower: Extract borrower legal name (may not always be present)
+   - Look for: \"Borrower\", \"Credit Party\", \"Obligor\", \"Debtor\"
+2. lender: Extract lender legal name (e.g., administrative agent, facility agent)
+   - Look for: \"Lender\", \"Administrative Agent\", \"Facility Agent\", \"Collateral Agent\"
+3. originator: Extract originator legal name (e.g., lead arranger, bookrunner)
+   - Look for: \"Lead Arranger\", \"Bookrunner\", \"Arranger\", \"Manager\"
+4. investor: Extract investor legal name (may be same as originator or different)
+   - Look for: \"Investor\", \"Participant\", \"Purchaser\"
+5. facility_amount: Extract as a NUMBER (remove currency symbols, convert M/B suffixes)
+   - Examples: \"$100M\" → 100000000, \"$50 million\" → 50000000
+6. interest_rate: Extract as STRING (e.g., \"SOFR + 250 bps\", \"Prime + 3.0%\")
+7. maturity_date: Extract in ISO 8601 format (YYYY-MM-DD or YYYY-MM-DDTHH:MM:SSZ)
+8. covenants: Extract high-level summary only (leverage_ratio, interest_coverage)
+   - Detailed covenant extraction continues separately in the covenants array below
+9. events_of_default: Extract list of event types as strings
+10. governing_law: Extract jurisdiction (e.g., \"New York\", \"Delaware\")
+11. amendment_mechanics: Extract how amendments can be made
+
+COVENANT TYPES TO DETECT (for detailed covenants array):
 
 1. FINANCIAL COVENANTS - Look for:
    - Terms: \"leverage ratio\", \"consolidated leverage ratio\", \"debt to EBITDA\", \"debt / EBITDA\"
@@ -377,17 +396,34 @@ VALIDATION - DO NOT extract:
 - Cross-references like \"as defined in Section X.XX\" unless they're part of a covenant
 - Items without imperative language: \"shall\", \"will not\", \"must\"
 - Tax forms or certifications
+- Template or hallucinated data
 
 Each covenant MUST have: covenant_type, subtype, definition, and actions_on_breach filled in. If any are empty, skip it.",
             "doc_type": "",
+            "credit_agreement": {
+                "borrower": "",
+                "lender": "",
+                "originator": "",
+                "investor": "",
+                "facility_amount": null,
+                "interest_rate": "",
+                "maturity_date": "",
+                "covenants": {
+                    "leverage_ratio": "",
+                    "interest_coverage": ""
+                },
+                "events_of_default": [""],
+                "governing_law": "",
+                "amendment_mechanics": ""
+            },
             "linked_documents": [""],
-            "escalations": [],
+            "escalations": [{
+                "type": "",
+                "message": "",
+                "route_to": ""
+            }],
             "document_id": "",
             "doc_hash_credit_agreement": "",
-            "facility_amount": "",
-            "interest_rate": "",
-            "currency": "",
-            "maturity_date": "",
             "covenants": [{
                 "covenant_type": "",
                 "subtype": "",
@@ -396,10 +432,7 @@ Each covenant MUST have: covenant_type, subtype, definition, and actions_on_brea
                 "requirements": {},
                 "actions_on_breach": [""],
                 "section_reference": ""
-            }],
-            "events_of_default": [""],
-            "governing_law": "",
-            "amendment_mechanics": ""
+            }]
         })
     }
 

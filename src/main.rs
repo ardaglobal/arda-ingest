@@ -249,6 +249,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         extract_client.clone(),
         embedding_client.clone(),
         arda_api.clone(),
+        config.nuextract.clone(),
     );
     info!("Pipeline orchestrator initialized");
 
@@ -276,8 +277,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     info!("Semantic search service initialized");
 
     // Initialize field mapper service
-    let field_mapper =
-        FieldMapperService::new(config.surrealdb.clone(), extract_client.clone()).await?;
+    let field_mapper = FieldMapperService::new(
+        config.surrealdb.clone(),
+        extract_client.clone(),
+        config.nuextract.clone(),
+    )
+    .await?;
     info!("Field mapper service initialized");
 
     // Initialize correlation service for document-to-loan-tape matching

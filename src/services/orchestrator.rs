@@ -1,4 +1,5 @@
 use crate::{
+    config::NuExtractConfig,
     error::AppError,
     models::{
         document_types::DocumentType,
@@ -8,10 +9,10 @@ use crate::{
     },
     services::{
         arda_api::ArdaApiClient, deal_tape_parser::DealTapeParser,
-        deal_tape_validator::DealTapeValidator, document_db::DocumentDbService,
-        embedding::EmbeddingClient, extract::ExtractClient, format_detector::FormatDetector,
-        loan_tape_transformer::LoanTapeTransformer, ocr::OcrClient,
-        text_preprocessor::TextPreprocessor,
+        deal_tape_validator::DealTapeValidator, document_classifier::DocumentClassifier,
+        document_db::DocumentDbService, embedding::EmbeddingClient, extract::ExtractClient,
+        format_detector::FormatDetector, loan_tape_transformer::LoanTapeTransformer,
+        ocr::OcrClient, text_preprocessor::TextPreprocessor,
     },
 };
 use std::{str::FromStr, time::Duration};
@@ -30,6 +31,8 @@ pub struct PipelineOrchestrator {
     embedding_client: EmbeddingClient,
     arda_api: ArdaApiClient,
     text_preprocessor: TextPreprocessor,
+    document_classifier: DocumentClassifier,
+    nuextract_config: NuExtractConfig,
 }
 
 /// Retry configuration
@@ -44,8 +47,9 @@ impl PipelineOrchestrator {
         extract_client: ExtractClient,
         embedding_client: EmbeddingClient,
         arda_api: ArdaApiClient,
+        nuextract_config: NuExtractConfig,
     ) -> Self {
-        info!("Initialized Pipeline Orchestrator with embedding and deal extraction support");
+        info!("Initialized Pipeline Orchestrator with embedding, deal extraction, and document classification support");
         Self {
             document_db,
             ocr_client,
@@ -53,6 +57,8 @@ impl PipelineOrchestrator {
             embedding_client,
             arda_api,
             text_preprocessor: TextPreprocessor::new(),
+            document_classifier: DocumentClassifier::new(),
+            nuextract_config,
         }
     }
 
@@ -815,6 +821,11 @@ impl PipelineOrchestrator {
     async fn process_extraction(&self, document_id: &Uuid, ocr_text: &str) -> Result<(), AppError> {
         info!("Processing extraction for document {}", document_id);
 
+        // Get document to extract filename for classification
+        let document = self.document_db.get_document(document_id).await?
+            .ok_or_else(|| AppError::NotFound(format!("Document {} not found", document_id)))?;
+        let filename = document.filename.clone();
+
         // Update status to Sectioning (but don't fail if DB update fails)
         if let Err(e) = self
             .document_db
@@ -831,7 +842,16 @@ impl PipelineOrchestrator {
         info!("Preprocessing OCR text for document {}", document_id);
         let cleaned_text = self.text_preprocessor.preprocess(ocr_text);
 
-        // Step 2: Split into sections
+        // Step 2: Classify document type early (before extraction)
+        let ocr_preview = &cleaned_text[..std::cmp::min(2000, cleaned_text.len())];
+        let classification = self.document_classifier.classify(&filename, ocr_preview);
+
+        info!(
+            "Early document classification: {:?} (confidence: {:?}, signals: {:?})",
+            classification.document_type, classification.confidence, classification.signals
+        );
+
+        // Step 3: Split into sections
         info!("Splitting text into sections for document {}", document_id);
         let sections = self.text_preprocessor.split_into_sections(&cleaned_text);
         info!(
@@ -852,13 +872,16 @@ impl PipelineOrchestrator {
             );
         }
 
-        // Step 3: Extract structured information using NuExtract
-        info!("Extracting structured data for document {}", document_id);
+        // Step 4: Select template based on classified document type
+        let template = ExtractionTemplate::for_document_type(classification.document_type);
 
-        // Use Generic template for initial extraction - document type will be inferred from results
-        info!("Using Generic extraction template (document type will be inferred from results)");
+        // Step 5: Get project ID for the classified document type
+        let project_id = self.nuextract_config.project_ids.get_project_id(classification.document_type);
 
-        let template = ExtractionTemplate::for_document_type(DocumentType::Generic);
+        info!(
+            "Using NuExtract project: {} for document type: {:?}",
+            project_id, classification.document_type
+        );
 
         // Convert template to JSON Value for the API
         let template_json = serde_json::to_value(&template).map_err(|e| {
@@ -908,6 +931,7 @@ impl PipelineOrchestrator {
             .extract_batch_with_json_template_and_progress(
                 &sections,
                 &template_json,
+                project_id,
                 Some(progress_callback),
             )
             .await?;
@@ -958,10 +982,10 @@ impl PipelineOrchestrator {
             );
         }
 
-        // OPTIMIZATION: Store covenants and collaterals in background task (async, non-blocking)
-        // This prevents covenant/collateral processing from blocking the extraction pipeline
+        // OPTIMIZATION: Store covenants, collaterals, and credit agreements in background task (async, non-blocking)
+        // This prevents covenant/collateral/credit agreement processing from blocking the extraction pipeline
         info!(
-            "Spawning background task to store covenants and collaterals for document {}",
+            "Spawning background task to store covenants, collaterals, and credit agreements for document {}",
             document_id
         );
         let doc_id_for_background_task = *document_id;
@@ -970,7 +994,7 @@ impl PipelineOrchestrator {
 
         tokio::spawn(async move {
             info!(
-                "Background task: Storing covenants and collaterals for document {}",
+                "Background task: Storing covenants, collaterals, and credit agreements for document {}",
                 doc_id_for_background_task
             );
             if let Ok(Some(doc)) = document_db_for_background_task
@@ -1022,9 +1046,32 @@ impl PipelineOrchestrator {
                         );
                     }
                 }
+
+                // Store credit agreements
+                match document_db_for_background_task
+                    .store_credit_agreements(
+                        &doc_id_for_background_task,
+                        &doc.user_id,
+                        &extraction_results_for_background_task,
+                    )
+                    .await
+                {
+                    Ok(count) => {
+                        info!(
+                            "Background task: Stored {} credit agreements for document {}",
+                            count, doc_id_for_background_task
+                        );
+                    }
+                    Err(e) => {
+                        warn!(
+                            "Background task: Failed to store credit agreements for {} (non-critical): {}",
+                            doc_id_for_background_task, e
+                        );
+                    }
+                }
             } else {
                 warn!(
-                    "Background task: Could not retrieve document {} for covenant/collateral storage - skipping",
+                    "Background task: Could not retrieve document {} for covenant/collateral/credit agreement storage - skipping",
                     doc_id_for_background_task
                 );
             }
@@ -1520,11 +1567,28 @@ impl PipelineOrchestrator {
             document_id
         );
 
-        // Use the deal-level extraction template
-        let template = crate::models::extraction::ExtractionTemplate::deal_level_template();
+        // Get document to extract filename for classification
+        let document = self.document_db.get_document(document_id).await?
+            .ok_or_else(|| AppError::NotFound(format!("Document {} not found", document_id)))?;
+        let filename = document.filename.clone();
 
         // Preprocess text
         let cleaned_text = self.text_preprocessor.preprocess(ocr_text);
+
+        // Classify document for project selection
+        let ocr_preview = &cleaned_text[..std::cmp::min(2000, cleaned_text.len())];
+        let classification = self.document_classifier.classify(&filename, ocr_preview);
+
+        // Get project ID for the classified type
+        let project_id = self.nuextract_config.project_ids.get_project_id(classification.document_type);
+
+        info!(
+            "Deal extraction using project: {} for document type: {:?}",
+            project_id, classification.document_type
+        );
+
+        // Use the deal-level extraction template
+        let template = crate::models::extraction::ExtractionTemplate::deal_level_template();
 
         // Split into sections (like taxonomy extraction)
         let all_sections = self.text_preprocessor.split_into_sections(&cleaned_text);
@@ -1538,10 +1602,10 @@ impl PipelineOrchestrator {
             relevant_sections.len()
         );
 
-        // Extract deal information from sections using NuExtract
+        // Extract deal information from sections using NuExtract with type-specific project
         let extraction_results = self
             .extract_client
-            .extract_batch_with_json_template(&relevant_sections, &template)
+            .extract_batch_with_json_template(&relevant_sections, &template, project_id)
             .await?;
 
         // Merge extraction results from multiple sections
@@ -2237,7 +2301,11 @@ impl PipelineOrchestrator {
     /// This method is useful for testing extraction template improvements
     /// without re-running OCR. It reuses the existing OCR text and re-runs
     /// preprocessing, section detection, and extraction.
-    pub async fn reextract_from_ocr(&self, document_id: &Uuid) -> Result<usize, AppError> {
+    pub async fn reextract_from_ocr(
+        &self,
+        document_id: &Uuid,
+        override_doc_type: Option<DocumentType>,
+    ) -> Result<usize, AppError> {
         info!(
             "Re-extracting document {} from existing OCR text",
             document_id
@@ -2273,23 +2341,42 @@ impl PipelineOrchestrator {
             preprocessed_text.len()
         );
 
+        // Determine document type
+        let doc_type = if let Some(override_type) = override_doc_type {
+            info!("Using override document type: {:?}", override_type);
+            override_type
+        } else {
+            // Classify from filename and OCR preview
+            let ocr_preview = &preprocessed_text[..std::cmp::min(2000, preprocessed_text.len())];
+            let classification = self.document_classifier.classify(&document.filename, ocr_preview);
+            info!(
+                "Classified as {:?} (confidence: {:?})",
+                classification.document_type, classification.confidence
+            );
+            classification.document_type
+        };
+
+        // Get project ID for document type
+        let project_id = self.nuextract_config.project_ids.get_project_id(doc_type);
+        info!("Using project: {} for document type: {:?}", project_id, doc_type);
+
         // Split into sections
         let sections = self
             .text_preprocessor
             .split_into_sections(&preprocessed_text);
         info!("Split into {} sections", sections.len());
 
-        // Run extraction with Generic template
-        let template = ExtractionTemplate::for_document_type(DocumentType::Generic);
+        // Run extraction with classified/overridden document type template
+        let template = ExtractionTemplate::for_document_type(doc_type);
         let template_json = serde_json::to_value(&template).map_err(|e| {
             error!("Failed to serialize extraction template: {}", e);
             AppError::InternalError(format!("Template serialization failed: {}", e))
         })?;
 
-        info!("Starting extraction with updated template");
+        info!("Starting extraction with {:?} template", doc_type);
         let extraction_results = self
             .extract_client
-            .extract_batch_with_json_template(&sections, &template_json)
+            .extract_batch_with_json_template(&sections, &template_json, project_id)
             .await?;
 
         info!("Extraction complete: {} results", extraction_results.len());
@@ -2304,7 +2391,7 @@ impl PipelineOrchestrator {
                 .is_some()
         });
 
-        let extraction_results = if !has_collateral {
+        let extraction_results = if !has_collateral && doc_type == DocumentType::Generic {
             info!("No collateral found with Generic template, retrying with SecurityAgreement template for better collateral extraction");
 
             // Retry with SecurityAgreement template specifically for collateral
@@ -2318,9 +2405,12 @@ impl PipelineOrchestrator {
                 ))
             })?;
 
+            // Get project ID for SecurityAgreement
+            let security_project_id = self.nuextract_config.project_ids.get_project_id(DocumentType::SecurityAgreement);
+
             let security_results = self
                 .extract_client
-                .extract_batch_with_json_template(&sections, &security_template_json)
+                .extract_batch_with_json_template(&sections, &security_template_json, security_project_id)
                 .await?;
 
             info!(

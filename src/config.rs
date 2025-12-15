@@ -1,5 +1,7 @@
 use std::env;
 
+use crate::models::document_types::DocumentType;
+
 #[derive(Debug, Clone)]
 pub struct Config {
     pub server: ServerConfig,
@@ -41,7 +43,36 @@ pub struct CloudflareAIGatewayConfig {
 pub struct NuExtractConfig {
     pub api_key: String,
     pub base_url: String,
-    pub project_id: String,
+    pub project_ids: DocumentTypeProjectIds,
+}
+
+#[derive(Debug, Clone)]
+pub struct DocumentTypeProjectIds {
+    pub credit_agreement: Option<String>,
+    pub fee_letter: Option<String>,
+    pub security_agreement: Option<String>,
+    pub guaranty: Option<String>,
+    pub assignment: Option<String>,
+    pub participation: Option<String>,
+    pub legal_opinion: Option<String>,
+    pub generic: String,
+}
+
+impl DocumentTypeProjectIds {
+    /// Get the project ID for a given document type
+    /// Falls back to generic project if specific project not configured
+    pub fn get_project_id(&self, doc_type: DocumentType) -> &str {
+        match doc_type {
+            DocumentType::CreditAgreement => self.credit_agreement.as_deref().unwrap_or(&self.generic),
+            DocumentType::FeeLetter => self.fee_letter.as_deref().unwrap_or(&self.generic),
+            DocumentType::SecurityAgreement => self.security_agreement.as_deref().unwrap_or(&self.generic),
+            DocumentType::Guaranty => self.guaranty.as_deref().unwrap_or(&self.generic),
+            DocumentType::Assignment => self.assignment.as_deref().unwrap_or(&self.generic),
+            DocumentType::Participation => self.participation.as_deref().unwrap_or(&self.generic),
+            DocumentType::LegalOpinion => self.legal_opinion.as_deref().unwrap_or(&self.generic),
+            DocumentType::Generic => &self.generic,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -123,8 +154,19 @@ impl Config {
                 api_key: env::var("NUEXTRACT_API_KEY").expect("NUEXTRACT_API_KEY must be set"),
                 base_url: env::var("NUEXTRACT_BASE_URL")
                     .unwrap_or_else(|_| "https://nuextract.ai/api".to_string()),
-                project_id: env::var("NUEXTRACT_PROJECT_ID")
-                    .expect("NUEXTRACT_PROJECT_ID must be set"),
+                project_ids: DocumentTypeProjectIds {
+                    // Try new specific env vars first, then fall back to legacy generic
+                    generic: env::var("NUEXTRACT_PROJECT_ID_GENERIC")
+                        .or_else(|_| env::var("NUEXTRACT_PROJECT_ID"))
+                        .expect("NUEXTRACT_PROJECT_ID_GENERIC or NUEXTRACT_PROJECT_ID must be set"),
+                    credit_agreement: env::var("NUEXTRACT_PROJECT_ID_CREDIT_AGREEMENT").ok(),
+                    fee_letter: env::var("NUEXTRACT_PROJECT_ID_FEE_LETTER").ok(),
+                    security_agreement: env::var("NUEXTRACT_PROJECT_ID_SECURITY_AGREEMENT").ok(),
+                    guaranty: env::var("NUEXTRACT_PROJECT_ID_GUARANTY").ok(),
+                    assignment: env::var("NUEXTRACT_PROJECT_ID_ASSIGNMENT").ok(),
+                    participation: env::var("NUEXTRACT_PROJECT_ID_PARTICIPATION").ok(),
+                    legal_opinion: env::var("NUEXTRACT_PROJECT_ID_LEGAL_OPINION").ok(),
+                },
             },
             openrouter: OpenRouterConfig {
                 api_key: env::var("OPENROUTER_API_KEY").expect("OPENROUTER_API_KEY must be set"),

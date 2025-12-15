@@ -1,5 +1,7 @@
 use crate::{
-    config::SurrealDbConfig, error::AppError, models::field_mapping::*,
+    config::{NuExtractConfig, SurrealDbConfig},
+    error::AppError,
+    models::{document_types::DocumentType, field_mapping::*},
     services::extract::ExtractClient,
 };
 use chrono::Utc;
@@ -14,6 +16,7 @@ use uuid::Uuid;
 pub struct FieldMapperService {
     db: Surreal<Any>,
     extract_service: ExtractClient,
+    nuextract_config: NuExtractConfig,
 }
 
 impl FieldMapperService {
@@ -21,6 +24,7 @@ impl FieldMapperService {
     pub async fn new(
         db_config: SurrealDbConfig,
         extract_service: ExtractClient,
+        nuextract_config: NuExtractConfig,
     ) -> Result<Self, AppError> {
         info!("Initializing FieldMapperService");
 
@@ -43,6 +47,7 @@ impl FieldMapperService {
         Ok(Self {
             db,
             extract_service,
+            nuextract_config,
         })
     }
 
@@ -398,9 +403,11 @@ Return the mappings in JSON format matching the schema."#,
 
         // Call Modal NuExtract
         debug!("Calling Modal NuExtract for field mapping");
+        // Use generic project for field mapping
+        let project_id = self.nuextract_config.project_ids.get_project_id(DocumentType::Generic);
         let extraction_result = self
             .extract_service
-            .extract_raw_json(&prompt, schema)
+            .extract_raw_json(&prompt, schema, project_id)
             .await?;
 
         // Parse the results

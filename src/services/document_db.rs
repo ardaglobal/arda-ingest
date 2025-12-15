@@ -8,6 +8,7 @@ use crate::{
         correlation::{AssociationStatus, DocumentLoanTapeAssociation, ListAssociationsQuery},
         covenant::CovenantType,
         covenant_query::CovenantQuery,
+        credit_agreement::CreditAgreementPackage,
         embedding::EmbeddingChunk,
         extraction::ExtractionResult,
         loan_tape::{CorrelationStatus, ListLoanTapeEntriesQuery, LoanTapeEntry},
@@ -2828,6 +2829,490 @@ impl DocumentDbService {
         );
 
         Ok((items, total_count))
+    }
+
+    /// Store credit agreements in dedicated table
+    ///
+    /// Extracts credit agreement packages from extraction results, merges them across sections,
+    /// and stores the merged package in the credit_agreements table.
+    ///
+    /// # Arguments
+    /// * `document_id` - Document UUID
+    /// * `user_id` - User ID for multi-tenant filtering
+    /// * `extraction_results` - Extraction results from all document sections
+    ///
+    /// # Returns
+    /// Number of credit agreements stored (0 or 1)
+    pub async fn store_credit_agreements(
+        &self,
+        document_id: &Uuid,
+        user_id: &str,
+        extraction_results: &[ExtractionResult],
+    ) -> Result<usize, AppError> {
+        info!(
+            "Storing credit agreements for document {} in dedicated table",
+            document_id
+        );
+
+        // Collect all credit agreement packages from extraction results
+        info!(
+            "Collecting credit agreement packages from {} extraction results",
+            extraction_results.len()
+        );
+        let mut all_packages: Vec<CreditAgreementPackage> = Vec::new();
+
+        // Extract credit agreement packages from additional_fields.credit_agreement
+        for (result_idx, extraction_result) in extraction_results.iter().enumerate() {
+            if let Some(credit_agreement_value) = extraction_result
+                .extraction
+                .additional_fields
+                .get("credit_agreement")
+            {
+                info!(
+                    "Found credit_agreement in extraction result {} for document {}",
+                    result_idx, document_id
+                );
+
+                // Parse as CreditAgreementPackage
+                let credit_agreement_package: CreditAgreementPackage =
+                    serde_json::from_value(credit_agreement_value.clone()).map_err(|e| {
+                        error!("Failed to parse credit agreement package: {}", e);
+                        warn!(
+                            "Credit agreement value that failed to parse: {}",
+                            serde_json::to_string_pretty(credit_agreement_value)
+                                .unwrap_or_else(|_| "Unable to serialize".to_string())
+                        );
+                        AppError::InternalError(format!("Credit agreement parsing failed: {}", e))
+                    })?;
+
+                info!(
+                    "Section {} credit agreement: facility_amount={:?}, interest_rate={}, maturity_date={}",
+                    result_idx,
+                    credit_agreement_package.credit_agreement.facility_amount,
+                    credit_agreement_package.credit_agreement.interest_rate.as_deref().unwrap_or("None"),
+                    credit_agreement_package.credit_agreement.maturity_date.as_deref().unwrap_or("None")
+                );
+
+                all_packages.push(credit_agreement_package);
+            }
+        }
+
+        // Check if any packages were found
+        if all_packages.is_empty() {
+            warn!(
+                "No credit agreement packages found for document {}. This may be expected for non-Credit Agreement documents.",
+                document_id
+            );
+            return Ok(0);
+        }
+
+        // Merge packages from multiple sections
+        info!(
+            "Merging {} credit agreement packages from different sections",
+            all_packages.len()
+        );
+        let merged_package = Self::merge_credit_agreement_packages(all_packages);
+
+        info!(
+            "Merged package: facility_amount={:?}, interest_rate={}, maturity_date={}, governing_law={}",
+            merged_package.credit_agreement.facility_amount,
+            merged_package.credit_agreement.interest_rate.as_deref().unwrap_or("None"),
+            merged_package.credit_agreement.maturity_date.as_deref().unwrap_or("None"),
+            merged_package.credit_agreement.governing_law.as_deref().unwrap_or("None")
+        );
+
+        // Validate - skip if no meaningful data (avoid template hallucinations)
+        let has_meaningful_data = merged_package.credit_agreement.facility_amount.is_some()
+            || merged_package
+                .credit_agreement
+                .interest_rate
+                .as_ref()
+                .map(|s| !s.trim().is_empty())
+                .unwrap_or(false)
+            || merged_package
+                .credit_agreement
+                .maturity_date
+                .as_ref()
+                .map(|s| !s.trim().is_empty())
+                .unwrap_or(false);
+
+        if !has_meaningful_data {
+            warn!("Credit agreement package has no meaningful data. Skipping storage.");
+            return Ok(0);
+        }
+
+        // Store in credit_agreements table
+        let now = Utc::now();
+        let credit_agreement_id = Uuid::new_v4();
+
+        let record = serde_json::json!({
+            "document_id": document_id.to_string(),
+            "user_id": user_id,
+            "doc_type": merged_package.doc_type,
+            "borrower": merged_package.credit_agreement.borrower,
+            "lender": merged_package.credit_agreement.lender,
+            "originator": merged_package.credit_agreement.originator,
+            "investor": merged_package.credit_agreement.investor,
+            "facility_amount": merged_package.credit_agreement.facility_amount,
+            "interest_rate": merged_package.credit_agreement.interest_rate,
+            "maturity_date": merged_package.credit_agreement.maturity_date,
+            "covenants_summary": serde_json::to_value(&merged_package.credit_agreement.covenants).ok(),
+            "events_of_default": merged_package.credit_agreement.events_of_default,
+            "governing_law": merged_package.credit_agreement.governing_law,
+            "amendment_mechanics": merged_package.credit_agreement.amendment_mechanics,
+            "linked_documents": merged_package.linked_documents,
+            "escalations": merged_package.escalations,
+            "credit_agreement_package": serde_json::to_value(&merged_package).ok(),
+            "created_at": now.to_rfc3339(),
+            "updated_at": now.to_rfc3339(),
+        });
+
+        let sql = format!(
+            "CREATE credit_agreements:{} CONTENT $record",
+            credit_agreement_id
+        );
+
+        info!("Storing credit agreement with ID: {}", credit_agreement_id);
+
+        self.db
+            .query(sql)
+            .bind(("record", record))
+            .await
+            .map_err(|e| {
+                error!("Failed to store credit agreement {}: {}", credit_agreement_id, e);
+                AppError::InternalError(format!("Credit agreement storage failed: {}", e))
+            })?;
+
+        info!(
+            "Successfully stored 1 credit agreement for document {}",
+            document_id
+        );
+
+        Ok(1)
+    }
+
+    /// Merge multiple credit agreement packages from different document sections
+    ///
+    /// Merge strategy:
+    /// - Primitives: Use first non-empty value
+    /// - Numbers: Use first Some value
+    /// - Arrays: Concatenate and deduplicate
+    ///
+    /// # Arguments
+    /// * `packages` - Vector of credit agreement packages to merge
+    ///
+    /// # Returns
+    /// Merged credit agreement package
+    fn merge_credit_agreement_packages(
+        packages: Vec<CreditAgreementPackage>,
+    ) -> CreditAgreementPackage {
+        if packages.is_empty() {
+            panic!("Cannot merge empty packages list");
+        }
+
+        if packages.len() == 1 {
+            return packages.into_iter().next().unwrap();
+        }
+
+        info!("Merging {} credit agreement packages", packages.len());
+
+        let mut merged = packages[0].clone();
+
+        for package in packages.iter().skip(1) {
+            // Merge doc_type (use first non-empty)
+            if merged
+                .doc_type
+                .as_ref()
+                .map(|s| s.trim().is_empty())
+                .unwrap_or(true)
+                && package
+                    .doc_type
+                    .as_ref()
+                    .map(|s| !s.trim().is_empty())
+                    .unwrap_or(false)
+            {
+                merged.doc_type = package.doc_type.clone();
+            }
+
+            // Merge borrower (use first non-empty)
+            if merged
+                .credit_agreement
+                .borrower
+                .as_ref()
+                .map(|s| s.trim().is_empty())
+                .unwrap_or(true)
+                && package
+                    .credit_agreement
+                    .borrower
+                    .as_ref()
+                    .map(|s| !s.trim().is_empty())
+                    .unwrap_or(false)
+            {
+                merged.credit_agreement.borrower = package.credit_agreement.borrower.clone();
+            }
+
+            // Merge lender (use first non-empty)
+            if merged
+                .credit_agreement
+                .lender
+                .as_ref()
+                .map(|s| s.trim().is_empty())
+                .unwrap_or(true)
+                && package
+                    .credit_agreement
+                    .lender
+                    .as_ref()
+                    .map(|s| !s.trim().is_empty())
+                    .unwrap_or(false)
+            {
+                merged.credit_agreement.lender = package.credit_agreement.lender.clone();
+            }
+
+            // Merge originator (use first non-empty)
+            if merged
+                .credit_agreement
+                .originator
+                .as_ref()
+                .map(|s| s.trim().is_empty())
+                .unwrap_or(true)
+                && package
+                    .credit_agreement
+                    .originator
+                    .as_ref()
+                    .map(|s| !s.trim().is_empty())
+                    .unwrap_or(false)
+            {
+                merged.credit_agreement.originator = package.credit_agreement.originator.clone();
+            }
+
+            // Merge investor (use first non-empty)
+            if merged
+                .credit_agreement
+                .investor
+                .as_ref()
+                .map(|s| s.trim().is_empty())
+                .unwrap_or(true)
+                && package
+                    .credit_agreement
+                    .investor
+                    .as_ref()
+                    .map(|s| !s.trim().is_empty())
+                    .unwrap_or(false)
+            {
+                merged.credit_agreement.investor = package.credit_agreement.investor.clone();
+            }
+
+            // Merge facility_amount (use first Some)
+            if merged.credit_agreement.facility_amount.is_none() {
+                merged.credit_agreement.facility_amount =
+                    package.credit_agreement.facility_amount;
+            }
+
+            // Merge interest_rate (use first non-empty)
+            if merged
+                .credit_agreement
+                .interest_rate
+                .as_ref()
+                .map(|s| s.trim().is_empty())
+                .unwrap_or(true)
+                && package
+                    .credit_agreement
+                    .interest_rate
+                    .as_ref()
+                    .map(|s| !s.trim().is_empty())
+                    .unwrap_or(false)
+            {
+                merged.credit_agreement.interest_rate =
+                    package.credit_agreement.interest_rate.clone();
+            }
+
+            // Merge maturity_date (use first non-empty)
+            if merged
+                .credit_agreement
+                .maturity_date
+                .as_ref()
+                .map(|s| s.trim().is_empty())
+                .unwrap_or(true)
+                && package
+                    .credit_agreement
+                    .maturity_date
+                    .as_ref()
+                    .map(|s| !s.trim().is_empty())
+                    .unwrap_or(false)
+            {
+                merged.credit_agreement.maturity_date =
+                    package.credit_agreement.maturity_date.clone();
+            }
+
+            // Merge covenants summary (use first non-None)
+            if merged.credit_agreement.covenants.is_none() {
+                merged.credit_agreement.covenants = package.credit_agreement.covenants.clone();
+            }
+
+            // Merge events_of_default (concatenate and deduplicate)
+            for event in &package.credit_agreement.events_of_default {
+                if !event.trim().is_empty()
+                    && !merged
+                        .credit_agreement
+                        .events_of_default
+                        .contains(event)
+                {
+                    merged
+                        .credit_agreement
+                        .events_of_default
+                        .push(event.clone());
+                }
+            }
+
+            // Merge governing_law (use first non-empty)
+            if merged
+                .credit_agreement
+                .governing_law
+                .as_ref()
+                .map(|s| s.trim().is_empty())
+                .unwrap_or(true)
+                && package
+                    .credit_agreement
+                    .governing_law
+                    .as_ref()
+                    .map(|s| !s.trim().is_empty())
+                    .unwrap_or(false)
+            {
+                merged.credit_agreement.governing_law =
+                    package.credit_agreement.governing_law.clone();
+            }
+
+            // Merge amendment_mechanics (use first non-empty)
+            if merged
+                .credit_agreement
+                .amendment_mechanics
+                .as_ref()
+                .map(|s| s.trim().is_empty())
+                .unwrap_or(true)
+                && package
+                    .credit_agreement
+                    .amendment_mechanics
+                    .as_ref()
+                    .map(|s| !s.trim().is_empty())
+                    .unwrap_or(false)
+            {
+                merged.credit_agreement.amendment_mechanics =
+                    package.credit_agreement.amendment_mechanics.clone();
+            }
+
+            // Merge linked_documents (concatenate and deduplicate)
+            for doc in &package.linked_documents {
+                if !doc.trim().is_empty() && !merged.linked_documents.contains(doc) {
+                    merged.linked_documents.push(doc.clone());
+                }
+            }
+
+            // Merge escalations (concatenate)
+            merged.escalations.extend(package.escalations.clone());
+        }
+
+        info!("Merge complete");
+        merged
+    }
+
+    /// Query credit agreements from dedicated table with filtering
+    ///
+    /// # Arguments
+    /// * `document_id` - Filter by document ID (optional)
+    /// * `user_id` - Filter by user ID (optional)
+    /// * `min_facility_amount` - Minimum facility amount (optional)
+    /// * `max_facility_amount` - Maximum facility amount (optional)
+    /// * `governing_law` - Filter by governing law (optional)
+    /// * `limit` - Maximum results (default 100)
+    /// * `offset` - Pagination offset (default 0)
+    ///
+    /// # Returns
+    /// Tuple of (credit agreement records, total count)
+    pub async fn query_credit_agreements(
+        &self,
+        document_id: Option<&str>,
+        user_id: Option<&str>,
+        min_facility_amount: Option<f64>,
+        max_facility_amount: Option<f64>,
+        governing_law: Option<&str>,
+        limit: usize,
+        offset: usize,
+    ) -> Result<(Vec<serde_json::Value>, usize), AppError> {
+        info!("Querying credit agreements from dedicated table");
+
+        // Build query conditions
+        let mut conditions = Vec::new();
+
+        if let Some(doc_id) = document_id {
+            conditions.push(format!("document_id = '{}'", doc_id));
+        }
+
+        if let Some(uid) = user_id {
+            conditions.push(format!("user_id = '{}'", uid));
+        }
+
+        if let Some(min_amount) = min_facility_amount {
+            conditions.push(format!("facility_amount >= {}", min_amount));
+        }
+
+        if let Some(max_amount) = max_facility_amount {
+            conditions.push(format!("facility_amount <= {}", max_amount));
+        }
+
+        if let Some(law) = governing_law {
+            conditions.push(format!("governing_law ~ '{}'", law));
+        }
+
+        // Build query
+        let where_clause = if !conditions.is_empty() {
+            format!("WHERE {}", conditions.join(" AND "))
+        } else {
+            String::new()
+        };
+
+        let sql = format!(
+            "SELECT * FROM credit_agreements {} ORDER BY created_at DESC LIMIT {} START {}",
+            where_clause, limit, offset
+        );
+
+        debug!("Executing credit agreement query: {}", sql);
+
+        let mut result = self.db.query(&sql).await.map_err(|e| {
+            error!("Failed to query credit agreements: {}", e);
+            AppError::InternalError(format!("Credit agreement query failed: {}", e))
+        })?;
+
+        let records: Vec<serde_json::Value> = result.take(0).map_err(|e| {
+            error!("Failed to extract credit agreement records: {}", e);
+            AppError::InternalError(format!("Failed to extract records: {}", e))
+        })?;
+
+        // Get total count
+        let count_sql = format!("SELECT count() FROM credit_agreements {} GROUP ALL", where_clause);
+        let mut count_result = self.db.query(&count_sql).await.map_err(|e| {
+            error!("Failed to count credit agreements: {}", e);
+            AppError::InternalError(format!("Count query failed: {}", e))
+        })?;
+
+        let count_records: Vec<serde_json::Value> = count_result.take(0).map_err(|e| {
+            error!("Failed to extract count: {}", e);
+            AppError::InternalError(format!("Failed to extract count: {}", e))
+        })?;
+
+        let total_count = count_records
+            .first()
+            .and_then(|v| v.get("count"))
+            .and_then(|v| v.as_u64())
+            .map(|v| v as usize)
+            .unwrap_or(0);
+
+        info!(
+            "Retrieved {} credit agreements (total: {})",
+            records.len(),
+            total_count
+        );
+
+        Ok((records, total_count))
     }
 
     /// Query collaterals from unified table with filtering
