@@ -1,4 +1,4 @@
-use crate::models::document_types::DocumentType;
+use crate::models::document::DocumentType;
 use tracing::debug;
 
 /// Confidence level for document classification

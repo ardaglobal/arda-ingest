@@ -1,6 +1,6 @@
 use std::env;
 
-use crate::models::document_types::DocumentType;
+use crate::models::document::DocumentType;
 
 #[derive(Debug, Clone)]
 pub struct Config {

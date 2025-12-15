@@ -1,6 +1,6 @@
 use crate::{
     error::AppError,
-    models::{document_types::DocumentType, extraction::GeneralExtractionSchema, taxonomy::*},
+    models::{document::DocumentType, extraction::GeneralExtractionSchema, taxonomy::*},
 };
 use tracing::{debug, warn};
 use uuid::Uuid;

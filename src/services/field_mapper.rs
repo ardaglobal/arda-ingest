@@ -1,7 +1,7 @@
 use crate::{
     config::{NuExtractConfig, SurrealDbConfig},
     error::AppError,
-    models::{document_types::DocumentType, field_mapping::*},
+    models::{document::DocumentType, field_mapping::*},
     services::extract::ExtractClient,
 };
 use chrono::Utc;

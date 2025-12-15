@@ -2,7 +2,7 @@ use crate::{
     config::NuExtractConfig,
     error::AppError,
     models::{
-        document_types::DocumentType,
+        document::DocumentType,
         extraction::ExtractionTemplate,
         loan_tape::{BulkCreateLoanTapeRequest, LoanTapeEntry, LoanTapeEntryData},
         pipeline::PipelineStatus,

@@ -9,5 +9,4 @@ pub mod extraction;
 pub mod field_mapping;
 pub mod loan_tape;
 pub mod status;
-pub mod taxonomy;
 pub mod upload;

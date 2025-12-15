@@ -71,6 +71,65 @@ pub struct Covenant {
     pub section_reference: Option<String>,
 }
 
+// ============================================================================
+// QUERY & RESPONSE TYPES
+// ============================================================================
+
+/// Query parameters for filtering covenants
+#[derive(Debug, Clone, Serialize, Deserialize, Default, utoipa::IntoParams)]
+pub struct CovenantQuery {
+    /// Filter by source document ID
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub document_id: Option<String>,
+
+    /// Filter by covenant type (case-insensitive)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub covenant_type: Option<String>,
+
+    /// Filter by covenant subtype (case-insensitive exact match)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subtype: Option<String>,
+
+    /// Filter by test frequency (case-insensitive exact match)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub test_frequency: Option<String>,
+
+    /// Full-text search query (searches definition, subtype, and requirements)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub search: Option<String>,
+
+    /// Maximum number of covenants to return
+    #[serde(default = "default_covenant_limit")]
+    pub limit: usize,
+
+    /// Number of covenants to skip for pagination
+    #[serde(default)]
+    pub offset: usize,
+}
+
+fn default_covenant_limit() -> usize {
+    50
+}
+
+/// Response containing filtered covenants with pagination metadata
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct CovenantQueryResponse {
+    /// Array of covenants with document context
+    pub covenants: Vec<Value>,
+
+    /// Total count of covenants matching filters (before pagination)
+    pub total: usize,
+
+    /// Number of covenants in this response
+    pub count: usize,
+
+    /// Limit used for pagination
+    pub limit: usize,
+
+    /// Offset used for pagination
+    pub offset: usize,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

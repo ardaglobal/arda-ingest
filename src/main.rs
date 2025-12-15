@@ -126,8 +126,8 @@ use crate::{
             crate::models::loan_tape::LoanTapeEntryData,
             crate::models::loan_tape::LoanTapeEntriesResponse,
             crate::models::loan_tape::CorrelationStatus,
-            crate::models::covenant_query::CovenantQueryResponse,
-            crate::models::collateral_query::CollateralQueryResponse,
+            crate::models::covenant::CovenantQueryResponse,
+            crate::models::collateral::CollateralQueryResponse,
             crate::routes::document::CancelResponse,
             crate::routes::field_mapping::ConfirmDocumentMappingsRequest,
         )

@@ -8,7 +8,7 @@ use tracing::info;
 
 use crate::{
     error::AppError,
-    models::covenant_query::{CovenantQuery, CovenantQueryResponse},
+    models::covenant::{CovenantQuery, CovenantQueryResponse},
     state::AppState,
 };
 

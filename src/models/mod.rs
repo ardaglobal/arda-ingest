@@ -1,13 +1,10 @@
 pub mod collateral;
 pub mod collateral_item;
-pub mod collateral_query;
 pub mod credit_agreement;
 pub mod correlation;
 pub mod covenant;
-pub mod covenant_query;
 pub mod deal_extraction;
 pub mod document;
-pub mod document_types;
 pub mod embedding;
 pub mod extraction;
 pub mod field_mapping;
