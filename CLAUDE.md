@@ -196,6 +196,55 @@ Expected collections/tables:
 - Document all required environment variables
 - Use `.env.example` as template
 
+### Unicode Handling
+
+**CRITICAL RULE: Never Use Direct String Slicing for Truncation**
+
+Rust's string slicing operator `[..]` works on **byte indices**, not character boundaries. Multi-byte UTF-8 characters (Chinese, Japanese, Korean, emoji, etc.) can span 1-4 bytes, and slicing in the middle of a character causes a panic.
+
+This is particularly important for the ARDA pipeline as documents often contain:
+- CJK (Chinese, Japanese, Korean) characters in party names, addresses, and definitions
+- Currency symbols (¥, €, £)
+- Mathematical symbols
+- Emoji in modern documents
+
+#### ❌ NEVER DO THIS:
+```rust
+let preview = &text[..200];  // PANIC if byte 200 is mid-character
+let truncated = &text[..n];  // UNSAFE for any multi-byte text
+```
+
+#### ✅ ALWAYS DO THIS:
+```rust
+use crate::utils::{truncate_safe, format_for_log};
+
+// For string slices (no allocation)
+let preview = truncate_safe(text, 200);
+
+// For logging with ellipsis (String allocation)
+let log_msg = format_for_log(text, 200);
+```
+
+#### Available Utility Functions
+
+The `utils` module provides two safe truncation functions:
+
+1. **`truncate_safe(s: &str, max_bytes: usize) -> &str`**
+   - Returns a string slice truncated at a character boundary
+   - Zero allocations
+   - Guaranteed to never panic on valid UTF-8
+
+2. **`format_for_log(s: &str, max_bytes: usize) -> String`**
+   - Returns a String with "..." appended if truncated
+   - Convenient for logging
+   - Always safe with multi-byte characters
+
+#### Why This Matters
+
+A production bug (December 2024) caused extraction to crash on documents with Chinese characters because of unsafe slicing in logging code. Documents would get stuck in "extracting" status indefinitely because the process panicked before updating the status to "complete" or "failed".
+
+**All unsafe slicing has been fixed** as of the Unicode safety patch, but future code must follow these guidelines to prevent regressions.
+
 ## Important Notes
 
 1. **Parallel Processing**: OCR result feeds two parallel paths (extraction and embedding)

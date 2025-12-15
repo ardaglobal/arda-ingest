@@ -4,6 +4,7 @@ use crate::{
     models::extraction::{
         DocumentInfo, ExtractionMetadata, ExtractionResult, GeneralExtractionSchema,
     },
+    utils::format_for_log,
 };
 use reqwest::{Client, StatusCode};
 use serde::Deserialize;
@@ -115,12 +116,8 @@ impl ExtractClient {
                 if let Some(context_str) = context.as_str() {
                     info!("   _context length: {} characters", context_str.len());
                     info!(
-                        "   _context preview: {}...",
-                        if context_str.len() > 100 {
-                            &context_str[..100]
-                        } else {
-                            context_str
-                        }
+                        "   _context preview: {}",
+                        format_for_log(context_str, 100)
                     );
                 } else {
                     info!("   _context: NOT a string (unexpected)");
@@ -147,11 +144,7 @@ impl ExtractClient {
         info!("   Text length: {} characters", text.len());
         info!(
             "   Text preview (first 200 chars): {}",
-            if text.len() > 200 {
-                format!("{}...", &text[..200])
-            } else {
-                text.to_string()
-            }
+            format_for_log(text, 200)
         );
 
         debug!("Waiting for global extract request permit...");
@@ -189,8 +182,14 @@ impl ExtractClient {
         debug!("Received response from NuExtract API: status={}", status);
 
         match status {
-            StatusCode::OK => {
-                debug!("Extraction request successful");
+            StatusCode::OK | StatusCode::PARTIAL_CONTENT => {
+                if status == StatusCode::PARTIAL_CONTENT {
+                    warn!("⚠️  NuExtract returned 206 Partial Content");
+                    warn!("   This usually means the section was too large or couldn't be fully processed");
+                    warn!("   Extraction may be incomplete - check rawResult for details");
+                } else {
+                    debug!("Extraction request successful");
+                }
 
                 // Get raw response text first for debugging
                 let response_text = response.text().await.map_err(|e| {

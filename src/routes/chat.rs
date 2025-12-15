@@ -7,7 +7,9 @@ use std::sync::Arc;
 use tracing::{error, info};
 use uuid::Uuid;
 
-use crate::{error::AppError, services::openrouter::ChatMessage, state::AppState};
+use crate::{
+    error::AppError, services::openrouter::ChatMessage, state::AppState, utils::truncate_safe,
+};
 
 #[derive(Debug, Deserialize)]
 pub struct ChatRequest {
@@ -200,7 +202,7 @@ pub async fn generate_priority_tasks(
         // Limit to first 5000 characters to stay well within token limits
         // This provides enough context for task generation without overwhelming the model
         let truncated_text = if ocr_text.len() > 5000 {
-            let truncated = &ocr_text[..5000];
+            let truncated = truncate_safe(ocr_text, 5000);
             format!(
                 "{}...\n\n[Document truncated - total length: {} characters]",
                 truncated,

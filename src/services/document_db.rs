@@ -19,6 +19,7 @@ use crate::{
         collateral_item_extractor::CollateralItemExtractor,
         covenant_matcher::CovenantMatcher,
     },
+    utils::{format_for_log, truncate_safe},
 };
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -1586,22 +1587,14 @@ impl DocumentDbService {
                         "  Skipping covenant {} with empty required fields (subtype: '{}', definition: '{}')",
                         covenant_idx,
                         covenant.subtype,
-                        if covenant.definition.len() > 50 {
-                            format!("{}...", &covenant.definition[..50])
-                        } else {
-                            covenant.definition.clone()
-                        }
+                        format_for_log(&covenant.definition, 50)
                     );
                     continue;
                 }
 
                 // Skip definitions masquerading as covenants
                 let def_lower = covenant.definition.trim().to_lowercase();
-                let def_prefix = if def_lower.len() > 30 {
-                    &def_lower[..30]
-                } else {
-                    &def_lower[..]
-                };
+                let def_prefix = truncate_safe(&def_lower, 30);
                 let definition_keywords = ["means ", "defined as", "definition:", "shall mean"];
                 if definition_keywords
                     .iter()
@@ -1611,7 +1604,7 @@ impl DocumentDbService {
                         "  Skipping definition-like covenant {}: subtype='{}', definition starts with '{}'",
                         covenant_idx,
                         covenant.subtype,
-                        if def_lower.len() > 50 { &def_lower[..50] } else { &def_lower }
+                        truncate_safe(&def_lower, 50)
                     );
                     continue;
                 }
@@ -1712,11 +1705,7 @@ impl DocumentDbService {
 
                     // Skip definitions masquerading as covenants
                     let def_lower = covenant.definition.trim().to_lowercase();
-                    let def_prefix = if def_lower.len() > 30 {
-                        &def_lower[..30]
-                    } else {
-                        &def_lower[..]
-                    };
+                    let def_prefix = truncate_safe(&def_lower, 30);
                     let definition_keywords = ["means ", "defined as", "definition:", "shall mean"];
                     if definition_keywords
                         .iter()
@@ -2886,11 +2875,18 @@ impl DocumentDbService {
                     })?;
 
                 info!(
-                    "Section {} credit agreement: facility_amount={:?}, interest_rate={}, maturity_date={}",
+                    "📋 Section {} credit agreement: borrower='{}', lender='{}', originator='{}', investor='{}', facility_amount={:?}, interest_rate='{}', maturity_date='{}', has_covenants={}, events_of_default={}, governing_law='{}'",
                     result_idx,
+                    credit_agreement_package.credit_agreement.borrower.as_deref().unwrap_or("None"),
+                    credit_agreement_package.credit_agreement.lender.as_deref().unwrap_or("None"),
+                    credit_agreement_package.credit_agreement.originator.as_deref().unwrap_or("None"),
+                    credit_agreement_package.credit_agreement.investor.as_deref().unwrap_or("None"),
                     credit_agreement_package.credit_agreement.facility_amount,
                     credit_agreement_package.credit_agreement.interest_rate.as_deref().unwrap_or("None"),
-                    credit_agreement_package.credit_agreement.maturity_date.as_deref().unwrap_or("None")
+                    credit_agreement_package.credit_agreement.maturity_date.as_deref().unwrap_or("None"),
+                    credit_agreement_package.credit_agreement.covenants.is_some(),
+                    credit_agreement_package.credit_agreement.events_of_default.len(),
+                    credit_agreement_package.credit_agreement.governing_law.as_deref().unwrap_or("None")
                 );
 
                 all_packages.push(credit_agreement_package);
@@ -2913,12 +2909,25 @@ impl DocumentDbService {
         );
         let merged_package = Self::merge_credit_agreement_packages(all_packages);
 
+        info!("✅ MERGED Credit Agreement Package:");
         info!(
-            "Merged package: facility_amount={:?}, interest_rate={}, maturity_date={}, governing_law={}",
+            "   Parties: borrower='{}', lender='{}', originator='{}', investor='{}'",
+            merged_package.credit_agreement.borrower.as_deref().unwrap_or("None"),
+            merged_package.credit_agreement.lender.as_deref().unwrap_or("None"),
+            merged_package.credit_agreement.originator.as_deref().unwrap_or("None"),
+            merged_package.credit_agreement.investor.as_deref().unwrap_or("None")
+        );
+        info!(
+            "   Financial: facility_amount={:?}, interest_rate='{}', maturity_date='{}'",
             merged_package.credit_agreement.facility_amount,
             merged_package.credit_agreement.interest_rate.as_deref().unwrap_or("None"),
-            merged_package.credit_agreement.maturity_date.as_deref().unwrap_or("None"),
-            merged_package.credit_agreement.governing_law.as_deref().unwrap_or("None")
+            merged_package.credit_agreement.maturity_date.as_deref().unwrap_or("None")
+        );
+        info!(
+            "   Legal: governing_law='{}', has_covenants={}, events_of_default={}",
+            merged_package.credit_agreement.governing_law.as_deref().unwrap_or("None"),
+            merged_package.credit_agreement.covenants.is_some(),
+            merged_package.credit_agreement.events_of_default.len()
         );
 
         // Validate - skip if no meaningful data (avoid template hallucinations)

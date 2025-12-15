@@ -317,122 +317,83 @@ Skip: definitions ('means', 'defined as'), tax forms, items without consequences
     /// Credit Agreement extraction template
     fn credit_agreement_template() -> Value {
         json!({
-            "_context": "Extract credit agreement information and covenants from the following text.
+            "_context": "Extract credit agreement information from the following text.
 
-CREDIT AGREEMENT EXTRACTION:
-1. borrower: Extract borrower legal name (may not always be present)
-   - Look for: \"Borrower\", \"Credit Party\", \"Obligor\", \"Debtor\"
-2. lender: Extract lender legal name (e.g., administrative agent, facility agent)
-   - Look for: \"Lender\", \"Administrative Agent\", \"Facility Agent\", \"Collateral Agent\"
-3. originator: Extract originator legal name (e.g., lead arranger, bookrunner)
-   - Look for: \"Lead Arranger\", \"Bookrunner\", \"Arranger\", \"Manager\"
-4. investor: Extract investor legal name (may be same as originator or different)
-   - Look for: \"Investor\", \"Participant\", \"Purchaser\"
-5. facility_amount: Extract as a NUMBER (remove currency symbols, convert M/B suffixes)
-   - Examples: \"$100M\" → 100000000, \"$50 million\" → 50000000
-6. interest_rate: Extract as STRING (e.g., \"SOFR + 250 bps\", \"Prime + 3.0%\")
-7. maturity_date: Extract in ISO 8601 format (YYYY-MM-DD or YYYY-MM-DDTHH:MM:SSZ)
-8. covenants: Extract high-level summary only (leverage_ratio, interest_coverage)
-   - Detailed covenant extraction continues separately in the covenants array below
-9. events_of_default: Extract list of event types as strings
-10. governing_law: Extract jurisdiction (e.g., \"New York\", \"Delaware\")
-11. amendment_mechanics: Extract how amendments can be made
+EXTRACTION INSTRUCTIONS:
+0. PARTIES - Extract all party names from the agreement (CRITICAL - look at document beginning):
+   - borrower: The entity receiving the credit/loan
+     Look for: \"Borrower\", \"Credit Party\", \"Obligor\", \"Company\"
+   - lender: The entity providing the credit
+     Look for: \"Lender\", \"Administrative Agent\", \"Bank\", \"Financial Institution\"
+   - originator: The entity that originated/arranged the deal
+     Look for: \"Lead Arranger\", \"Bookrunner\", \"Arranger\", \"Manager\"
+   - investor: The entity investing in the loan
+     Look for: \"Investor\", \"Participant\", \"Purchaser\"
 
-COVENANT TYPES TO DETECT (for detailed covenants array):
+   Party Extraction Tips:
+   - Look at the VERY BEGINNING of the document for \"CREDIT AGREEMENT between [PARTY A] and [PARTY B]\"
+   - Extract the LEGAL ENTITY NAME exactly as written (e.g., \"PRO-DEX, INC.\", \"MINNESOTA BANK & TRUST\")
+   - Do NOT include titles like \"as borrower\" or \"as lender\" - extract ONLY the company name
+   - In \"between A and B\" structure: first party is usually borrower, second is usually lender
+   - If multiple parties listed, extract the primary/main parties
 
-1. FINANCIAL COVENANTS - Look for:
-   - Terms: \"leverage ratio\", \"consolidated leverage ratio\", \"debt to EBITDA\", \"debt / EBITDA\"
-   - Terms: \"interest coverage ratio\", \"interest coverage\", \"EBITDA / interest expense\"
-   - Terms: \"fixed charge coverage\", \"FCCR\", \"fixed charge coverage ratio\"
-   - Terms: \"minimum liquidity\", \"minimum cash\", \"net worth\", \"tangible net worth\"
-   - Terms: \"debt service coverage\", \"asset coverage ratio\", \"senior secured leverage\"
-   - Structure: [Ratio Name] + [operator] + [threshold value]
-   - Operators: \"greater than\", \"less than\", \"shall not exceed\", \"not to exceed\", \"to be greater than\"
-   - Format: X.XX to 1.00 or X.XX:1.00
+1. facility_amount: Extract the total principal/deal amount as a NUMBER (remove currency symbols, convert M/B suffixes)
+   - This is the total amount of money involved in the deal (may also be called \"principal amount\", \"commitment amount\", \"aggregate principal amount\")
+   - Look for: \"Facility Amount\", \"Principal Amount\", \"Commitment\", \"Credit Facility\", \"Aggregate Amount\"
+   - Examples: \"$100M\" → 100000000, \"$50 million\" → 50000000, \"$2.5B\" → 2500000000
 
-2. NEGATIVE COVENANTS - Look for:
-   - Prohibition phrases: \"shall not incur\", \"will not permit\", \"shall not create\", \"may not\"
-   - Terms: \"indebtedness\", \"restricted payments\", \"dividends\", \"liens\", \"asset disposition\"
-   - Terms: \"merger\", \"acquisition\", \"consolidation\"
-   - Structure: [Prohibition] + [action] + \"except:\" + [list of exceptions]
-   - Exception markers: \"(a)\", \"(b)\", \"(c)\" or \"(i)\", \"(ii)\", \"(iii)\"
+2. interest_rate: Extract the rate components
+   - standard: Base rate type (SOFR, LIBOR, or Prime Rate)
+   - percentage: Numeric spread/margin (e.g., \"SOFR + 3.25%\" → 3.25)
 
-3. REPORTING COVENANTS - Look for:
-   - Terms: \"financial statements\", \"compliance certificate\", \"borrowing base certificate\"
-   - Terms: \"audited financial statements\", \"quarterly financial statements\"
-   - Structure: [shall/must] + [deliver] + [document type] + [within X days]
-   - Timeframes: \"within 45 days\", \"within 60 days\", \"within 90 days\", \"within 120 days\"
+3. maturity_date: Extract in ISO 8601 format (YYYY-MM-DD or YYYY-MM-DDTHH:MM:SSZ)
 
-4. AFFIRMATIVE COVENANTS - Look for:
-   - Obligation phrases: \"shall maintain\", \"must maintain\", \"shall keep\", \"shall preserve\"
-   - Terms: \"maintain insurance\", \"pay taxes\", \"books and records\", \"corporate existence\"
-   - Terms: \"inspection rights\", \"access rights\"
+4. covenants: Extract financial covenants as array of objects
+   - type: leverage_ratio, interest_coverage, or other
+   - details: Full covenant definition with thresholds
 
-5. OPERATIONAL COVENANTS - Look for:
-   - Terms: \"borrowing base\", \"eligible receivables\", \"concentration limit\"
-   - Terms: \"appraisal\", \"cash dominion\", \"lockbox\"
+5. events_of_default: Extract list of default event types (e.g., \"nonpayment\", \"bankruptcy\", \"breach_of_covenant\")
 
-6. CONSENT COVENANTS - Look for:
-   - Terms: \"change of control\", \"material contracts\", \"litigation\", \"approval\", \"consent\"
+6. governing_law: Extract jurisdiction(s) (e.g., \"New York\", \"Delaware\")
 
-7. PERFORMANCE COVENANTS - Look for:
-   - Terms: \"delinquency\", \"roll rate\", \"charge-off\", \"vintage performance\", \"utilization\"
+7. amendment_mechanics: Extract how amendments can be made (e.g., \"Required Lenders (≥66.67%) must consent\")
 
-SECTION IDENTIFICATION:
-- Look for: \"SECTION X.XX\", \"Section X.XX\", \"ARTICLE [Roman Numeral]\"
-- Common sections: Section 6.10, Section 7.10, Section 7.13
-- Headers: \"Financial Covenants\", \"Negative Covenants\", \"Affirmative Covenants\"
+8. linked_documents: Extract references to related documents (e.g., \"Guaranty Agreement\", \"Security Agreement\", \"Fee Letter\")
 
-EXTRACTION RULES:
-1. For each covenant found, extract the COMPLETE definition (not just the term)
-2. Extract any threshold values, ratios, or specific requirements
-3. Identify test frequency: quarterly, monthly, annually, continuous, event driven
-4. Extract section reference if present
-5. Look for \"except:\" followed by permitted exceptions (for negative covenants)
-6. Look for \"provided that\" or \"so long as\" for conditions
+9. escalations: Identify risk factors that need escalation
+   - type: covenant_tightness or leverage_ratio_threshold
+   - message: Description of the concern
+   - routing: credit_risk, legal, or other
 
-VALIDATION - DO NOT extract:
-- Text in Definitions sections (contains \"means\" or \"as used herein\")
-- Cross-references like \"as defined in Section X.XX\" unless they're part of a covenant
-- Items without imperative language: \"shall\", \"will not\", \"must\"
-- Tax forms or certifications
-- Template or hallucinated data
-
-Each covenant MUST have: covenant_type, subtype, definition, and actions_on_breach filled in. If any are empty, skip it.",
-            "doc_type": "",
+VALIDATION:
+- Extract only factual information present in the document
+- Do not hallucinate or create template data
+- Leave fields empty if information is not found",
             "credit_agreement": {
                 "borrower": "",
                 "lender": "",
                 "originator": "",
                 "investor": "",
                 "facility_amount": null,
-                "interest_rate": "",
-                "maturity_date": "",
-                "covenants": {
-                    "leverage_ratio": "",
-                    "interest_coverage": ""
+                "interest_rate": {
+                    "standard": "",
+                    "percentage": null
                 },
+                "maturity_date": "",
+                "covenants": [{
+                    "type": "",
+                    "details": ""
+                }],
                 "events_of_default": [""],
-                "governing_law": "",
-                "amendment_mechanics": ""
-            },
-            "linked_documents": [""],
-            "escalations": [{
-                "type": "",
-                "message": "",
-                "route_to": ""
-            }],
-            "document_id": "",
-            "doc_hash_credit_agreement": "",
-            "covenants": [{
-                "covenant_type": "",
-                "subtype": "",
-                "definition": "",
-                "test_frequency": "",
-                "requirements": {},
-                "actions_on_breach": [""],
-                "section_reference": ""
-            }]
+                "governing_law": [""],
+                "amendment_mechanics": "",
+                "linked_documents": [""],
+                "escalations": {
+                    "type": "",
+                    "message": "",
+                    "routing": ""
+                }
+            }
         })
     }
 

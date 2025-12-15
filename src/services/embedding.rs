@@ -66,7 +66,7 @@ impl EmbeddingClient {
         info!("Generating embedding for text ({} characters)", text.len());
 
         // Create OpenAI-compatible request
-        let request_payload = OpenAIEmbeddingRequest::single(text.to_string());
+        let request_payload = OpenAIEmbeddingRequest::single(text.to_string(), self.model.clone());
 
         debug!("Sending POST request to Cloudflare AI Gateway embedding endpoint");
 

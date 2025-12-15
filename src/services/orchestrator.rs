@@ -14,6 +14,7 @@ use crate::{
         format_detector::FormatDetector, loan_tape_transformer::LoanTapeTransformer,
         ocr::OcrClient, text_preprocessor::TextPreprocessor,
     },
+    utils::truncate_safe,
 };
 use std::{str::FromStr, time::Duration};
 use tracing::{debug, error, info, warn};
@@ -670,8 +671,7 @@ impl PipelineOrchestrator {
         self.complete_progress_step(document_id, true, None).await;
 
         // Step 2: Log OCR output (first 500 characters as preview)
-        let preview_len = std::cmp::min(500, ocr_result.text.len());
-        let preview = &ocr_result.text[..preview_len];
+        let preview = truncate_safe(&ocr_result.text, 500);
         let preview_suffix = if ocr_result.text.len() > 500 {
             "..."
         } else {
@@ -843,7 +843,7 @@ impl PipelineOrchestrator {
         let cleaned_text = self.text_preprocessor.preprocess(ocr_text);
 
         // Step 2: Classify document type early (before extraction)
-        let ocr_preview = &cleaned_text[..std::cmp::min(2000, cleaned_text.len())];
+        let ocr_preview = truncate_safe(&cleaned_text, 2000);
         let classification = self.document_classifier.classify(&filename, ocr_preview);
 
         info!(
@@ -1576,7 +1576,7 @@ impl PipelineOrchestrator {
         let cleaned_text = self.text_preprocessor.preprocess(ocr_text);
 
         // Classify document for project selection
-        let ocr_preview = &cleaned_text[..std::cmp::min(2000, cleaned_text.len())];
+        let ocr_preview = truncate_safe(&cleaned_text, 2000);
         let classification = self.document_classifier.classify(&filename, ocr_preview);
 
         // Get project ID for the classified type
@@ -2347,7 +2347,7 @@ impl PipelineOrchestrator {
             override_type
         } else {
             // Classify from filename and OCR preview
-            let ocr_preview = &preprocessed_text[..std::cmp::min(2000, preprocessed_text.len())];
+            let ocr_preview = truncate_safe(&preprocessed_text, 2000);
             let classification = self.document_classifier.classify(&document.filename, ocr_preview);
             info!(
                 "Classified as {:?} (confidence: {:?})",
