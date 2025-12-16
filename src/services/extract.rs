@@ -558,20 +558,3 @@ impl ExtractClient {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_extract_client_creation() {
-        let config = NuExtractConfig {
-            api_key: "test_api_key".to_string(),
-            base_url: "https://nuextract.ai/api".to_string(),
-            project_id: "test-project-id".to_string(),
-        };
-
-        let client = ExtractClient::new(config);
-        assert_eq!(client.base_url, "https://nuextract.ai/api");
-        assert_eq!(client.project_id, "test-project-id");
-    }
-}

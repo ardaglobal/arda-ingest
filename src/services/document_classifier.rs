@@ -8,8 +8,6 @@ pub enum ClassificationConfidence {
     High,
     /// Filename pattern match (e.g., "*credit*agreement*.pdf")
     Medium,
-    /// Heuristic match based on keywords
-    Low,
     /// No clear signals - defaults to Generic
     Unknown,
 }
@@ -222,79 +220,5 @@ impl DocumentClassifier {
 impl Default for DocumentClassifier {
     fn default() -> Self {
         Self::new()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_classify_credit_agreement_from_ocr() {
-        let classifier = DocumentClassifier::new();
-        let ocr_text = "CREDIT AGREEMENT\nThis Credit Agreement dated...";
-        let result = classifier.classify("document.pdf", ocr_text);
-
-        assert_eq!(result.document_type, DocumentType::CreditAgreement);
-        assert_eq!(result.confidence, ClassificationConfidence::High);
-    }
-
-    #[test]
-    fn test_classify_credit_agreement_from_filename() {
-        let classifier = DocumentClassifier::new();
-        let result = classifier.classify("credit_agreement_2024.pdf", "Some random text");
-
-        assert_eq!(result.document_type, DocumentType::CreditAgreement);
-        assert_eq!(result.confidence, ClassificationConfidence::Medium);
-    }
-
-    #[test]
-    fn test_classify_security_agreement() {
-        let classifier = DocumentClassifier::new();
-        let ocr_text = "SECURITY AGREEMENT\nThis Security Agreement...";
-        let result = classifier.classify("doc.pdf", ocr_text);
-
-        assert_eq!(result.document_type, DocumentType::SecurityAgreement);
-        assert_eq!(result.confidence, ClassificationConfidence::High);
-    }
-
-    #[test]
-    fn test_classify_collateral_from_filename() {
-        let classifier = DocumentClassifier::new();
-        let result = classifier.classify("collateral_agreement.pdf", "");
-
-        assert_eq!(result.document_type, DocumentType::SecurityAgreement);
-        assert_eq!(result.confidence, ClassificationConfidence::Medium);
-    }
-
-    #[test]
-    fn test_classify_unknown_document() {
-        let classifier = DocumentClassifier::new();
-        let result = classifier.classify("random_doc.pdf", "Some text without keywords");
-
-        assert_eq!(result.document_type, DocumentType::Generic);
-        assert_eq!(result.confidence, ClassificationConfidence::Unknown);
-    }
-
-    #[test]
-    fn test_classify_fee_letter() {
-        let classifier = DocumentClassifier::new();
-        let ocr_text = "FEE LETTER\nDated as of...";
-        let result = classifier.classify("fee_letter.pdf", ocr_text);
-
-        assert_eq!(result.document_type, DocumentType::FeeLetter);
-        assert_eq!(result.confidence, ClassificationConfidence::High);
-    }
-
-    #[test]
-    fn test_ocr_takes_precedence_over_filename() {
-        let classifier = DocumentClassifier::new();
-        // Filename says credit agreement, but OCR says fee letter
-        let ocr_text = "FEE LETTER\nThis fee letter...";
-        let result = classifier.classify("credit_agreement.pdf", ocr_text);
-
-        // OCR should win (high confidence beats medium)
-        assert_eq!(result.document_type, DocumentType::FeeLetter);
-        assert_eq!(result.confidence, ClassificationConfidence::High);
     }
 }

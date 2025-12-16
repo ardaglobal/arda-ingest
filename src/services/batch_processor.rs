@@ -156,14 +156,3 @@ impl BatchProcessor {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn test_batch_processor_creation() {
-        // This is a placeholder test structure
-        // Actual tests would require mocking the orchestrator
-        let _max_concurrency = 5;
-        // let processor = BatchProcessor::new(mock_orchestrator, max_concurrency);
-        // assert_eq!(processor.max_concurrency(), max_concurrency);
-    }
-}

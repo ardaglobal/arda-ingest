@@ -12,10 +12,8 @@ use crate::{
         loan_tape::{CorrelationStatus, ListLoanTapeEntriesQuery, LoanTapeEntry},
         pipeline::{OcrMetadata, OcrResult, PipelineStatus},
     },
-    services::{
-        collateral_entity_matcher::{CollateralEntityMatcher, EntityMatch},
-        collateral_item_extractor::CollateralItemExtractor,
-        covenant_matcher::CovenantMatcher,
+    services::collateral_processing::{
+        CollateralEntityMatcher, CollateralItemExtractor, CovenantMatcher, EntityMatch,
     },
     utils::{format_for_log, truncate_safe},
 };
@@ -2910,20 +2908,48 @@ impl DocumentDbService {
         info!("✅ MERGED Credit Agreement Package:");
         info!(
             "   Parties: borrower='{}', lender='{}', originator='{}', investor='{}'",
-            merged_package.credit_agreement.borrower.as_deref().unwrap_or("None"),
-            merged_package.credit_agreement.lender.as_deref().unwrap_or("None"),
-            merged_package.credit_agreement.originator.as_deref().unwrap_or("None"),
-            merged_package.credit_agreement.investor.as_deref().unwrap_or("None")
+            merged_package
+                .credit_agreement
+                .borrower
+                .as_deref()
+                .unwrap_or("None"),
+            merged_package
+                .credit_agreement
+                .lender
+                .as_deref()
+                .unwrap_or("None"),
+            merged_package
+                .credit_agreement
+                .originator
+                .as_deref()
+                .unwrap_or("None"),
+            merged_package
+                .credit_agreement
+                .investor
+                .as_deref()
+                .unwrap_or("None")
         );
         info!(
             "   Financial: facility_amount={:?}, interest_rate='{}', maturity_date='{}'",
             merged_package.credit_agreement.facility_amount,
-            merged_package.credit_agreement.interest_rate.as_deref().unwrap_or("None"),
-            merged_package.credit_agreement.maturity_date.as_deref().unwrap_or("None")
+            merged_package
+                .credit_agreement
+                .interest_rate
+                .as_deref()
+                .unwrap_or("None"),
+            merged_package
+                .credit_agreement
+                .maturity_date
+                .as_deref()
+                .unwrap_or("None")
         );
         info!(
             "   Legal: governing_law='{}', has_covenants={}, events_of_default={}",
-            merged_package.credit_agreement.governing_law.as_deref().unwrap_or("None"),
+            merged_package
+                .credit_agreement
+                .governing_law
+                .as_deref()
+                .unwrap_or("None"),
             merged_package.credit_agreement.covenants.is_some(),
             merged_package.credit_agreement.events_of_default.len()
         );
@@ -2986,7 +3012,10 @@ impl DocumentDbService {
             .bind(("record", record))
             .await
             .map_err(|e| {
-                error!("Failed to store credit agreement {}: {}", credit_agreement_id, e);
+                error!(
+                    "Failed to store credit agreement {}: {}",
+                    credit_agreement_id, e
+                );
                 AppError::InternalError(format!("Credit agreement storage failed: {}", e))
             })?;
 
@@ -3111,8 +3140,7 @@ impl DocumentDbService {
 
             // Merge facility_amount (use first Some)
             if merged.credit_agreement.facility_amount.is_none() {
-                merged.credit_agreement.facility_amount =
-                    package.credit_agreement.facility_amount;
+                merged.credit_agreement.facility_amount = package.credit_agreement.facility_amount;
             }
 
             // Merge interest_rate (use first non-empty)
@@ -3159,10 +3187,7 @@ impl DocumentDbService {
             // Merge events_of_default (concatenate and deduplicate)
             for event in &package.credit_agreement.events_of_default {
                 if !event.trim().is_empty()
-                    && !merged
-                        .credit_agreement
-                        .events_of_default
-                        .contains(event)
+                    && !merged.credit_agreement.events_of_default.contains(event)
                 {
                     merged
                         .credit_agreement
@@ -3220,106 +3245,6 @@ impl DocumentDbService {
 
         info!("Merge complete");
         merged
-    }
-
-    /// Query credit agreements from dedicated table with filtering
-    ///
-    /// # Arguments
-    /// * `document_id` - Filter by document ID (optional)
-    /// * `user_id` - Filter by user ID (optional)
-    /// * `min_facility_amount` - Minimum facility amount (optional)
-    /// * `max_facility_amount` - Maximum facility amount (optional)
-    /// * `governing_law` - Filter by governing law (optional)
-    /// * `limit` - Maximum results (default 100)
-    /// * `offset` - Pagination offset (default 0)
-    ///
-    /// # Returns
-    /// Tuple of (credit agreement records, total count)
-    pub async fn query_credit_agreements(
-        &self,
-        document_id: Option<&str>,
-        user_id: Option<&str>,
-        min_facility_amount: Option<f64>,
-        max_facility_amount: Option<f64>,
-        governing_law: Option<&str>,
-        limit: usize,
-        offset: usize,
-    ) -> Result<(Vec<serde_json::Value>, usize), AppError> {
-        info!("Querying credit agreements from dedicated table");
-
-        // Build query conditions
-        let mut conditions = Vec::new();
-
-        if let Some(doc_id) = document_id {
-            conditions.push(format!("document_id = '{}'", doc_id));
-        }
-
-        if let Some(uid) = user_id {
-            conditions.push(format!("user_id = '{}'", uid));
-        }
-
-        if let Some(min_amount) = min_facility_amount {
-            conditions.push(format!("facility_amount >= {}", min_amount));
-        }
-
-        if let Some(max_amount) = max_facility_amount {
-            conditions.push(format!("facility_amount <= {}", max_amount));
-        }
-
-        if let Some(law) = governing_law {
-            conditions.push(format!("governing_law ~ '{}'", law));
-        }
-
-        // Build query
-        let where_clause = if !conditions.is_empty() {
-            format!("WHERE {}", conditions.join(" AND "))
-        } else {
-            String::new()
-        };
-
-        let sql = format!(
-            "SELECT * FROM credit_agreements {} ORDER BY created_at DESC LIMIT {} START {}",
-            where_clause, limit, offset
-        );
-
-        debug!("Executing credit agreement query: {}", sql);
-
-        let mut result = self.db.query(&sql).await.map_err(|e| {
-            error!("Failed to query credit agreements: {}", e);
-            AppError::InternalError(format!("Credit agreement query failed: {}", e))
-        })?;
-
-        let records: Vec<serde_json::Value> = result.take(0).map_err(|e| {
-            error!("Failed to extract credit agreement records: {}", e);
-            AppError::InternalError(format!("Failed to extract records: {}", e))
-        })?;
-
-        // Get total count
-        let count_sql = format!("SELECT count() FROM credit_agreements {} GROUP ALL", where_clause);
-        let mut count_result = self.db.query(&count_sql).await.map_err(|e| {
-            error!("Failed to count credit agreements: {}", e);
-            AppError::InternalError(format!("Count query failed: {}", e))
-        })?;
-
-        let count_records: Vec<serde_json::Value> = count_result.take(0).map_err(|e| {
-            error!("Failed to extract count: {}", e);
-            AppError::InternalError(format!("Failed to extract count: {}", e))
-        })?;
-
-        let total_count = count_records
-            .first()
-            .and_then(|v| v.get("count"))
-            .and_then(|v| v.as_u64())
-            .map(|v| v as usize)
-            .unwrap_or(0);
-
-        info!(
-            "Retrieved {} credit agreements (total: {})",
-            records.len(),
-            total_count
-        );
-
-        Ok((records, total_count))
     }
 
     /// Query collaterals from unified table with filtering

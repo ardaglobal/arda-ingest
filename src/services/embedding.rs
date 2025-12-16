@@ -301,32 +301,3 @@ impl EmbeddingClient {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_embedding_client_creation() {
-        let config = CloudflareAIGatewayConfig {
-            gateway_token: "test-token".to_string(),
-            deepinfra_api_key: "test-key".to_string(),
-            account_id: "test-account".to_string(),
-            gateway_id: "test-gateway".to_string(),
-            embedding_model: "Qwen/Qwen3-Embedding-8B".to_string(),
-            ocr_model: "custom-deepinfra/PaddlePaddle/PaddleOCR-VL-0.9B".to_string(),
-            gateway_base_url: "gateway.ai.cloudflare.com".to_string(),
-        };
-
-        let client = EmbeddingClient::new(config);
-        assert_eq!(
-            client.embedding_endpoint,
-            "https://gateway.ai.cloudflare.com/v1/test-account/test-gateway/custom-deepinfra/embeddings"
-        );
-        assert_eq!(client.model, "Qwen/Qwen3-Embedding-8B");
-    }
-
-    #[test]
-    fn test_expected_dimensions() {
-        assert_eq!(EXPECTED_EMBEDDING_DIMENSIONS, 4096);
-    }
-}

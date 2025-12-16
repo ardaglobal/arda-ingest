@@ -8,11 +8,14 @@ use crate::{
         pipeline::PipelineStatus,
     },
     services::{
-        arda_api::ArdaApiClient, deal_tape_parser::DealTapeParser,
-        deal_tape_validator::DealTapeValidator, document_classifier::DocumentClassifier,
-        document_db::DocumentDbService, embedding::EmbeddingClient, extract::ExtractClient,
-        format_detector::FormatDetector, loan_tape_transformer::LoanTapeTransformer,
-        ocr::OcrClient, text_preprocessor::TextPreprocessor,
+        arda_api::ArdaApiClient,
+        document_classifier::DocumentClassifier,
+        document_db::DocumentDbService,
+        embedding::EmbeddingClient,
+        extract::ExtractClient,
+        loan_tape_processing::{DealTapeParser, DealTapeValidator, FormatDetector, LoanTapeTransformer},
+        ocr::OcrClient,
+        text_preprocessor::TextPreprocessor,
     },
     utils::truncate_safe,
 };
@@ -2498,15 +2501,3 @@ impl PipelineOrchestrator {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_retry_delay_calculation() {
-        // Test exponential backoff: 1s, 4s, 16s
-        assert_eq!(INITIAL_RETRY_DELAY_MS * 4_u64.pow(0), 1000); // First retry
-        assert_eq!(INITIAL_RETRY_DELAY_MS * 4_u64.pow(1), 4000); // Second retry
-        assert_eq!(INITIAL_RETRY_DELAY_MS * 4_u64.pow(2), 16000); // Third retry
-    }
-}

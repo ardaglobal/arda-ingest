@@ -1,6 +1,354 @@
+//! Collateral and covenant processing services
+//!
+//! This module contains three related services for processing collateral
+//! and covenant data extracted from documents
+
 use crate::models::collateral::{CollateralPackage, PledgedDebt, PledgedEquity};
 use crate::models::collateral_item::CollateralItem;
-use tracing::info;
+use strsim::jaro_winkler;
+use tracing::{debug, info, warn};
+
+// ============================================================================
+// ENTITY MATCHING
+// ============================================================================
+
+
+/// Result of entity name normalization
+#[derive(Debug, Clone)]
+pub struct EntityMatch {
+    pub normalized_name: String,
+    pub confidence: f64,
+    pub match_method: String,
+}
+
+pub struct CollateralEntityMatcher;
+
+impl CollateralEntityMatcher {
+    /// Match and normalize entity name
+    ///
+    /// Extracts core entity name by removing titles and roles.
+    /// Examples:
+    /// - "JPMorgan Chase Bank, N.A., as Administrative Agent" → "JPMorgan Chase Bank, N.A."
+    /// - "XPEL, Inc. (the \"Borrower\")" → "XPEL, Inc."
+    ///
+    /// # Arguments
+    /// * `entity_name` - Entity name extracted from document
+    /// * `entity_type` - Type hint: "grantor" or "secured_party"
+    ///
+    /// # Returns
+    /// EntityMatch with normalized name and confidence score
+    pub fn match_entity(entity_name: &str, entity_type: &str) -> EntityMatch {
+        debug!(
+            "Normalizing entity name: '{}' (type: {})",
+            entity_name, entity_type
+        );
+
+        let normalized = Self::normalize_text(entity_name);
+        let core_name = Self::extract_core_name(&normalized, entity_type);
+
+        // Calculate confidence based on whether title was successfully removed
+        let confidence = if core_name != normalized {
+            0.95 // High confidence - title/role was detected and removed
+        } else {
+            0.75 // Medium confidence - no title found, using direct name
+        };
+
+        let match_method = if confidence > 0.90 {
+            "title_extraction"
+        } else {
+            "direct"
+        };
+
+        info!(
+            "Normalized entity: '{}' → '{}' (confidence: {:.2}, method: {})",
+            entity_name, core_name, confidence, match_method
+        );
+
+        EntityMatch {
+            normalized_name: core_name,
+            confidence,
+            match_method: match_method.to_string(),
+        }
+    }
+
+    /// Extract core entity name by removing titles and roles
+    fn extract_core_name(text: &str, _entity_type: &str) -> String {
+        let mut cleaned = text.to_string();
+
+        // Remove secured party titles (case-insensitive)
+        let secured_party_titles = [
+            ", as administrative agent",
+            ", as collateral agent",
+            ", as security agent",
+            ", as facility agent",
+            ", as lender",
+            ", as the administrative agent",
+            ", as the collateral agent",
+            ", acting as administrative agent",
+            ", in its capacity as administrative agent",
+        ];
+
+        for title in &secured_party_titles {
+            cleaned = cleaned.replace(title, "");
+        }
+
+        // Remove grantor/borrower designations (case-insensitive)
+        let grantor_designations = [
+            " (the \"borrower\")",
+            " (\"borrower\")",
+            " (borrower)",
+            " (the \"grantor\")",
+            " (\"grantor\")",
+            " (grantor)",
+            " (the \"pledgor\")",
+            " (\"pledgor\")",
+            " (pledgor)",
+            " (the \"obligor\")",
+            " (\"obligor\")",
+            " (obligor)",
+            " (the \"company\")",
+            " (\"company\")",
+            ", the borrower",
+            ", a borrower",
+            ", the grantor",
+            ", a grantor",
+        ];
+
+        for designation in &grantor_designations {
+            cleaned = cleaned.replace(designation, "");
+        }
+
+        // Trim and normalize whitespace
+        cleaned = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+
+        cleaned.trim().to_string()
+    }
+
+    /// Normalize text for comparison (lowercase, trim, collapse whitespace)
+    fn normalize_text(text: &str) -> String {
+        text.to_lowercase()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+}
+
+
+// ============================================================================
+// COVENANT MATCHING
+// ============================================================================
+
+
+/// Predefined covenant subtypes from covenant_categories_and_examples.md
+/// Grouped by covenant type for validation and context
+pub const COVENANT_SUBTYPES: &[(&str, &str)] = &[
+    // Financial (5)
+    ("Financial", "Leverage Ratio"),
+    ("Financial", "Interest Coverage Ratio"),
+    ("Financial", "Fixed Charge Coverage Ratio"),
+    ("Financial", "Minimum Liquidity"),
+    ("Financial", "Net Worth Covenant"),
+    // Reporting (5)
+    ("Reporting", "Annual Financial Statements"),
+    ("Reporting", "Quarterly Financial Statements"),
+    ("Reporting", "Compliance Certificate"),
+    ("Reporting", "Borrowing Base Certificate"),
+    ("Reporting", "Collateral Reports"),
+    // Affirmative (5)
+    ("Affirmative", "Maintain Insurance"),
+    ("Affirmative", "Pay Taxes"),
+    ("Affirmative", "Maintain Books and Records"),
+    ("Affirmative", "Preserve Corporate Existence"),
+    ("Affirmative", "Access Rights"),
+    // Negative (5)
+    ("Negative", "Indebtedness Limitations"),
+    ("Negative", "Asset Dispositions"),
+    ("Negative", "Restricted Payments"),
+    ("Negative", "Liens"),
+    ("Negative", "Mergers and Acquisitions"),
+    // Operational (5)
+    ("Operational", "Borrowing Base Eligibility"),
+    ("Operational", "Concentration Limits"),
+    ("Operational", "Appraisal Requirements"),
+    ("Operational", "Cash Dominion"),
+    ("Operational", "No Double Pledging"),
+    // Consent (3)
+    ("Consent", "Change of Control"),
+    ("Consent", "Material Contracts"),
+    ("Consent", "Litigation Notices"),
+    // Performance (4)
+    ("Performance", "Vintage Performance Tests"),
+    ("Performance", "Roll Rate Triggers"),
+    ("Performance", "Charge-Off Thresholds"),
+    ("Performance", "Utilization Thresholds"),
+];
+
+/// Match quality threshold levels
+pub const EXACT_MATCH_THRESHOLD: f64 = 1.0;
+pub const HIGH_CONFIDENCE_THRESHOLD: f64 = 0.90;
+pub const MEDIUM_CONFIDENCE_THRESHOLD: f64 = 0.75;
+
+/// Result of fuzzy matching a covenant subtype
+#[derive(Debug, Clone)]
+pub struct CovenantMatch {
+    pub matched_subtype: String,
+    pub confidence_score: f64,
+    pub match_method: String,
+    pub requires_review: bool,
+}
+
+/// Service for matching covenant subtypes against predefined categories
+pub struct CovenantMatcher;
+
+impl CovenantMatcher {
+    /// Match a covenant subtype against predefined categories
+    ///
+    /// Uses Jaro-Winkler algorithm for fuzzy string matching.
+    /// Optimized to only compare against subtypes of the same covenant type.
+    ///
+    /// # Arguments
+    /// * `extracted_subtype` - Subtype extracted from document
+    /// * `covenant_type` - Covenant type for category filtering
+    ///
+    /// # Returns
+    /// CovenantMatch with best match and confidence score
+    pub fn match_subtype(extracted_subtype: &str, covenant_type: &str) -> CovenantMatch {
+        let normalized_input = Self::normalize_text(extracted_subtype);
+        let type_lower = covenant_type.to_lowercase();
+
+        debug!(
+            "Matching covenant subtype: '{}' (type: {})",
+            extracted_subtype, covenant_type
+        );
+
+        // OPTIMIZATION: Filter to only subtypes matching the covenant type (reduces from 32 to ~5-7 comparisons)
+        let matching_subtypes: Vec<&(&str, &str)> = COVENANT_SUBTYPES
+            .iter()
+            .filter(|(category, _)| category.to_lowercase() == type_lower)
+            .collect();
+
+        // Fallback to all subtypes if no type-specific matches found
+        let subtypes_to_check: Vec<&(&str, &str)> = if matching_subtypes.is_empty() {
+            debug!(
+                "No subtypes found for type '{}', checking all subtypes",
+                covenant_type
+            );
+            COVENANT_SUBTYPES.iter().collect()
+        } else {
+            debug!(
+                "Checking {} subtypes for type '{}'",
+                matching_subtypes.len(),
+                covenant_type
+            );
+            matching_subtypes
+        };
+
+        // First pass: exact match (case-insensitive) - early exit for performance
+        for (_, subtype) in &subtypes_to_check {
+            let normalized_subtype = Self::normalize_text(subtype);
+            if normalized_input == normalized_subtype {
+                info!(
+                    "Exact match found: '{}' -> '{}'",
+                    extracted_subtype, subtype
+                );
+                return CovenantMatch {
+                    matched_subtype: subtype.to_string(),
+                    confidence_score: EXACT_MATCH_THRESHOLD,
+                    match_method: "exact".to_string(),
+                    requires_review: false,
+                };
+            }
+        }
+
+        // Second pass: fuzzy matching (only against filtered subtypes)
+        let mut best_match: Option<(&str, f64)> = None;
+
+        for (_, subtype) in &subtypes_to_check {
+            let normalized_subtype = Self::normalize_text(subtype);
+
+            // Calculate Jaro-Winkler similarity
+            let score = jaro_winkler(&normalized_input, &normalized_subtype);
+
+            debug!(
+                "  '{}' vs '{}': score={:.3}",
+                extracted_subtype, subtype, score
+            );
+
+            if best_match.is_none() || score > best_match.unwrap().1 {
+                best_match = Some((subtype, score));
+            }
+        }
+
+        match best_match {
+            Some((subtype, score)) => {
+                let requires_review = score < HIGH_CONFIDENCE_THRESHOLD;
+                let match_method = if score >= HIGH_CONFIDENCE_THRESHOLD {
+                    "fuzzy_high"
+                } else if score >= MEDIUM_CONFIDENCE_THRESHOLD {
+                    "fuzzy_medium"
+                } else {
+                    "fuzzy_low"
+                };
+
+                info!(
+                    "Fuzzy match: '{}' -> '{}' (score: {:.3}, method: {})",
+                    extracted_subtype, subtype, score, match_method
+                );
+
+                if requires_review {
+                    warn!(
+                        "Low confidence match requires review: '{}' -> '{}' ({:.3})",
+                        extracted_subtype, subtype, score
+                    );
+                }
+
+                CovenantMatch {
+                    matched_subtype: subtype.to_string(),
+                    confidence_score: score,
+                    match_method: match_method.to_string(),
+                    requires_review,
+                }
+            }
+            None => {
+                warn!(
+                    "No match found for covenant subtype: '{}'",
+                    extracted_subtype
+                );
+                CovenantMatch {
+                    matched_subtype: extracted_subtype.to_string(),
+                    confidence_score: 0.0,
+                    match_method: "no_match".to_string(),
+                    requires_review: true,
+                }
+            }
+        }
+    }
+
+    /// Normalize text for comparison (lowercase, trim, collapse whitespace)
+    fn normalize_text(text: &str) -> String {
+        text.to_lowercase()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    /// Get all subtypes for a given covenant type
+    #[cfg(test)]
+    pub fn get_subtypes_for_type(covenant_type: &str) -> Vec<String> {
+        let type_lower = covenant_type.to_lowercase();
+        COVENANT_SUBTYPES
+            .iter()
+            .filter(|(category, _)| category.to_lowercase() == type_lower)
+            .map(|(_, subtype)| subtype.to_string())
+            .collect()
+    }
+}
+
+
+// ============================================================================
+// COLLATERAL ITEM EXTRACTION
+// ============================================================================
+
 
 /// Service for extracting individual collateral items from collateral packages
 ///
