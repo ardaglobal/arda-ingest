@@ -236,9 +236,7 @@ mod minnesota_extraction_tests {
         // Handle interest_rate (can be empty object)
         if let Some(interest_rate) = extraction.extraction.get("interest_rate") {
             if !interest_rate.is_null()
-                && interest_rate
-                    .as_object()
-                    .is_some_and(|obj| !obj.is_empty())
+                && interest_rate.as_object().is_some_and(|obj| !obj.is_empty())
             {
                 deal.interest_rate = Some(interest_rate.to_string());
             }
