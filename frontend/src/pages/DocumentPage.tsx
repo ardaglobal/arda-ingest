@@ -61,8 +61,8 @@ export default function DocumentPage() {
   const confirmMutation = useMutation({
     mutationFn: async () => {
       if (!id) throw new Error('No document ID');
-      // Pass deal data if edited, otherwise use extracted data
-      const dataToConfirm = dealData || document?.deal_extraction?.deal || null;
+      // Pass deal data if edited, otherwise use extracted data (with fallback to extraction_results)
+      const dataToConfirm = dealData || getDealData() || null;
       return await api.confirmExtraction(id, dataToConfirm);
     },
     onSuccess: () => {
@@ -93,11 +93,45 @@ export default function DocumentPage() {
     skipMutation.mutate();
   };
 
+  // Extract deal data from extraction_results if deal_extraction is empty
+  const extractDealFromResults = () => {
+    if (!document?.extraction_results?.[0]?.extraction) return null;
+
+    const extraction = document.extraction_results[0].extraction;
+
+    return {
+      borrower_name: extraction.borrower || null,
+      originator_name: extraction.lender || extraction.originator || null,
+      investor_name: extraction.investor || extraction.lender || null,
+      principal_amount: extraction.facility_amount?.toString() || null,
+      interest_rate: extraction.interest_rate ? JSON.stringify(extraction.interest_rate) : null,
+      confidence: null,
+    } as DealExtractionResult;
+  };
+
+  // Get deal data - prefer deal_extraction, fallback to extraction_results
+  const getDealData = () => {
+    const dealFromExtraction = document?.deal_extraction?.deal;
+
+    // Check if deal has actual data (not just confidence scores)
+    const hasActualData = dealFromExtraction?.borrower_name ||
+                         dealFromExtraction?.originator_name ||
+                         dealFromExtraction?.principal_amount;
+
+    if (hasActualData) {
+      return dealFromExtraction;
+    }
+
+    // Fallback to extraction_results
+    return extractDealFromResults();
+  };
+
   // Deal form handlers
   const handleOpenDealForm = () => {
     // Initialize form with extracted data if available
-    if (document?.deal_extraction?.deal) {
-      setDealData(document.deal_extraction.deal);
+    const dealData = getDealData();
+    if (dealData) {
+      setDealData(dealData);
     }
     setShowDealForm(true);
   };
@@ -114,7 +148,7 @@ export default function DocumentPage() {
   // Check if deal data is valid (has required fields)
   // Check dealData if user edited, otherwise check extracted data
   const isDealDataValid = () => {
-    const dataToCheck = dealData || document?.deal_extraction?.deal;
+    const dataToCheck = dealData || getDealData();
     if (!dataToCheck) return false;
     return (
       dataToCheck.originator_name &&
@@ -201,7 +235,10 @@ export default function DocumentPage() {
           {/* Deal Extraction Viewer */}
           {isPendingReview && (
             <DealExtractionViewer
-              dealExtraction={document.deal_extraction}
+              dealExtraction={document.deal_extraction ? {
+                ...document.deal_extraction,
+                deal: getDealData() || document.deal_extraction.deal
+              } : null}
               dealExtractionError={document.deal_extraction_error}
               onEditDeal={handleOpenDealForm}
             />

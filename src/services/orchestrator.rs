@@ -1602,10 +1602,22 @@ impl PipelineOrchestrator {
         );
 
         // Extract deal information from sections using NuExtract
-        let extraction_results = self
+        // Handle errors gracefully - if NuExtract fails, we'll fall back to taxonomy mapping
+        let extraction_results = match self
             .extract_client
             .extract_batch(&relevant_sections, project_id)
-            .await?;
+            .await
+        {
+            Ok(results) => results,
+            Err(e) => {
+                warn!(
+                    "NuExtract deal extraction failed: {} - will fall back to taxonomy mapping",
+                    e
+                );
+                // Return empty results to trigger taxonomy mapping fallback
+                Vec::new()
+            }
+        };
 
         // Merge extraction results from multiple sections
         let mut deal_extraction = self.merge_deal_extractions(extraction_results)?;
@@ -1811,10 +1823,22 @@ impl PipelineOrchestrator {
             taxonomy_results.len()
         );
 
-        // Map borrower from credit_agreement extraction
+        // Map borrower from extraction (top-level or credit_agreement structure)
         if deal_extraction.borrower_name.is_none() {
-            // Look for borrower in credit_agreement structure
             for result in &taxonomy_results {
+                // Try top-level borrower first (new format)
+                if let Some(borrower) = result.extraction.get("borrower")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string())
+                    .filter(|s| !s.is_empty() && s != "Unknown Borrower")
+                {
+                    deal_extraction.borrower_name = Some(borrower);
+                    deal_extraction.borrower_confidence =
+                        crate::models::deal_extraction::ConfidenceLevel::High;
+                    break;
+                }
+
+                // Fall back to credit_agreement.borrower (legacy format)
                 if let Some(credit_agreement) = result.extraction.get("credit_agreement") {
                     if let Some(borrower) = credit_agreement.get("borrower")
                         .and_then(|v| v.as_str())
@@ -1830,7 +1854,7 @@ impl PipelineOrchestrator {
             }
 
             if let Some(ref borrower_name) = deal_extraction.borrower_name {
-                info!("Mapped borrower from credit_agreement: {}", borrower_name);
+                info!("Mapped borrower from extraction: {}", borrower_name);
             }
         }
 
@@ -1916,7 +1940,16 @@ impl PipelineOrchestrator {
 
             for (role_pattern, confidence) in &originator_roles {
                 for result in &taxonomy_results {
-                    // Get lender from credit_agreement structure (new JSON format)
+                    // Try top-level lender first (new format)
+                    if let Some(lender) = result.extraction.get("lender")
+                        .and_then(|v| v.as_str())
+                        .map(|s| s.to_string())
+                        .filter(|s| !s.is_empty() && s != "Unknown Lender")
+                    {
+                        candidates.push((lender, role_pattern, *confidence));
+                    }
+
+                    // Fall back to credit_agreement.lender (legacy format)
                     if let Some(credit_agreement) = result.extraction.get("credit_agreement") {
                         if let Some(lender) = credit_agreement.get("lender")
                             .and_then(|v| v.as_str())
@@ -1962,9 +1995,50 @@ impl PipelineOrchestrator {
         // Note: With new JSON structure, investor would be in credit_agreement.investor field
         // Legacy party-based extraction is no longer available in the new schema
 
-        // Map principal amount
-        // Note: With new JSON structure, principal_amount would be in credit_agreement.facility_amount
-        // Legacy financial_terms-based extraction is no longer available
+        // Map principal amount from facility_amount
+        if deal_extraction.principal_amount.is_none() {
+            for result in &taxonomy_results {
+                // Try top-level facility_amount first (new format)
+                if let Some(amount) = result.extraction.get("facility_amount") {
+                    let amount_str = if let Some(num) = amount.as_f64() {
+                        format!("{}", num)
+                    } else if let Some(num) = amount.as_i64() {
+                        format!("{}", num)
+                    } else if let Some(s) = amount.as_str() {
+                        s.to_string()
+                    } else {
+                        continue;
+                    };
+
+                    if !amount_str.is_empty() {
+                        deal_extraction.principal_amount = Some(amount_str);
+                        info!("Mapped principal amount from facility_amount: {}", deal_extraction.principal_amount.as_ref().unwrap());
+                        break;
+                    }
+                }
+
+                // Fall back to credit_agreement.facility_amount (legacy format)
+                if let Some(credit_agreement) = result.extraction.get("credit_agreement") {
+                    if let Some(amount) = credit_agreement.get("facility_amount") {
+                        let amount_str = if let Some(num) = amount.as_f64() {
+                            format!("{}", num)
+                        } else if let Some(num) = amount.as_i64() {
+                            format!("{}", num)
+                        } else if let Some(s) = amount.as_str() {
+                            s.to_string()
+                        } else {
+                            continue;
+                        };
+
+                        if !amount_str.is_empty() {
+                            deal_extraction.principal_amount = Some(amount_str);
+                            info!("Mapped principal amount from credit_agreement.facility_amount: {}", deal_extraction.principal_amount.as_ref().unwrap());
+                            break;
+                        }
+                    }
+                }
+            }
+        }
 
         // Map interest rate
         // Note: With new JSON structure, interest rate would be in credit_agreement.interest_rate
