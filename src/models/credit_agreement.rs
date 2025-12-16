@@ -142,6 +142,10 @@ mod tests {
         let package = CreditAgreementPackage {
             doc_type: Some("CreditAgreement".to_string()),
             credit_agreement: CreditAgreementDetails {
+                borrower: Some("Test Borrower Inc.".to_string()),
+                lender: Some("Test Bank".to_string()),
+                originator: Some("Test Originator".to_string()),
+                investor: Some("Test Investor".to_string()),
                 facility_amount: Some(1000000.0),
                 interest_rate: Some("SOFR + 250 bps".to_string()),
                 maturity_date: Some("2028-12-31".to_string()),

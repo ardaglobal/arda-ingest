@@ -33,7 +33,8 @@
 /// assert_eq!(truncate_safe("你好", 2), "");
 ///
 /// // Emoji (4 bytes)
-/// assert_eq!(truncate_safe("🦀Rust", 5), "🦀");
+/// assert_eq!(truncate_safe("🦀Rust", 4), "🦀");
+/// assert_eq!(truncate_safe("🦀Rust", 5), "🦀R");
 /// ```
 pub fn truncate_safe(s: &str, max_bytes: usize) -> &str {
     if s.len() <= max_bytes {

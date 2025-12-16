@@ -7,8 +7,10 @@
 
 use arda_ingest::models::document::DocumentType;
 use arda_ingest::services::{
-    collateral_entity_matcher::CollateralEntityMatcher,
-    covenant_matcher::{CovenantMatcher, HIGH_CONFIDENCE_THRESHOLD, MEDIUM_CONFIDENCE_THRESHOLD},
+    collateral_processing::{
+        CollateralEntityMatcher, CovenantMatcher, HIGH_CONFIDENCE_THRESHOLD,
+        MEDIUM_CONFIDENCE_THRESHOLD,
+    },
     document_classifier::{ClassificationConfidence, DocumentClassifier},
 };
 

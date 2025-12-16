@@ -1,6 +1,5 @@
-use arda_ingest::services::{
-    deal_tape_parser::DealTapeParser, deal_tape_validator::DealTapeValidator,
-    format_detector::FormatDetector, loan_tape_transformer::LoanTapeTransformer,
+use arda_ingest::services::loan_tape_processing::{
+    DealTapeParser, DealTapeValidator, FormatDetector, LoanTapeFormat, LoanTapeTransformer,
 };
 use std::fs;
 
@@ -38,10 +37,7 @@ fn test_arda_format_csv_ingestion() {
 
     // Should detect as ARDA format based on field names
     assert!(
-        matches!(
-            format,
-            arda_ingest::services::format_detector::LoanTapeFormat::Arda
-        ),
+        matches!(format, LoanTapeFormat::Arda),
         "Should detect ARDA format"
     );
 

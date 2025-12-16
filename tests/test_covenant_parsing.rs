@@ -1,5 +1,5 @@
-use arda_ingest::models::covenant::{Covenant, CovenantType};
-use serde_json::{json, Value};
+use arda_ingest::models::covenant::Covenant;
+use serde_json::json;
 
 // Test parsing covenant with requirements
 fn test_covenant_with_requirements() {
