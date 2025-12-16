@@ -1879,12 +1879,6 @@ impl PipelineOrchestrator {
                             candidates.push((lender, role_pattern, *confidence));
                         }
                     }
-                    if false { // Old code disabled
-                    let parties: Vec<serde_json::Value> = vec![];
-                    for party in &parties {
-                        // Old party iteration code (disabled)
-                    }
-                    }
                 }
                 // Break after first match (highest priority)
                 if !candidates.is_empty() {
@@ -1917,117 +1911,13 @@ impl PipelineOrchestrator {
             }
         }
 
-        // Map investor (Lead Arranger/Book Runner) with confidence scoring
-        if deal_extraction.investor_name.is_none() {
-            // Priority order for investor roles (expanded comprehensive list)
-            let investor_roles = [
-                (
-                    "sole lead arranger",
-                    crate::models::deal_extraction::ConfidenceLevel::High,
-                ),
-                (
-                    "lead arranger",
-                    crate::models::deal_extraction::ConfidenceLevel::High,
-                ),
-                (
-                    "joint lead arranger",
-                    crate::models::deal_extraction::ConfidenceLevel::High,
-                ),
-                (
-                    "co-lead arranger",
-                    crate::models::deal_extraction::ConfidenceLevel::High,
-                ),
-                (
-                    "mandated lead arranger",
-                    crate::models::deal_extraction::ConfidenceLevel::High,
-                ),
-                ("mla", crate::models::deal_extraction::ConfidenceLevel::High),
-                (
-                    "sole bookrunner",
-                    crate::models::deal_extraction::ConfidenceLevel::High,
-                ),
-                (
-                    "book runner",
-                    crate::models::deal_extraction::ConfidenceLevel::High,
-                ),
-                (
-                    "bookrunner",
-                    crate::models::deal_extraction::ConfidenceLevel::High,
-                ),
-                (
-                    "joint bookrunner",
-                    crate::models::deal_extraction::ConfidenceLevel::High,
-                ),
-                (
-                    "co-bookrunner",
-                    crate::models::deal_extraction::ConfidenceLevel::High,
-                ),
-                (
-                    "lead manager",
-                    crate::models::deal_extraction::ConfidenceLevel::High,
-                ),
-                (
-                    "co-arranger",
-                    crate::models::deal_extraction::ConfidenceLevel::Medium,
-                ),
-                (
-                    "arranger",
-                    crate::models::deal_extraction::ConfidenceLevel::Medium,
-                ),
-                (
-                    "placement agent",
-                    crate::models::deal_extraction::ConfidenceLevel::Medium,
-                ),
-                (
-                    "managing agent",
-                    crate::models::deal_extraction::ConfidenceLevel::Medium,
-                ),
-                (
-                    "underwriter",
-                    crate::models::deal_extraction::ConfidenceLevel::Medium,
-                ),
-                (
-                    "initial purchaser",
-                    crate::models::deal_extraction::ConfidenceLevel::Medium,
-                ),
-                (
-                    "manager",
-                    crate::models::deal_extraction::ConfidenceLevel::Low,
-                ),
-            ];
-
-            let candidates: Vec<(
-                String,
-                &str,
-                crate::models::deal_extraction::ConfidenceLevel,
-            )> = Vec::new();
-
-            // Disabled - investor extraction not available in new JSON structure
-            // In the new schema, investor would be in credit_agreement.investor field
-        }
+        // Map investor (Lead Arranger/Book Runner)
+        // Note: With new JSON structure, investor would be in credit_agreement.investor field
+        // Legacy party-based extraction is no longer available in the new schema
 
         // Map principal amount
-        if deal_extraction.principal_amount.is_none() {
-            let amount_terms = [
-                "principal",
-                "facility amount",
-                "aggregate commitment",
-                "total commitment",
-                "loan amount",
-            ];
-
-            'outer: for term_pattern in &amount_terms {
-                for result in &taxonomy_results {
-                    // financial_terms not in new JSON structure - skip
-                    if false {
-                    let financial_terms: Vec<serde_json::Value> = vec![];
-                    for financial_term in &financial_terms {
-                        // Old financial_term code (disabled)
-                    }
-                    }
-                }
-            }
-        }
+        // Note: With new JSON structure, principal_amount would be in credit_agreement.facility_amount
+        // Legacy financial_terms-based extraction is no longer available
 
         // Map interest rate
         // Note: With new JSON structure, interest rate would be in credit_agreement.interest_rate

@@ -339,35 +339,7 @@ impl FieldMapperService {
             })
             .collect();
 
-        // Create the extraction schema for Modal NuExtract
-        let schema = json!({
-            "field_mappings": {
-                "type": "array",
-                "description": "Mappings from CSV columns to standard loan tape fields",
-                "items": {
-                    "type": "object",
-                    "properties": {
-                        "csv_column": {
-                            "type": "string",
-                            "description": "The original CSV column name"
-                        },
-                        "standard_field": {
-                            "type": "string",
-                            "description": "The standard field name from the taxonomy"
-                        },
-                        "confidence": {
-                            "type": "number",
-                            "description": "Confidence score from 0.0 to 1.0"
-                        },
-                        "explanation": {
-                            "type": "string",
-                            "description": "Brief explanation for this mapping"
-                        }
-                    },
-                    "required": ["csv_column", "standard_field", "confidence", "explanation"]
-                }
-            }
-        });
+        // Note: Schema is now pre-configured in NuExtract project, not sent with request
 
         // Build the prompt
         let prompt = format!(
