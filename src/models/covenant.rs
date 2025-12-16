@@ -10,6 +10,29 @@ where
     Ok(opt.unwrap_or_default())
 }
 
+/// Custom deserializer for covenant_type that handles case-insensitive matching
+/// The alias="type" attribute handles the field name mapping, this handles case-insensitive values
+fn deserialize_covenant_type<'de, D>(deserializer: D) -> Result<CovenantType, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    // Deserialize as a string first
+    let type_str: String = String::deserialize(deserializer)?;
+
+    // Case-insensitive matching
+    match type_str.to_lowercase().as_str() {
+        "financial" => Ok(CovenantType::Financial),
+        "reporting" => Ok(CovenantType::Reporting),
+        "affirmative" => Ok(CovenantType::Affirmative),
+        "negative" => Ok(CovenantType::Negative),
+        "operational" => Ok(CovenantType::Operational),
+        "consent" => Ok(CovenantType::Consent),
+        "performance" => Ok(CovenantType::Performance),
+        "other" | "" => Ok(CovenantType::Other), // Default to Other for unknown types or empty
+        _ => Ok(CovenantType::Other),            // Default to Other for unknown types
+    }
+}
+
 /// Covenant type enumeration covering all 6 main categories plus Performance
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Hash, Default)]
 #[serde(rename_all = "PascalCase")]
@@ -40,7 +63,13 @@ pub enum CovenantType {
 pub struct Covenant {
     /// The type of covenant (Financial, Reporting, etc.)
     /// Defaults to Other if missing from extraction
-    #[serde(default)]
+    /// Supports both "covenant_type" and "type" field names from extraction
+    /// Handles case-insensitive matching (e.g., "other" -> Other)
+    #[serde(
+        default,
+        alias = "type",
+        deserialize_with = "deserialize_covenant_type"
+    )]
     pub covenant_type: CovenantType,
 
     /// Specific subtype within the covenant category
@@ -49,7 +78,12 @@ pub struct Covenant {
     pub subtype: String,
 
     /// Definition or description of the covenant
-    #[serde(default, deserialize_with = "deserialize_null_default")]
+    /// Supports both "definition" and "details" field names from extraction
+    #[serde(
+        default,
+        deserialize_with = "deserialize_null_default",
+        alias = "details"
+    )]
     pub definition: String,
 
     /// Testing frequency for the covenant
@@ -58,7 +92,8 @@ pub struct Covenant {
 
     /// Type-specific requirements as a flexible JSON object
     /// Structure varies by covenant type
-    pub requirements: Value,
+    #[serde(default)]
+    pub requirements: Option<Value>,
 
     /// Actions triggered when covenant is breached
     /// Examples: ["Notify Lender", "Trigger Default Waterfall"]
@@ -69,6 +104,65 @@ pub struct Covenant {
     /// Examples: "Section 7.11", "Article VI"
     #[serde(skip_serializing_if = "Option::is_none")]
     pub section_reference: Option<String>,
+}
+
+// ============================================================================
+// QUERY & RESPONSE TYPES
+// ============================================================================
+
+/// Query parameters for filtering covenants
+#[derive(Debug, Clone, Serialize, Deserialize, Default, utoipa::IntoParams)]
+pub struct CovenantQuery {
+    /// Filter by source document ID
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub document_id: Option<String>,
+
+    /// Filter by covenant type (case-insensitive)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub covenant_type: Option<String>,
+
+    /// Filter by covenant subtype (case-insensitive exact match)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subtype: Option<String>,
+
+    /// Filter by test frequency (case-insensitive exact match)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub test_frequency: Option<String>,
+
+    /// Full-text search query (searches definition, subtype, and requirements)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub search: Option<String>,
+
+    /// Maximum number of covenants to return
+    #[serde(default = "default_covenant_limit")]
+    pub limit: usize,
+
+    /// Number of covenants to skip for pagination
+    #[serde(default)]
+    pub offset: usize,
+}
+
+fn default_covenant_limit() -> usize {
+    50
+}
+
+/// Response containing filtered covenants with pagination metadata
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct CovenantQueryResponse {
+    /// Array of covenants with document context
+    pub covenants: Vec<Value>,
+
+    /// Total count of covenants matching filters (before pagination)
+    pub total: usize,
+
+    /// Number of covenants in this response
+    pub count: usize,
+
+    /// Limit used for pagination
+    pub limit: usize,
+
+    /// Offset used for pagination
+    pub offset: usize,
 }
 
 #[cfg(test)]
@@ -102,7 +196,7 @@ mod tests {
                 subtype,
                 definition,
                 test_frequency: None,
-                requirements: Value::Object(serde_json::Map::new()),
+                requirements: Some(Value::Object(serde_json::Map::new())),
                 actions_on_breach: Vec::new(),
                 section_reference: None,
             }
@@ -192,7 +286,7 @@ mod tests {
             subtype: "Leverage Ratio".to_string(),
             definition: "Test definition".to_string(),
             test_frequency: Some("Quarterly".to_string()),
-            requirements: json!({"max_leverage": 4.0}),
+            requirements: Some(json!({"max_leverage": 4.0})),
             actions_on_breach: vec!["Notify Lender".to_string()],
             section_reference: None,
         };
@@ -202,7 +296,7 @@ mod tests {
             subtype: "Restricted Payments".to_string(),
             definition: "No dividends without consent".to_string(),
             test_frequency: Some("Continuous".to_string()),
-            requirements: json!({"minimum_fccr": 1.2}),
+            requirements: Some(json!({"minimum_fccr": 1.2})),
             actions_on_breach: vec!["Block Payment".to_string()],
             section_reference: None,
         };
@@ -227,10 +321,10 @@ mod tests {
             subtype: "Leverage Ratio".to_string(),
             definition: "Total Debt / EBITDA must remain below 4.0x".to_string(),
             test_frequency: Some("Quarterly".to_string()),
-            requirements: json!({
+            requirements: Some(json!({
                 "max_leverage": 4.0,
                 "calculation_method": "total_debt / ebitda"
-            }),
+            })),
             actions_on_breach: vec![
                 "Notify Lender".to_string(),
                 "Trigger Default Waterfall".to_string(),

@@ -10,7 +10,7 @@ use tracing::{error, info, warn};
 use uuid::Uuid;
 
 use crate::{
-    error::AppError, models::field_mapping::*, services::deal_tape_parser::DealTapeParser,
+    error::AppError, models::field_mapping::*, services::loan_tape_processing::DealTapeParser,
     state::AppState,
 };
 
@@ -371,7 +371,7 @@ pub async fn confirm_document_mappings(
 
     // Parse CSV
     let parsed_csv =
-        crate::services::deal_tape_parser::DealTapeParser::parse(&csv_bytes, &filename)?;
+        crate::services::loan_tape_processing::DealTapeParser::parse(&csv_bytes, &filename)?;
 
     if parsed_csv.sheets.is_empty() {
         return Err(AppError::ValidationError("CSV has no data".to_string()));

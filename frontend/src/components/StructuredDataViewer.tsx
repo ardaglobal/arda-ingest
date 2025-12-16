@@ -18,7 +18,7 @@ export default function StructuredDataViewer({
 }: StructuredDataViewerProps) {
   const [viewMode, setViewMode] = useState<'formatted' | 'raw'>('formatted');
   const [expandedSections, setExpandedSections] = useState<Set<string>>(
-    new Set(['document_info', 'parties', 'financial_terms', 'covenants', 'collaterals'])
+    new Set(['credit_agreement', 'fee_letter', 'collateral_package', 'covenants', 'collaterals'])
   );
   const [copied, setCopied] = useState(false);
 
@@ -422,17 +422,19 @@ export default function StructuredDataViewer({
       <div className="overflow-y-auto" style={{ maxHeight: '600px' }}>
         {viewMode === 'formatted' ? (
           <>
-            {/* Document Info */}
+            {/* Document Info - Now using raw extraction JSON */}
             {renderSection(
-              'Document Information',
-              'document_info',
+              'Extraction Data',
+              'extraction_data',
               <div className="space-y-1">
-                {Object.entries(extraction.document_info)
-                  .map(([key, value]) => renderKeyValue(key, value))
-                  .filter(Boolean)}
-                {Object.values(extraction.document_info).every(v => v === null || v === undefined || v === '') && (
+                {extraction && typeof extraction === 'object' ? (
+                  Object.entries(extraction)
+                    .filter(([key]) => !['covenants', 'collaterals'].includes(key))
+                    .map(([key, value]) => renderKeyValue(key, value))
+                    .filter(Boolean)
+                ) : (
                   <div className="text-sm text-gray-500 py-2">
-                    No document information extracted yet
+                    No extraction data available
                   </div>
                 )}
               </div>
@@ -818,7 +820,7 @@ export default function StructuredDataViewer({
             ) : null}
 
             {/* Parties */}
-            {extraction.parties.length > 0 &&
+            {extraction.parties && Array.isArray(extraction.parties) && extraction.parties.length > 0 &&
               renderSection(
                 `Parties (${extraction.parties.length})`,
                 'parties',
@@ -845,7 +847,7 @@ export default function StructuredDataViewer({
               )}
 
             {/* Financial Terms */}
-            {extraction.financial_terms.length > 0 &&
+            {extraction.financial_terms && Array.isArray(extraction.financial_terms) && extraction.financial_terms.length > 0 &&
               renderSection(
                 `Financial Terms (${extraction.financial_terms.length})`,
                 'financial_terms',
@@ -872,7 +874,7 @@ export default function StructuredDataViewer({
               )}
 
             {/* Dates */}
-            {extraction.dates.length > 0 &&
+            {extraction.dates && Array.isArray(extraction.dates) && extraction.dates.length > 0 &&
               renderSection(
                 `Dates (${extraction.dates.length})`,
                 'dates',
@@ -899,7 +901,7 @@ export default function StructuredDataViewer({
               )}
 
             {/* Responsibilities */}
-            {extraction.responsibilities.length > 0 &&
+            {extraction.responsibilities && Array.isArray(extraction.responsibilities) && extraction.responsibilities.length > 0 &&
               renderSection(
                 `Responsibilities (${extraction.responsibilities.length})`,
                 'responsibilities',

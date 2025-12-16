@@ -358,8 +358,10 @@ pub async fn upload_documents_batch(
             info!("Analyzing CSV for field mapping: {}", doc.filename);
 
             // Parse CSV to analyze field mappings
-            match crate::services::deal_tape_parser::DealTapeParser::parse(&doc.data, &doc.filename)
-            {
+            match crate::services::loan_tape_processing::DealTapeParser::parse(
+                &doc.data,
+                &doc.filename,
+            ) {
                 Ok(parsed_csv) => {
                     if !parsed_csv.sheets.is_empty() {
                         let sheet = &parsed_csv.sheets[0];

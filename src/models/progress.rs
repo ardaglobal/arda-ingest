@@ -112,12 +112,6 @@ impl ProcessingProgress {
         self.last_updated = Utc::now();
     }
 
-    /// Update the current operation description
-    pub fn update_operation(&mut self, operation: String) {
-        self.current_operation = Some(operation);
-        self.last_updated = Utc::now();
-    }
-
     /// Mark processing as complete
     pub fn mark_complete(&mut self) {
         self.progress_percentage = 100;

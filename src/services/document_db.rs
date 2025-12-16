@@ -2,22 +2,20 @@ use crate::{
     config::SurrealDbConfig,
     error::AppError,
     models::{
-        collateral::CollateralPackage,
+        collateral::{CollateralPackage, CollateralQuery},
         collateral_item::CollateralItem,
-        collateral_query::CollateralQuery,
         correlation::{AssociationStatus, DocumentLoanTapeAssociation, ListAssociationsQuery},
-        covenant::CovenantType,
-        covenant_query::CovenantQuery,
+        covenant::{CovenantQuery, CovenantType},
+        credit_agreement::CreditAgreementPackage,
         embedding::EmbeddingChunk,
         extraction::ExtractionResult,
         loan_tape::{CorrelationStatus, ListLoanTapeEntriesQuery, LoanTapeEntry},
         pipeline::{OcrMetadata, OcrResult, PipelineStatus},
     },
-    services::{
-        collateral_entity_matcher::{CollateralEntityMatcher, EntityMatch},
-        collateral_item_extractor::CollateralItemExtractor,
-        covenant_matcher::CovenantMatcher,
+    services::collateral_processing::{
+        CollateralEntityMatcher, CollateralItemExtractor, CovenantMatcher, EntityMatch,
     },
+    utils::{format_for_log, truncate_safe},
 };
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -1534,9 +1532,14 @@ impl DocumentDbService {
 
         // Early validation - check if extraction results have any covenants
         let has_any_covenants = extraction_results.iter().any(|r| {
-            !r.extraction.covenants.is_empty()
+            // Check for covenants in credit_agreement structure
+            r.extraction
+                .get("credit_agreement")
+                .and_then(|ca| ca.get("covenants"))
+                .and_then(|v| v.as_array())
+                .is_some_and(|arr| !arr.is_empty())
+                // Also check top-level covenants field
                 || r.extraction
-                    .additional_fields
                     .get("covenants")
                     .and_then(|v| v.as_array())
                     .is_some_and(|arr| !arr.is_empty())
@@ -1559,25 +1562,158 @@ impl DocumentDbService {
                 result_idx + 1,
                 extraction_results.len()
             );
-            debug!(
-                "  Main covenants array length: {}",
-                extraction_result.extraction.covenants.len()
-            );
 
-            total_covenants_found += extraction_result.extraction.covenants.len();
-            main_field_count += extraction_result.extraction.covenants.len();
+            // Get covenants array from extraction JSON (could be in credit_agreement or top-level)
+            let empty_vec = Vec::new();
+            let covenants = extraction_result
+                .extraction
+                .get("credit_agreement")
+                .and_then(|ca| ca.get("covenants"))
+                .and_then(|v| v.as_array())
+                .or_else(|| {
+                    extraction_result
+                        .extraction
+                        .get("covenants")
+                        .and_then(|v| v.as_array())
+                })
+                .unwrap_or(&empty_vec);
 
-            // Process covenants from main extraction
-            for (covenant_idx, covenant) in
-                extraction_result.extraction.covenants.iter().enumerate()
-            {
+            debug!("  Covenants array length: {}", covenants.len());
+
+            total_covenants_found += covenants.len();
+            main_field_count += covenants.len();
+
+            // Process covenants from extraction
+            for (covenant_idx, covenant_value) in covenants.iter().enumerate() {
+                // #region agent log
+                let log_data = serde_json::json!({
+                    "sessionId": "debug-session",
+                    "runId": "run1",
+                    "hypothesisId": "A",
+                    "location": "document_db.rs:1587",
+                    "message": "Before covenant deserialization",
+                    "data": {
+                        "covenant_idx": covenant_idx,
+                        "covenant_json_keys": covenant_value.as_object().map(|o| o.keys().collect::<Vec<_>>()),
+                        "covenant_json_preview": serde_json::to_string(covenant_value).unwrap_or_default().chars().take(200).collect::<String>()
+                    },
+                    "timestamp": chrono::Utc::now().timestamp_millis()
+                });
+                if let Ok(log_str) = serde_json::to_string(&log_data) {
+                    if let Ok(mut file) = std::fs::OpenOptions::new()
+                        .create(true)
+                        .append(true)
+                        .open("/Users/horizon/Desktop/work/arda-ingest/.cursor/debug.log")
+                    {
+                        use std::io::Write;
+                        let _ = writeln!(file, "{}", log_str);
+                    }
+                }
+                // #endregion
+
+                // Parse covenant from JSON
+                use crate::models::covenant::Covenant;
+                let covenant: Covenant = match serde_json::from_value::<Covenant>(
+                    covenant_value.clone(),
+                ) {
+                    Ok(c) => {
+                        // #region agent log
+                        let log_data = serde_json::json!({
+                            "sessionId": "debug-session",
+                            "runId": "run1",
+                            "hypothesisId": "A",
+                            "location": "document_db.rs:1590",
+                            "message": "Covenant deserialization SUCCESS",
+                            "data": {
+                                "covenant_idx": covenant_idx,
+                                "covenant_type": format!("{:?}", c.covenant_type),
+                                "subtype": c.subtype.clone(),
+                                "definition_length": c.definition.len(),
+                                "has_requirements": c.requirements.is_some()
+                            },
+                            "timestamp": chrono::Utc::now().timestamp_millis()
+                        });
+                        if let Ok(log_str) = serde_json::to_string(&log_data) {
+                            if let Ok(mut file) = std::fs::OpenOptions::new()
+                                .create(true)
+                                .append(true)
+                                .open("/Users/horizon/Desktop/work/arda-ingest/.cursor/debug.log")
+                            {
+                                use std::io::Write;
+                                let _ = writeln!(file, "{}", log_str);
+                            }
+                        }
+                        // #endregion
+                        c
+                    }
+                    Err(e) => {
+                        // #region agent log
+                        let log_data = serde_json::json!({
+                            "sessionId": "debug-session",
+                            "runId": "run1",
+                            "hypothesisId": "A",
+                            "location": "document_db.rs:1590",
+                            "message": "Covenant deserialization FAILED",
+                            "data": {
+                                "covenant_idx": covenant_idx,
+                                "error": e.to_string(),
+                                "covenant_json": serde_json::to_string(covenant_value).unwrap_or_default(),
+                                "expected_fields": ["definition", "covenant_type", "subtype"],
+                                "actual_fields": covenant_value.as_object().map(|o| o.keys().collect::<Vec<_>>())
+                            },
+                            "timestamp": chrono::Utc::now().timestamp_millis()
+                        });
+                        if let Ok(log_str) = serde_json::to_string(&log_data) {
+                            if let Ok(mut file) = std::fs::OpenOptions::new()
+                                .create(true)
+                                .append(true)
+                                .open("/Users/horizon/Desktop/work/arda-ingest/.cursor/debug.log")
+                            {
+                                use std::io::Write;
+                                let _ = writeln!(file, "{}", log_str);
+                            }
+                        }
+                        // #endregion
+                        warn!("Failed to parse covenant {}: {}", covenant_idx, e);
+                        continue;
+                    }
+                };
+
                 debug!(
-                    "  Processing main covenant {}: type={:?}, subtype='{}', definition_length={}",
+                    "  Processing covenant {}: type={:?}, subtype='{}', definition_length={}",
                     covenant_idx,
                     covenant.covenant_type,
                     covenant.subtype,
                     covenant.definition.len()
                 );
+
+                // #region agent log
+                let log_data = serde_json::json!({
+                    "sessionId": "debug-session",
+                    "runId": "run1",
+                    "hypothesisId": "B",
+                    "location": "document_db.rs:1607",
+                    "message": "Checking covenant required fields",
+                    "data": {
+                        "covenant_idx": covenant_idx,
+                        "subtype_empty": covenant.subtype.trim().is_empty(),
+                        "definition_empty": covenant.definition.trim().is_empty(),
+                        "subtype": covenant.subtype.clone(),
+                        "definition_preview": covenant.definition.chars().take(100).collect::<String>()
+                    },
+                    "timestamp": chrono::Utc::now().timestamp_millis()
+                });
+                if let Ok(log_str) = serde_json::to_string(&log_data) {
+                    if let Ok(mut file) = std::fs::OpenOptions::new()
+                        .create(true)
+                        .append(true)
+                        .open("/Users/horizon/Desktop/work/arda-ingest/.cursor/debug.log")
+                    {
+                        use std::io::Write;
+                        let _ = writeln!(file, "{}", log_str);
+                    }
+                }
+                // #endregion
 
                 // Skip covenants with empty required fields
                 if covenant.subtype.trim().is_empty() || covenant.definition.trim().is_empty() {
@@ -1585,22 +1721,14 @@ impl DocumentDbService {
                         "  Skipping covenant {} with empty required fields (subtype: '{}', definition: '{}')",
                         covenant_idx,
                         covenant.subtype,
-                        if covenant.definition.len() > 50 {
-                            format!("{}...", &covenant.definition[..50])
-                        } else {
-                            covenant.definition.clone()
-                        }
+                        format_for_log(&covenant.definition, 50)
                     );
                     continue;
                 }
 
                 // Skip definitions masquerading as covenants
                 let def_lower = covenant.definition.trim().to_lowercase();
-                let def_prefix = if def_lower.len() > 30 {
-                    &def_lower[..30]
-                } else {
-                    &def_lower[..]
-                };
+                let def_prefix = truncate_safe(&def_lower, 30);
                 let definition_keywords = ["means ", "defined as", "definition:", "shall mean"];
                 if definition_keywords
                     .iter()
@@ -1610,10 +1738,45 @@ impl DocumentDbService {
                         "  Skipping definition-like covenant {}: subtype='{}', definition starts with '{}'",
                         covenant_idx,
                         covenant.subtype,
-                        if def_lower.len() > 50 { &def_lower[..50] } else { &def_lower }
+                        truncate_safe(&def_lower, 50)
                     );
                     continue;
                 }
+
+                // #region agent log
+                let log_data = serde_json::json!({
+                    "sessionId": "debug-session",
+                    "runId": "run1",
+                    "hypothesisId": "C",
+                    "location": "document_db.rs:1635",
+                    "message": "Converting covenant_type enum",
+                    "data": {
+                        "covenant_idx": covenant_idx,
+                        "covenant_type_enum": format!("{:?}", covenant.covenant_type),
+                        "requirements_present": covenant.requirements.is_some(),
+                        "requirements_type": covenant.requirements.as_ref().map(|r| {
+                            if r.is_object() { "object" }
+                            else if r.is_array() { "array" }
+                            else if r.is_string() { "string" }
+                            else if r.is_number() { "number" }
+                            else if r.is_boolean() { "boolean" }
+                            else if r.is_null() { "null" }
+                            else { "unknown" }
+                        })
+                    },
+                    "timestamp": chrono::Utc::now().timestamp_millis()
+                });
+                if let Ok(log_str) = serde_json::to_string(&log_data) {
+                    if let Ok(mut file) = std::fs::OpenOptions::new()
+                        .create(true)
+                        .append(true)
+                        .open("/Users/horizon/Desktop/work/arda-ingest/.cursor/debug.log")
+                    {
+                        use std::io::Write;
+                        let _ = writeln!(file, "{}", log_str);
+                    }
+                }
+                // #endregion
 
                 // Convert covenant_type enum to string for fuzzy matching
                 let covenant_type_str = match &covenant.covenant_type {
@@ -1625,6 +1788,30 @@ impl DocumentDbService {
                     CovenantType::Consent => "Consent",
                     CovenantType::Performance => "Performance",
                     CovenantType::Other => {
+                        // #region agent log
+                        let log_data = serde_json::json!({
+                            "sessionId": "debug-session",
+                            "runId": "run1",
+                            "hypothesisId": "C",
+                            "location": "document_db.rs:1643",
+                            "message": "Skipping covenant with Other type",
+                            "data": {
+                                "covenant_idx": covenant_idx,
+                                "subtype": covenant.subtype.clone()
+                            },
+                            "timestamp": chrono::Utc::now().timestamp_millis()
+                        });
+                        if let Ok(log_str) = serde_json::to_string(&log_data) {
+                            if let Ok(mut file) = std::fs::OpenOptions::new()
+                                .create(true)
+                                .append(true)
+                                .open("/Users/horizon/Desktop/work/arda-ingest/.cursor/debug.log")
+                            {
+                                use std::io::Write;
+                                let _ = writeln!(file, "{}", log_str);
+                            }
+                        }
+                        // #endregion
                         debug!(
                             "  Skipping covenant {} with unknown/Other type (likely a definition): subtype='{}'",
                             covenant_idx, covenant.subtype
@@ -1639,6 +1826,38 @@ impl DocumentDbService {
                 let match_result =
                     CovenantMatcher::match_subtype(&covenant.subtype, covenant_type_str);
 
+                // #region agent log
+                let requirements_str = covenant
+                    .requirements
+                    .as_ref()
+                    .map(|r| serde_json::to_string(r).unwrap_or_else(|_| "{}".to_string()))
+                    .unwrap_or_else(|| "{}".to_string());
+                let log_data = serde_json::json!({
+                    "sessionId": "debug-session",
+                    "runId": "run1",
+                    "hypothesisId": "D",
+                    "location": "document_db.rs:1659",
+                    "message": "Creating covenant record",
+                    "data": {
+                        "covenant_idx": covenant_idx,
+                        "requirements_serialized": requirements_str.clone(),
+                        "requirements_length": requirements_str.len(),
+                        "requirements_is_empty": requirements_str == "{}" || requirements_str.is_empty()
+                    },
+                    "timestamp": chrono::Utc::now().timestamp_millis()
+                });
+                if let Ok(log_str) = serde_json::to_string(&log_data) {
+                    if let Ok(mut file) = std::fs::OpenOptions::new()
+                        .create(true)
+                        .append(true)
+                        .open("/Users/horizon/Desktop/work/arda-ingest/.cursor/debug.log")
+                    {
+                        use std::io::Write;
+                        let _ = writeln!(file, "{}", log_str);
+                    }
+                }
+                // #endregion
+
                 // Create covenant record
                 let record = serde_json::json!({
                     "document_id": document_id.to_string(),
@@ -1647,7 +1866,7 @@ impl DocumentDbService {
                     "subtype": covenant.subtype,
                     "definition": covenant.definition,
                     "test_frequency": covenant.test_frequency,
-                    "requirements": serde_json::to_string(&covenant.requirements).unwrap_or_else(|_| "{}".to_string()),
+                    "requirements": requirements_str,
                     "actions_on_breach": covenant.actions_on_breach,
                     "section_reference": covenant.section_reference,
                     "matched_subtype": match_result.matched_subtype,
@@ -1669,13 +1888,12 @@ impl DocumentDbService {
                 }
             }
 
-            // Also process covenants from additional_fields if present
-            if let Some(additional_covenants) = extraction_result
-                .extraction
-                .additional_fields
-                .get("covenants")
-                .and_then(|v| v.as_array())
-            {
+            // Note: With the new JSON structure, we already processed all covenants above
+            // (both from credit_agreement.covenants and top-level covenants)
+            // This section is kept for backwards compatibility but will typically be empty
+            let additional_covenants: &Vec<serde_json::Value> = &Vec::new();
+            if false {
+                // Disabled - already processed above
                 debug!(
                     "  Additional_fields.covenants length: {}",
                     additional_covenants.len()
@@ -1711,11 +1929,7 @@ impl DocumentDbService {
 
                     // Skip definitions masquerading as covenants
                     let def_lower = covenant.definition.trim().to_lowercase();
-                    let def_prefix = if def_lower.len() > 30 {
-                        &def_lower[..30]
-                    } else {
-                        &def_lower[..]
-                    };
+                    let def_prefix = truncate_safe(&def_lower, 30);
                     let definition_keywords = ["means ", "defined as", "definition:", "shall mean"];
                     if definition_keywords
                         .iter()
@@ -1757,7 +1971,7 @@ impl DocumentDbService {
                         "subtype": covenant.subtype,
                         "definition": covenant.definition,
                         "test_frequency": covenant.test_frequency,
-                        "requirements": serde_json::to_string(&covenant.requirements).unwrap_or_else(|_| "{}".to_string()),
+                        "requirements": covenant.requirements.as_ref().map(|r| serde_json::to_string(r).unwrap_or_else(|_| "{}".to_string())).unwrap_or_else(|| "{}".to_string()),
                         "actions_on_breach": covenant.actions_on_breach,
                         "section_reference": covenant.section_reference,
                         "matched_subtype": match_result.matched_subtype,
@@ -2361,12 +2575,13 @@ impl DocumentDbService {
         // Extract collateral packages from extraction results
         // Look in additional_fields.collateral_package
         for (result_idx, extraction_result) in extraction_results.iter().enumerate() {
-            // DEBUG: Log what's in additional_fields
+            // DEBUG: Log extraction JSON keys
             info!(
-                "🔍 Checking extraction result {} for collateral_package. additional_fields keys: {:?}",
+                "🔍 Checking extraction result {} for collateral_package. extraction keys: {:?}",
                 result_idx,
-                if extraction_result.extraction.additional_fields.is_object() {
-                    extraction_result.extraction.additional_fields
+                if extraction_result.extraction.is_object() {
+                    extraction_result
+                        .extraction
                         .as_object()
                         .map(|obj| obj.keys().collect::<Vec<_>>())
                         .unwrap_or_default()
@@ -2375,11 +2590,7 @@ impl DocumentDbService {
                 }
             );
 
-            if let Some(collateral_value) = extraction_result
-                .extraction
-                .additional_fields
-                .get("collateral_package")
-            {
+            if let Some(collateral_value) = extraction_result.extraction.get("collateral_package") {
                 info!(
                     "✅ Found collateral_package in extraction result {} for document {}",
                     result_idx, document_id
@@ -2828,6 +3039,435 @@ impl DocumentDbService {
         );
 
         Ok((items, total_count))
+    }
+
+    /// Store credit agreements in dedicated table
+    ///
+    /// Extracts credit agreement packages from extraction results, merges them across sections,
+    /// and stores the merged package in the credit_agreements table.
+    ///
+    /// # Arguments
+    /// * `document_id` - Document UUID
+    /// * `user_id` - User ID for multi-tenant filtering
+    /// * `extraction_results` - Extraction results from all document sections
+    ///
+    /// # Returns
+    /// Number of credit agreements stored (0 or 1)
+    pub async fn store_credit_agreements(
+        &self,
+        document_id: &Uuid,
+        user_id: &str,
+        extraction_results: &[ExtractionResult],
+    ) -> Result<usize, AppError> {
+        info!(
+            "Storing credit agreements for document {} in dedicated table",
+            document_id
+        );
+
+        // Collect all credit agreement packages from extraction results
+        info!(
+            "Collecting credit agreement packages from {} extraction results",
+            extraction_results.len()
+        );
+        let mut all_packages: Vec<CreditAgreementPackage> = Vec::new();
+
+        // Extract credit agreement packages from additional_fields.credit_agreement
+        for (result_idx, extraction_result) in extraction_results.iter().enumerate() {
+            if let Some(credit_agreement_value) =
+                extraction_result.extraction.get("credit_agreement")
+            {
+                info!(
+                    "Found credit_agreement in extraction result {} for document {}",
+                    result_idx, document_id
+                );
+
+                // Parse as CreditAgreementPackage
+                let credit_agreement_package: CreditAgreementPackage =
+                    serde_json::from_value(credit_agreement_value.clone()).map_err(|e| {
+                        error!("Failed to parse credit agreement package: {}", e);
+                        warn!(
+                            "Credit agreement value that failed to parse: {}",
+                            serde_json::to_string_pretty(credit_agreement_value)
+                                .unwrap_or_else(|_| "Unable to serialize".to_string())
+                        );
+                        AppError::InternalError(format!("Credit agreement parsing failed: {}", e))
+                    })?;
+
+                info!(
+                    "📋 Section {} credit agreement: borrower='{}', lender='{}', originator='{}', investor='{}', facility_amount={:?}, interest_rate='{}', maturity_date='{}', has_covenants={}, events_of_default={}, governing_law='{}'",
+                    result_idx,
+                    credit_agreement_package.credit_agreement.borrower.as_deref().unwrap_or("None"),
+                    credit_agreement_package.credit_agreement.lender.as_deref().unwrap_or("None"),
+                    credit_agreement_package.credit_agreement.originator.as_deref().unwrap_or("None"),
+                    credit_agreement_package.credit_agreement.investor.as_deref().unwrap_or("None"),
+                    credit_agreement_package.credit_agreement.facility_amount,
+                    credit_agreement_package.credit_agreement.interest_rate.as_deref().unwrap_or("None"),
+                    credit_agreement_package.credit_agreement.maturity_date.as_deref().unwrap_or("None"),
+                    credit_agreement_package.credit_agreement.covenants.is_some(),
+                    credit_agreement_package.credit_agreement.events_of_default.len(),
+                    credit_agreement_package.credit_agreement.governing_law.as_deref().unwrap_or("None")
+                );
+
+                all_packages.push(credit_agreement_package);
+            }
+        }
+
+        // Check if any packages were found
+        if all_packages.is_empty() {
+            warn!(
+                "No credit agreement packages found for document {}. This may be expected for non-Credit Agreement documents.",
+                document_id
+            );
+            return Ok(0);
+        }
+
+        // Merge packages from multiple sections
+        info!(
+            "Merging {} credit agreement packages from different sections",
+            all_packages.len()
+        );
+        let merged_package = Self::merge_credit_agreement_packages(all_packages);
+
+        info!("✅ MERGED Credit Agreement Package:");
+        info!(
+            "   Parties: borrower='{}', lender='{}', originator='{}', investor='{}'",
+            merged_package
+                .credit_agreement
+                .borrower
+                .as_deref()
+                .unwrap_or("None"),
+            merged_package
+                .credit_agreement
+                .lender
+                .as_deref()
+                .unwrap_or("None"),
+            merged_package
+                .credit_agreement
+                .originator
+                .as_deref()
+                .unwrap_or("None"),
+            merged_package
+                .credit_agreement
+                .investor
+                .as_deref()
+                .unwrap_or("None")
+        );
+        info!(
+            "   Financial: facility_amount={:?}, interest_rate='{}', maturity_date='{}'",
+            merged_package.credit_agreement.facility_amount,
+            merged_package
+                .credit_agreement
+                .interest_rate
+                .as_deref()
+                .unwrap_or("None"),
+            merged_package
+                .credit_agreement
+                .maturity_date
+                .as_deref()
+                .unwrap_or("None")
+        );
+        info!(
+            "   Legal: governing_law='{}', has_covenants={}, events_of_default={}",
+            merged_package
+                .credit_agreement
+                .governing_law
+                .as_deref()
+                .unwrap_or("None"),
+            merged_package.credit_agreement.covenants.is_some(),
+            merged_package.credit_agreement.events_of_default.len()
+        );
+
+        // Validate - skip if no meaningful data (avoid template hallucinations)
+        let has_meaningful_data = merged_package.credit_agreement.facility_amount.is_some()
+            || merged_package
+                .credit_agreement
+                .interest_rate
+                .as_ref()
+                .map(|s| !s.trim().is_empty())
+                .unwrap_or(false)
+            || merged_package
+                .credit_agreement
+                .maturity_date
+                .as_ref()
+                .map(|s| !s.trim().is_empty())
+                .unwrap_or(false);
+
+        if !has_meaningful_data {
+            warn!("Credit agreement package has no meaningful data. Skipping storage.");
+            return Ok(0);
+        }
+
+        // Store in credit_agreements table
+        let now = Utc::now();
+        let credit_agreement_id = Uuid::new_v4();
+
+        let record = serde_json::json!({
+            "document_id": document_id.to_string(),
+            "user_id": user_id,
+            "doc_type": merged_package.doc_type,
+            "borrower": merged_package.credit_agreement.borrower,
+            "lender": merged_package.credit_agreement.lender,
+            "originator": merged_package.credit_agreement.originator,
+            "investor": merged_package.credit_agreement.investor,
+            "facility_amount": merged_package.credit_agreement.facility_amount,
+            "interest_rate": merged_package.credit_agreement.interest_rate,
+            "maturity_date": merged_package.credit_agreement.maturity_date,
+            "covenants_summary": serde_json::to_value(&merged_package.credit_agreement.covenants).ok(),
+            "events_of_default": merged_package.credit_agreement.events_of_default,
+            "governing_law": merged_package.credit_agreement.governing_law,
+            "amendment_mechanics": merged_package.credit_agreement.amendment_mechanics,
+            "linked_documents": merged_package.linked_documents,
+            "escalations": merged_package.escalations,
+            "credit_agreement_package": serde_json::to_value(&merged_package).ok(),
+            "created_at": now.to_rfc3339(),
+            "updated_at": now.to_rfc3339(),
+        });
+
+        let sql = format!(
+            "CREATE credit_agreements:{} CONTENT $record",
+            credit_agreement_id
+        );
+
+        info!("Storing credit agreement with ID: {}", credit_agreement_id);
+
+        self.db
+            .query(sql)
+            .bind(("record", record))
+            .await
+            .map_err(|e| {
+                error!(
+                    "Failed to store credit agreement {}: {}",
+                    credit_agreement_id, e
+                );
+                AppError::InternalError(format!("Credit agreement storage failed: {}", e))
+            })?;
+
+        info!(
+            "Successfully stored 1 credit agreement for document {}",
+            document_id
+        );
+
+        Ok(1)
+    }
+
+    /// Merge multiple credit agreement packages from different document sections
+    ///
+    /// Merge strategy:
+    /// - Primitives: Use first non-empty value
+    /// - Numbers: Use first Some value
+    /// - Arrays: Concatenate and deduplicate
+    ///
+    /// # Arguments
+    /// * `packages` - Vector of credit agreement packages to merge
+    ///
+    /// # Returns
+    /// Merged credit agreement package
+    fn merge_credit_agreement_packages(
+        packages: Vec<CreditAgreementPackage>,
+    ) -> CreditAgreementPackage {
+        if packages.is_empty() {
+            panic!("Cannot merge empty packages list");
+        }
+
+        if packages.len() == 1 {
+            return packages.into_iter().next().unwrap();
+        }
+
+        info!("Merging {} credit agreement packages", packages.len());
+
+        let mut merged = packages[0].clone();
+
+        for package in packages.iter().skip(1) {
+            // Merge doc_type (use first non-empty)
+            if merged
+                .doc_type
+                .as_ref()
+                .map(|s| s.trim().is_empty())
+                .unwrap_or(true)
+                && package
+                    .doc_type
+                    .as_ref()
+                    .map(|s| !s.trim().is_empty())
+                    .unwrap_or(false)
+            {
+                merged.doc_type = package.doc_type.clone();
+            }
+
+            // Merge borrower (use first non-empty)
+            if merged
+                .credit_agreement
+                .borrower
+                .as_ref()
+                .map(|s| s.trim().is_empty())
+                .unwrap_or(true)
+                && package
+                    .credit_agreement
+                    .borrower
+                    .as_ref()
+                    .map(|s| !s.trim().is_empty())
+                    .unwrap_or(false)
+            {
+                merged.credit_agreement.borrower = package.credit_agreement.borrower.clone();
+            }
+
+            // Merge lender (use first non-empty)
+            if merged
+                .credit_agreement
+                .lender
+                .as_ref()
+                .map(|s| s.trim().is_empty())
+                .unwrap_or(true)
+                && package
+                    .credit_agreement
+                    .lender
+                    .as_ref()
+                    .map(|s| !s.trim().is_empty())
+                    .unwrap_or(false)
+            {
+                merged.credit_agreement.lender = package.credit_agreement.lender.clone();
+            }
+
+            // Merge originator (use first non-empty)
+            if merged
+                .credit_agreement
+                .originator
+                .as_ref()
+                .map(|s| s.trim().is_empty())
+                .unwrap_or(true)
+                && package
+                    .credit_agreement
+                    .originator
+                    .as_ref()
+                    .map(|s| !s.trim().is_empty())
+                    .unwrap_or(false)
+            {
+                merged.credit_agreement.originator = package.credit_agreement.originator.clone();
+            }
+
+            // Merge investor (use first non-empty)
+            if merged
+                .credit_agreement
+                .investor
+                .as_ref()
+                .map(|s| s.trim().is_empty())
+                .unwrap_or(true)
+                && package
+                    .credit_agreement
+                    .investor
+                    .as_ref()
+                    .map(|s| !s.trim().is_empty())
+                    .unwrap_or(false)
+            {
+                merged.credit_agreement.investor = package.credit_agreement.investor.clone();
+            }
+
+            // Merge facility_amount (use first Some)
+            if merged.credit_agreement.facility_amount.is_none() {
+                merged.credit_agreement.facility_amount = package.credit_agreement.facility_amount;
+            }
+
+            // Merge interest_rate (use first non-empty)
+            if merged
+                .credit_agreement
+                .interest_rate
+                .as_ref()
+                .map(|s| s.trim().is_empty())
+                .unwrap_or(true)
+                && package
+                    .credit_agreement
+                    .interest_rate
+                    .as_ref()
+                    .map(|s| !s.trim().is_empty())
+                    .unwrap_or(false)
+            {
+                merged.credit_agreement.interest_rate =
+                    package.credit_agreement.interest_rate.clone();
+            }
+
+            // Merge maturity_date (use first non-empty)
+            if merged
+                .credit_agreement
+                .maturity_date
+                .as_ref()
+                .map(|s| s.trim().is_empty())
+                .unwrap_or(true)
+                && package
+                    .credit_agreement
+                    .maturity_date
+                    .as_ref()
+                    .map(|s| !s.trim().is_empty())
+                    .unwrap_or(false)
+            {
+                merged.credit_agreement.maturity_date =
+                    package.credit_agreement.maturity_date.clone();
+            }
+
+            // Merge covenants summary (use first non-None)
+            if merged.credit_agreement.covenants.is_none() {
+                merged.credit_agreement.covenants = package.credit_agreement.covenants.clone();
+            }
+
+            // Merge events_of_default (concatenate and deduplicate)
+            for event in &package.credit_agreement.events_of_default {
+                if !event.trim().is_empty()
+                    && !merged.credit_agreement.events_of_default.contains(event)
+                {
+                    merged
+                        .credit_agreement
+                        .events_of_default
+                        .push(event.clone());
+                }
+            }
+
+            // Merge governing_law (use first non-empty)
+            if merged
+                .credit_agreement
+                .governing_law
+                .as_ref()
+                .map(|s| s.trim().is_empty())
+                .unwrap_or(true)
+                && package
+                    .credit_agreement
+                    .governing_law
+                    .as_ref()
+                    .map(|s| !s.trim().is_empty())
+                    .unwrap_or(false)
+            {
+                merged.credit_agreement.governing_law =
+                    package.credit_agreement.governing_law.clone();
+            }
+
+            // Merge amendment_mechanics (use first non-empty)
+            if merged
+                .credit_agreement
+                .amendment_mechanics
+                .as_ref()
+                .map(|s| s.trim().is_empty())
+                .unwrap_or(true)
+                && package
+                    .credit_agreement
+                    .amendment_mechanics
+                    .as_ref()
+                    .map(|s| !s.trim().is_empty())
+                    .unwrap_or(false)
+            {
+                merged.credit_agreement.amendment_mechanics =
+                    package.credit_agreement.amendment_mechanics.clone();
+            }
+
+            // Merge linked_documents (concatenate and deduplicate)
+            for doc in &package.linked_documents {
+                if !doc.trim().is_empty() && !merged.linked_documents.contains(doc) {
+                    merged.linked_documents.push(doc.clone());
+                }
+            }
+
+            // Merge escalations (concatenate)
+            merged.escalations.extend(package.escalations.clone());
+        }
+
+        info!("Merge complete");
+        merged
     }
 
     /// Query collaterals from unified table with filtering

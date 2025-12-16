@@ -1,0 +1,30 @@
+{
+  "participation_summary": {
+    "participation_id": "string",
+    "credit_agreement_reference": "string",
+    "effective_date": "date-time",
+    "governing_law": "string"
+  },
+  "parties": {
+    "grantor_name": "string",
+    "participant_name": "string"
+  },
+  "economics": {
+    "participation_percentage": "number",
+    "participation_amount": "number"
+  },
+  "rights_and_obligations": {
+    "voting_rights_clause": "boolean",
+    "payment_trust_clause": "boolean",
+    "default_notification_clause": "boolean",
+    "confidentiality_clause": "boolean",
+    "termination_conditions": "string"
+  },
+  "escalations": [
+    {
+      "type": "string",
+      "message": "string",
+      "route_to": "string"
+    }
+  ]
+}

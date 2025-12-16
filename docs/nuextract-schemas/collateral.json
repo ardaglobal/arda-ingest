@@ -1,0 +1,165 @@
+{
+  "collateral_package": {
+    "pledged_securities": {
+      "pledged_equity": [
+        {
+          "issuer_name": "verbatim-string",
+          "equity_type": "verbatim-string",
+          "percentage_pledged": "number",
+          "certificate_numbers": ["verbatim-string"],
+          "par_value": "number",
+          "schedule_reference": "verbatim-string"
+        }
+      ],
+      "pledged_debt": [
+        {
+          "obligor_name": "verbatim-string",
+          "principal_amount": "number",
+          "instrument_type": "verbatim-string",
+          "maturity_date": "date-time",
+          "intercompany_flag": "boolean",
+          "schedule_reference": "verbatim-string"
+        }
+      ]
+    },
+    "article_9_collateral": {
+      "accounts": {
+        "included": "boolean",
+        "description": "verbatim-string",
+        "eligibility_criteria": ["verbatim-string"]
+      },
+      "chattel_paper": {
+        "included": "boolean",
+        "description": "verbatim-string"
+      },
+      "documents": {
+        "included": "boolean",
+        "description": "verbatim-string"
+      },
+      "equipment": {
+        "included": "boolean",
+        "description": "verbatim-string",
+        "eligibility_criteria": ["verbatim-string"]
+      },
+      "general_intangibles": {
+        "included": "boolean",
+        "description": "verbatim-string",
+        "eligibility_criteria": ["verbatim-string"]
+      },
+      "goods": {
+        "included": "boolean",
+        "description": "verbatim-string"
+      },
+      "instruments": {
+        "included": "boolean",
+        "description": "verbatim-string"
+      },
+      "inventory": {
+        "included": "boolean",
+        "description": "verbatim-string",
+        "eligibility_criteria": ["verbatim-string"],
+        "eligible_locations": ["verbatim-string"],
+        "excluded_inventory": ["verbatim-string"]
+      },
+      "investment_property": {
+        "included": "boolean",
+        "description": "verbatim-string"
+      },
+      "books_and_records": {
+        "included": "boolean",
+        "description": "verbatim-string"
+      },
+      "fixtures": {
+        "included": "boolean",
+        "description": "verbatim-string"
+      },
+      "letter_of_credit_rights": {
+        "included": "boolean",
+        "description": "verbatim-string"
+      },
+      "intellectual_property": {
+        "patents": {
+          "included": "boolean",
+          "registration_required": "boolean",
+          "specific_items": ["verbatim-string"]
+        },
+        "trademarks": {
+          "included": "boolean",
+          "registration_required": "boolean",
+          "specific_items": ["verbatim-string"]
+        },
+        "copyrights": {
+          "included": "boolean",
+          "registration_required": "boolean"
+        },
+        "trade_secrets": "boolean",
+        "excluded_ip": ["verbatim-string"]
+      },
+      "commercial_tort_claims": {
+        "included": "boolean",
+        "specific_claims": ["verbatim-string"]
+      },
+      "deposit_accounts": {
+        "included": "boolean",
+        "control_agreements_required": "boolean",
+        "excluded_accounts": ["verbatim-string"]
+      },
+      "proceeds": {
+        "included": "boolean",
+        "description": "verbatim-string"
+      }
+    },
+    "cash_collateral": {
+      "included": "boolean",
+      "cash_dominion_required": "boolean",
+      "lockbox_required": "boolean",
+      "minimum_amount": "number"
+    },
+    "excluded_assets": [
+      {
+        "asset_type": "verbatim-string",
+        "exclusion_reason": "verbatim-string",
+        "description": "verbatim-string"
+      }
+    ],
+    "perfection_requirements": {
+      "ucc_filing_required": "boolean",
+      "ucc_filing_jurisdictions": ["verbatim-string"],
+      "control_agreements_required": "boolean",
+      "possession_required": "boolean",
+      "uspto_filing_required": "boolean",
+      "copyright_office_filing_required": "boolean"
+    },
+    "borrowing_base": {
+      "borrowing_base_applicable": "boolean",
+      "advance_rates": {
+        "eligible_accounts": "number",
+        "eligible_inventory": "number",
+        "equipment": "number"
+      },
+      "concentration_limits": [
+        {
+          "limit_type": "verbatim-string",
+          "maximum_percentage": "number"
+        }
+      ]
+    },
+    "cross_collateralization": {
+      "applies_to_multiple_facilities": "boolean",
+      "secured_obligations_description": "verbatim-string"
+    },
+    "enforcement_and_release": {
+      "enforcement_rights": {
+        "foreclosure_rights": "boolean",
+        "self_help_repossession": "boolean",
+        "notification_required": "boolean",
+        "commercially_reasonable_disposition": "boolean"
+      },
+      "release_conditions": {
+        "automatic_release_on_asset_sale": "boolean",
+        "permitted_asset_dispositions_threshold": "number",
+        "release_on_full_repayment": "boolean"
+      }
+    }
+  }
+}

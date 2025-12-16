@@ -5,6 +5,66 @@ use uuid::Uuid;
 
 use crate::models::field_mapping::FieldMappingSuggestion;
 
+// ============================================================================
+// DOCUMENT TYPE CLASSIFICATION
+// ============================================================================
+
+/// Document type classification
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash, utoipa::ToSchema)]
+#[serde(rename_all = "PascalCase")]
+pub enum DocumentType {
+    CreditAgreement,
+    FeeLetter,
+    SecurityAgreement,
+    Guaranty,
+    Assignment,
+    Participation,
+    LegalOpinion,
+    Generic,
+}
+
+impl std::str::FromStr for DocumentType {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s.to_lowercase().as_str() {
+            "credit agreement" | "credit_agreement" | "creditagreement" => {
+                Ok(DocumentType::CreditAgreement)
+            }
+            "fee letter" | "fee_letter" | "feeletter" => Ok(DocumentType::FeeLetter),
+            "security agreement" | "security_agreement" | "securityagreement" => {
+                Ok(DocumentType::SecurityAgreement)
+            }
+            "guaranty" | "guarantee" => Ok(DocumentType::Guaranty),
+            "assignment" => Ok(DocumentType::Assignment),
+            "participation" => Ok(DocumentType::Participation),
+            "legal opinion" | "legal_opinion" | "legalopinion" => Ok(DocumentType::LegalOpinion),
+            "generic" => Ok(DocumentType::Generic),
+            _ => Err(format!("Unknown document type: {}", s)),
+        }
+    }
+}
+
+impl std::fmt::Display for DocumentType {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let s = match self {
+            DocumentType::CreditAgreement => "Credit Agreement",
+            DocumentType::FeeLetter => "Fee Letter",
+            DocumentType::SecurityAgreement => "Security Agreement",
+            DocumentType::Guaranty => "Guaranty",
+            DocumentType::Assignment => "Assignment",
+            DocumentType::Participation => "Participation",
+            DocumentType::LegalOpinion => "Legal Opinion",
+            DocumentType::Generic => "Generic",
+        };
+        write!(f, "{}", s)
+    }
+}
+
+// ============================================================================
+// DOCUMENT UPLOAD STATUS & RESPONSES
+// ============================================================================
+
 /// Document upload status
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "lowercase")]

@@ -1,5 +1,7 @@
 use crate::{
-    config::SurrealDbConfig, error::AppError, models::field_mapping::*,
+    config::{NuExtractConfig, SurrealDbConfig},
+    error::AppError,
+    models::{document::DocumentType, field_mapping::*},
     services::extract::ExtractClient,
 };
 use chrono::Utc;
@@ -14,6 +16,7 @@ use uuid::Uuid;
 pub struct FieldMapperService {
     db: Surreal<Any>,
     extract_service: ExtractClient,
+    nuextract_config: NuExtractConfig,
 }
 
 impl FieldMapperService {
@@ -21,6 +24,7 @@ impl FieldMapperService {
     pub async fn new(
         db_config: SurrealDbConfig,
         extract_service: ExtractClient,
+        nuextract_config: NuExtractConfig,
     ) -> Result<Self, AppError> {
         info!("Initializing FieldMapperService");
 
@@ -43,6 +47,7 @@ impl FieldMapperService {
         Ok(Self {
             db,
             extract_service,
+            nuextract_config,
         })
     }
 
@@ -334,35 +339,7 @@ impl FieldMapperService {
             })
             .collect();
 
-        // Create the extraction schema for Modal NuExtract
-        let schema = json!({
-            "field_mappings": {
-                "type": "array",
-                "description": "Mappings from CSV columns to standard loan tape fields",
-                "items": {
-                    "type": "object",
-                    "properties": {
-                        "csv_column": {
-                            "type": "string",
-                            "description": "The original CSV column name"
-                        },
-                        "standard_field": {
-                            "type": "string",
-                            "description": "The standard field name from the taxonomy"
-                        },
-                        "confidence": {
-                            "type": "number",
-                            "description": "Confidence score from 0.0 to 1.0"
-                        },
-                        "explanation": {
-                            "type": "string",
-                            "description": "Brief explanation for this mapping"
-                        }
-                    },
-                    "required": ["csv_column", "standard_field", "confidence", "explanation"]
-                }
-            }
-        });
+        // Note: Schema is now pre-configured in NuExtract project, not sent with request
 
         // Build the prompt
         let prompt = format!(
@@ -398,13 +375,17 @@ Return the mappings in JSON format matching the schema."#,
 
         // Call Modal NuExtract
         debug!("Calling Modal NuExtract for field mapping");
-        let extraction_result = self
-            .extract_service
-            .extract_raw_json(&prompt, schema)
-            .await?;
+        // Use generic project for field mapping
+        let project_id = self
+            .nuextract_config
+            .project_ids
+            .get_project_id(DocumentType::Generic);
+        // Call simplified extract API (schema is pre-configured in NuExtract project)
+        let extraction_result = self.extract_service.extract(&prompt, project_id).await?;
 
-        // Parse the results
+        // Parse the results from extraction JSON
         if let Some(field_mappings) = extraction_result
+            .extraction
             .get("field_mappings")
             .and_then(|v| v.as_array())
         {

@@ -8,7 +8,7 @@ use tracing::info;
 
 use crate::{
     error::AppError,
-    models::covenant_query::{CovenantQuery, CovenantQueryResponse},
+    models::covenant::{CovenantQuery, CovenantQueryResponse},
     state::AppState,
 };
 
@@ -205,7 +205,10 @@ pub async fn reextract_document(
         .map_err(|_| AppError::ValidationError("Invalid document ID format".to_string()))?;
 
     // Call orchestrator method to handle re-extraction
-    let covenant_count = state.orchestrator.reextract_from_ocr(&document_id).await?;
+    let covenant_count = state
+        .orchestrator
+        .reextract_from_ocr(&document_id, None)
+        .await?;
 
     info!(
         "Successfully re-extracted document {} - stored {} covenants",

@@ -89,6 +89,7 @@ pub async fn get_document_status(
         deal_extraction: record.deal_extraction,
         deal_extraction_error,
         total_processing_time_seconds: Some(total_processing_time_seconds),
+        extraction_results: record.extraction_results,
     };
 
     Ok(Json(response))
@@ -175,6 +176,7 @@ pub async fn list_documents_by_status(
             deal_extraction: record.deal_extraction,
             deal_extraction_error,
             total_processing_time_seconds: Some(total_processing_time_seconds),
+            extraction_results: record.extraction_results,
         });
     }
 
@@ -276,6 +278,7 @@ pub async fn get_batch_document_status(
                 deal_extraction: record.deal_extraction,
                 deal_extraction_error,
                 total_processing_time_seconds: Some(total_processing_time_seconds),
+                extraction_results: record.extraction_results,
             });
         }
     }
@@ -407,6 +410,7 @@ pub async fn list_documents(
             deal_extraction: record.deal_extraction,
             deal_extraction_error,
             total_processing_time_seconds: Some(total_processing_time_seconds),
+            extraction_results: record.extraction_results,
         });
     }
 

@@ -1,0 +1,38 @@
+{
+  "covenant_type": ["Financial", "Reporting", "Affirmative", "Negative", "Operational", "Consent", "Performance"],
+  "subtype": "verbatim-string",
+  "definition": "string",
+  "test_frequency": ["Quarterly", "Daily", "Event Driven", "Continuous", "Monthly", "Annual"],
+  "requirements": {
+    "max_leverage": "number",
+    "calculation_method": "verbatim-string",
+    "delivery_deadline_days": "integer",
+    "required_signatory": "verbatim-string",
+    "insurance_types": ["verbatim-string"],
+    "minimum_coverage": "verbatim-string",
+    "minimum_fccr": "number",
+    "permitted_payments": ["verbatim-string"],
+    "max_days_past_due": "integer",
+    "exclude_affiliate_receivables": "boolean",
+    "required_notice_period_days": "integer",
+    "max_roll_rate": "number",
+    "buckets": ["verbatim-string"]
+  },
+  "actions_on_breach": [
+    [
+      "Notify Lender",
+      "Trigger Default Waterfall",
+      "Block Additional Borrowing",
+      "Notify Agent",
+      "Restrict Borrowing",
+      "Trigger Cure Period",
+      "Suspend Advances",
+      "Recalculate Availability",
+      "Reduce Borrowing Capacity",
+      "Trigger Event of Default",
+      "Accelerate Loan",
+      "Pause Funding",
+      "Trigger Portfolio Review"
+    ]
+  ]
+}

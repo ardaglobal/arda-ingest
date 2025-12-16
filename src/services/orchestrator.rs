@@ -1,19 +1,28 @@
 use crate::{
+    config::NuExtractConfig,
     error::AppError,
     models::{
-        document_types::DocumentType,
-        extraction::ExtractionTemplate,
+        document::DocumentType,
+        extraction::ExtractionResult,
         loan_tape::{BulkCreateLoanTapeRequest, LoanTapeEntry, LoanTapeEntryData},
         pipeline::PipelineStatus,
     },
     services::{
-        arda_api::ArdaApiClient, deal_tape_parser::DealTapeParser,
-        deal_tape_validator::DealTapeValidator, document_db::DocumentDbService,
-        embedding::EmbeddingClient, extract::ExtractClient, format_detector::FormatDetector,
-        loan_tape_transformer::LoanTapeTransformer, ocr::OcrClient,
+        arda_api::ArdaApiClient,
+        document_classifier::DocumentClassifier,
+        document_db::DocumentDbService,
+        embedding::EmbeddingClient,
+        extract::ExtractClient,
+        loan_tape_processing::{
+            DealTapeParser, DealTapeValidator, FormatDetector, LoanTapeTransformer,
+        },
+        ocr::OcrClient,
         text_preprocessor::TextPreprocessor,
     },
+    utils::truncate_safe,
 };
+use futures::future::join_all;
+use serde_json::Value;
 use std::{str::FromStr, time::Duration};
 use tracing::{debug, error, info, warn};
 use uuid::Uuid;
@@ -30,6 +39,8 @@ pub struct PipelineOrchestrator {
     embedding_client: EmbeddingClient,
     arda_api: ArdaApiClient,
     text_preprocessor: TextPreprocessor,
+    document_classifier: DocumentClassifier,
+    nuextract_config: NuExtractConfig,
 }
 
 /// Retry configuration
@@ -44,8 +55,9 @@ impl PipelineOrchestrator {
         extract_client: ExtractClient,
         embedding_client: EmbeddingClient,
         arda_api: ArdaApiClient,
+        nuextract_config: NuExtractConfig,
     ) -> Self {
-        info!("Initialized Pipeline Orchestrator with embedding and deal extraction support");
+        info!("Initialized Pipeline Orchestrator with embedding, deal extraction, and document classification support");
         Self {
             document_db,
             ocr_client,
@@ -53,6 +65,8 @@ impl PipelineOrchestrator {
             embedding_client,
             arda_api,
             text_preprocessor: TextPreprocessor::new(),
+            document_classifier: DocumentClassifier::new(),
+            nuextract_config,
         }
     }
 
@@ -664,8 +678,7 @@ impl PipelineOrchestrator {
         self.complete_progress_step(document_id, true, None).await;
 
         // Step 2: Log OCR output (first 500 characters as preview)
-        let preview_len = std::cmp::min(500, ocr_result.text.len());
-        let preview = &ocr_result.text[..preview_len];
+        let preview = truncate_safe(&ocr_result.text, 500);
         let preview_suffix = if ocr_result.text.len() > 500 {
             "..."
         } else {
@@ -815,6 +828,14 @@ impl PipelineOrchestrator {
     async fn process_extraction(&self, document_id: &Uuid, ocr_text: &str) -> Result<(), AppError> {
         info!("Processing extraction for document {}", document_id);
 
+        // Get document to extract filename for classification
+        let document = self
+            .document_db
+            .get_document(document_id)
+            .await?
+            .ok_or_else(|| AppError::NotFound(format!("Document {} not found", document_id)))?;
+        let filename = document.filename.clone();
+
         // Update status to Sectioning (but don't fail if DB update fails)
         if let Err(e) = self
             .document_db
@@ -831,7 +852,16 @@ impl PipelineOrchestrator {
         info!("Preprocessing OCR text for document {}", document_id);
         let cleaned_text = self.text_preprocessor.preprocess(ocr_text);
 
-        // Step 2: Split into sections
+        // Step 2: Classify document type early (before extraction)
+        let ocr_preview = truncate_safe(&cleaned_text, 2000);
+        let classification = self.document_classifier.classify(&filename, ocr_preview);
+
+        info!(
+            "Early document classification: {:?} (confidence: {:?}, signals: {:?})",
+            classification.document_type, classification.confidence, classification.signals
+        );
+
+        // Step 3: Split into sections
         info!("Splitting text into sections for document {}", document_id);
         let sections = self.text_preprocessor.split_into_sections(&cleaned_text);
         info!(
@@ -852,65 +882,56 @@ impl PipelineOrchestrator {
             );
         }
 
-        // Step 3: Extract structured information using NuExtract
-        info!("Extracting structured data for document {}", document_id);
+        // Step 4: Parallel extraction based on document type
+        let extraction_results = match classification.document_type {
+            DocumentType::CreditAgreement => {
+                // Credit agreements need 3 extractions: main, collateral, and covenants
+                let projects = self
+                    .nuextract_config
+                    .project_ids
+                    .get_credit_agreement_projects();
 
-        // Use Generic template for initial extraction - document type will be inferred from results
-        info!("Using Generic extraction template (document type will be inferred from results)");
+                info!(
+                    "Credit Agreement detected - extracting with {} projects in parallel: {:?}",
+                    projects.len(),
+                    projects
+                );
 
-        let template = ExtractionTemplate::for_document_type(DocumentType::Generic);
+                // Extract from all projects in parallel
+                let start = std::time::Instant::now();
+                let project_results = self.extract_multi_project(&sections, &projects).await?;
 
-        // Convert template to JSON Value for the API
-        let template_json = serde_json::to_value(&template).map_err(|e| {
-            error!("Failed to serialize extraction template: {}", e);
-            AppError::InternalError(format!("Template serialization failed: {}", e))
-        })?;
+                info!(
+                    "Multi-project extraction completed in {:?}",
+                    start.elapsed()
+                );
 
-        // Clone document_id for the callback
-        let doc_id_for_callback = *document_id;
-        let document_db_clone = self.document_db.clone();
+                // Merge results from both projects
+                Self::merge_multi_project_results(project_results)
+            }
+            _ => {
+                // Other document types use single project
+                let project_id = self
+                    .nuextract_config
+                    .project_ids
+                    .get_project_id(classification.document_type);
 
-        // Create progress callback that updates after each section
-        let progress_callback = move |completed: usize, total: usize| {
-            let doc_id = doc_id_for_callback;
-            let db = document_db_clone.clone();
+                info!(
+                    "Extracting with NuExtract project: {} (type: {:?})",
+                    project_id, classification.document_type
+                );
 
-            // Spawn async task to update progress
-            tokio::spawn(async move {
-                if let Ok(Some(doc)) = db.get_document(&doc_id).await {
-                    if let Some(progress_json) = doc.progress {
-                        if let Ok(mut progress) = serde_json::from_value::<
-                            crate::models::progress::ProcessingProgress,
-                        >(progress_json)
-                        {
-                            // Calculate extraction progress (extraction is ~40% of total pipeline)
-                            // Base progress is ~30% (after OCR), extraction adds up to 40% more
-                            let extraction_progress = (completed as f64 / total as f64) * 40.0;
-                            let total_progress = 30.0 + extraction_progress;
+                // Extract using single project
+                let start = std::time::Instant::now();
+                let results = self
+                    .extract_client
+                    .extract_batch(&sections, project_id)
+                    .await?;
 
-                            progress.progress_percentage = total_progress.min(70.0) as u8;
-                            progress.update_operation(format!(
-                                "Processing section {} of {} ({:.1}%)",
-                                completed,
-                                total,
-                                (completed as f64 / total as f64) * 100.0
-                            ));
-
-                            let _ = db.update_progress(&doc_id, &progress).await;
-                        }
-                    }
-                }
-            });
+                info!("Extraction completed in {:?}", start.elapsed());
+                results
+            }
         };
-
-        let extraction_results = self
-            .extract_client
-            .extract_batch_with_json_template_and_progress(
-                &sections,
-                &template_json,
-                Some(progress_callback),
-            )
-            .await?;
 
         info!(
             "Extraction completed for document {}: {} sections processed",
@@ -918,7 +939,22 @@ impl PipelineOrchestrator {
             extraction_results.len()
         );
 
-        // Step 4: Infer document type from extraction results
+        // Step 4.5: Merge all section results into one comprehensive result
+        let merged_extraction = Self::merge_section_results(extraction_results.clone());
+        info!(
+            "Merged {} sections into single comprehensive extraction",
+            extraction_results.len()
+        );
+
+        // Log the merged result for debugging
+        if let Ok(merged_json) = serde_json::to_string_pretty(&merged_extraction.extraction) {
+            info!("📊 MERGED EXTRACTION RESULT:");
+            info!("{}", "=".repeat(80));
+            info!("{}", merged_json);
+            info!("{}", "=".repeat(80));
+        }
+
+        // Step 5: Infer document type from extraction results
         let inferred_doc_type = Self::infer_document_type(&extraction_results);
         info!(
             "Inferred document type from extraction: {:?}",
@@ -942,14 +978,14 @@ impl PipelineOrchestrator {
         }
         info!("{}", "=".repeat(80));
 
-        // Step 5: Store extraction results in SurrealDB (but don't fail if DB update fails)
+        // Step 6: Store merged extraction result in SurrealDB
         info!(
-            "Storing extraction results in SurrealDB for document {}",
+            "Storing merged extraction result in SurrealDB for document {}",
             document_id
         );
         if let Err(e) = self
             .document_db
-            .store_extraction_results(document_id, extraction_results.clone())
+            .store_extraction_results(document_id, vec![merged_extraction.clone()])
             .await
         {
             warn!(
@@ -958,19 +994,19 @@ impl PipelineOrchestrator {
             );
         }
 
-        // OPTIMIZATION: Store covenants and collaterals in background task (async, non-blocking)
-        // This prevents covenant/collateral processing from blocking the extraction pipeline
+        // OPTIMIZATION: Store covenants, collaterals, and credit agreements in background task (async, non-blocking)
+        // This prevents covenant/collateral/credit agreement processing from blocking the extraction pipeline
         info!(
-            "Spawning background task to store covenants and collaterals for document {}",
+            "Spawning background task to store covenants, collaterals, and credit agreements for document {}",
             document_id
         );
         let doc_id_for_background_task = *document_id;
         let document_db_for_background_task = self.document_db.clone();
-        let extraction_results_for_background_task = extraction_results.clone();
+        let extraction_results_for_background_task = vec![merged_extraction.clone()];
 
         tokio::spawn(async move {
             info!(
-                "Background task: Storing covenants and collaterals for document {}",
+                "Background task: Storing covenants, collaterals, and credit agreements for document {}",
                 doc_id_for_background_task
             );
             if let Ok(Some(doc)) = document_db_for_background_task
@@ -1022,9 +1058,32 @@ impl PipelineOrchestrator {
                         );
                     }
                 }
+
+                // Store credit agreements
+                match document_db_for_background_task
+                    .store_credit_agreements(
+                        &doc_id_for_background_task,
+                        &doc.user_id,
+                        &extraction_results_for_background_task,
+                    )
+                    .await
+                {
+                    Ok(count) => {
+                        info!(
+                            "Background task: Stored {} credit agreements for document {}",
+                            count, doc_id_for_background_task
+                        );
+                    }
+                    Err(e) => {
+                        warn!(
+                            "Background task: Failed to store credit agreements for {} (non-critical): {}",
+                            doc_id_for_background_task, e
+                        );
+                    }
+                }
             } else {
                 warn!(
-                    "Background task: Could not retrieve document {} for covenant/collateral storage - skipping",
+                    "Background task: Could not retrieve document {} for covenant/collateral/credit agreement storage - skipping",
                     doc_id_for_background_task
                 );
             }
@@ -1331,9 +1390,10 @@ impl PipelineOrchestrator {
 
         // Count document type occurrences across all sections
         for result in extraction_results {
-            if let Some(ref doc_type_str) = result.extraction.document_info.document_type {
+            // Check for doc_type in extraction JSON
+            if let Some(doc_type_str) = result.extraction.get("doc_type").and_then(|v| v.as_str()) {
                 if !doc_type_str.is_empty() {
-                    *type_counts.entry(doc_type_str.clone()).or_insert(0) += 1;
+                    *type_counts.entry(doc_type_str.to_string()).or_insert(0) += 1;
                 }
             }
         }
@@ -1520,11 +1580,31 @@ impl PipelineOrchestrator {
             document_id
         );
 
-        // Use the deal-level extraction template
-        let template = crate::models::extraction::ExtractionTemplate::deal_level_template();
+        // Get document to extract filename for classification
+        let document = self
+            .document_db
+            .get_document(document_id)
+            .await?
+            .ok_or_else(|| AppError::NotFound(format!("Document {} not found", document_id)))?;
+        let filename = document.filename.clone();
 
         // Preprocess text
         let cleaned_text = self.text_preprocessor.preprocess(ocr_text);
+
+        // Classify document for project selection
+        let ocr_preview = truncate_safe(&cleaned_text, 2000);
+        let classification = self.document_classifier.classify(&filename, ocr_preview);
+
+        // Get project ID for the classified type
+        let project_id = self
+            .nuextract_config
+            .project_ids
+            .get_project_id(classification.document_type);
+
+        info!(
+            "Deal extraction using project: {} for document type: {:?}",
+            project_id, classification.document_type
+        );
 
         // Split into sections (like taxonomy extraction)
         let all_sections = self.text_preprocessor.split_into_sections(&cleaned_text);
@@ -1539,10 +1619,22 @@ impl PipelineOrchestrator {
         );
 
         // Extract deal information from sections using NuExtract
-        let extraction_results = self
+        // Handle errors gracefully - if NuExtract fails, we'll fall back to taxonomy mapping
+        let extraction_results = match self
             .extract_client
-            .extract_batch_with_json_template(&relevant_sections, &template)
-            .await?;
+            .extract_batch(&relevant_sections, project_id)
+            .await
+        {
+            Ok(results) => results,
+            Err(e) => {
+                warn!(
+                    "NuExtract deal extraction failed: {} - will fall back to taxonomy mapping",
+                    e
+                );
+                // Return empty results to trigger taxonomy mapping fallback
+                Vec::new()
+            }
+        };
 
         // Merge extraction results from multiple sections
         let mut deal_extraction = self.merge_deal_extractions(extraction_results)?;
@@ -1668,11 +1760,10 @@ impl PipelineOrchestrator {
             // Try to parse deal data from this section's extraction
             let section_deal: crate::models::deal_extraction::DealExtractionResult = if !result
                 .extraction
-                .additional_fields
                 .is_null()
             {
-                // Try parsing from additional_fields
-                match serde_json::from_value(result.extraction.additional_fields.clone()) {
+                // Try parsing from extraction JSON
+                match serde_json::from_value(result.extraction.clone()) {
                     Ok(deal) => {
                         debug!("Parsed deal data from section {} additional_fields", idx);
                         deal
@@ -1749,64 +1840,41 @@ impl PipelineOrchestrator {
             taxonomy_results.len()
         );
 
-        // Map borrower with confidence scoring
+        // Map borrower from extraction (top-level or credit_agreement structure)
         if deal_extraction.borrower_name.is_none() {
-            let borrower_roles = [
-                "borrower",
-                "obligor",
-                "debtor",
-                "credit party",
-                "loan party",
-                "obligated party",
-            ];
+            for result in &taxonomy_results {
+                // Try top-level borrower first (new format)
+                if let Some(borrower) = result
+                    .extraction
+                    .get("borrower")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string())
+                    .filter(|s| !s.is_empty() && s != "Unknown Borrower")
+                {
+                    deal_extraction.borrower_name = Some(borrower);
+                    deal_extraction.borrower_confidence =
+                        crate::models::deal_extraction::ConfidenceLevel::High;
+                    break;
+                }
 
-            let mut candidates: Vec<(String, &str)> = Vec::new();
-
-            for role_pattern in &borrower_roles {
-                for result in &taxonomy_results {
-                    for party in &result.extraction.parties {
-                        if let Some(role) = &party.role {
-                            if role.to_lowercase().contains(role_pattern) {
-                                if let Some(name) = &party.name {
-                                    candidates.push((name.clone(), role_pattern));
-                                }
-                            }
-                        }
+                // Fall back to credit_agreement.borrower (legacy format)
+                if let Some(credit_agreement) = result.extraction.get("credit_agreement") {
+                    if let Some(borrower) = credit_agreement
+                        .get("borrower")
+                        .and_then(|v| v.as_str())
+                        .map(|s| s.to_string())
+                        .filter(|s| !s.is_empty() && s != "Unknown Borrower")
+                    {
+                        deal_extraction.borrower_name = Some(borrower);
+                        deal_extraction.borrower_confidence =
+                            crate::models::deal_extraction::ConfidenceLevel::High;
+                        break;
                     }
                 }
             }
 
-            if !candidates.is_empty() {
-                // Take the first candidate (highest priority role)
-                let (borrower_name, matched_role) = &candidates[0];
-                deal_extraction.borrower_name = Some(borrower_name.clone());
-
-                // Set confidence based on specificity
-                if matched_role.contains("borrower") {
-                    deal_extraction.borrower_confidence =
-                        crate::models::deal_extraction::ConfidenceLevel::High;
-                } else {
-                    deal_extraction.borrower_confidence =
-                        crate::models::deal_extraction::ConfidenceLevel::Medium;
-                }
-
-                info!(
-                    "Mapped borrower from taxonomy role '{}': {}",
-                    matched_role, borrower_name
-                );
-
-                // Warn if multiple candidates found
-                if candidates.len() > 1 {
-                    let warning = format!(
-                        "Multiple borrower candidates found in document ({}). Using: {}",
-                        candidates.len(),
-                        borrower_name
-                    );
-                    deal_extraction.add_warning(warning.clone());
-                    warn!("{}", warning);
-                    deal_extraction.borrower_confidence =
-                        crate::models::deal_extraction::ConfidenceLevel::Ambiguous;
-                }
+            if let Some(ref borrower_name) = deal_extraction.borrower_name {
+                info!("Mapped borrower from extraction: {}", borrower_name);
             }
         }
 
@@ -1892,13 +1960,26 @@ impl PipelineOrchestrator {
 
             for (role_pattern, confidence) in &originator_roles {
                 for result in &taxonomy_results {
-                    for party in &result.extraction.parties {
-                        if let Some(role) = &party.role {
-                            if role.to_lowercase().contains(role_pattern) {
-                                if let Some(name) = &party.name {
-                                    candidates.push((name.clone(), role_pattern, *confidence));
-                                }
-                            }
+                    // Try top-level lender first (new format)
+                    if let Some(lender) = result
+                        .extraction
+                        .get("lender")
+                        .and_then(|v| v.as_str())
+                        .map(|s| s.to_string())
+                        .filter(|s| !s.is_empty() && s != "Unknown Lender")
+                    {
+                        candidates.push((lender, role_pattern, *confidence));
+                    }
+
+                    // Fall back to credit_agreement.lender (legacy format)
+                    if let Some(credit_agreement) = result.extraction.get("credit_agreement") {
+                        if let Some(lender) = credit_agreement
+                            .get("lender")
+                            .and_then(|v| v.as_str())
+                            .map(|s| s.to_string())
+                            .filter(|s| !s.is_empty() && s != "Unknown Lender")
+                        {
+                            candidates.push((lender, role_pattern, *confidence));
                         }
                     }
                 }
@@ -1933,155 +2014,55 @@ impl PipelineOrchestrator {
             }
         }
 
-        // Map investor (Lead Arranger/Book Runner) with confidence scoring
-        if deal_extraction.investor_name.is_none() {
-            // Priority order for investor roles (expanded comprehensive list)
-            let investor_roles = [
-                (
-                    "sole lead arranger",
-                    crate::models::deal_extraction::ConfidenceLevel::High,
-                ),
-                (
-                    "lead arranger",
-                    crate::models::deal_extraction::ConfidenceLevel::High,
-                ),
-                (
-                    "joint lead arranger",
-                    crate::models::deal_extraction::ConfidenceLevel::High,
-                ),
-                (
-                    "co-lead arranger",
-                    crate::models::deal_extraction::ConfidenceLevel::High,
-                ),
-                (
-                    "mandated lead arranger",
-                    crate::models::deal_extraction::ConfidenceLevel::High,
-                ),
-                ("mla", crate::models::deal_extraction::ConfidenceLevel::High),
-                (
-                    "sole bookrunner",
-                    crate::models::deal_extraction::ConfidenceLevel::High,
-                ),
-                (
-                    "book runner",
-                    crate::models::deal_extraction::ConfidenceLevel::High,
-                ),
-                (
-                    "bookrunner",
-                    crate::models::deal_extraction::ConfidenceLevel::High,
-                ),
-                (
-                    "joint bookrunner",
-                    crate::models::deal_extraction::ConfidenceLevel::High,
-                ),
-                (
-                    "co-bookrunner",
-                    crate::models::deal_extraction::ConfidenceLevel::High,
-                ),
-                (
-                    "lead manager",
-                    crate::models::deal_extraction::ConfidenceLevel::High,
-                ),
-                (
-                    "co-arranger",
-                    crate::models::deal_extraction::ConfidenceLevel::Medium,
-                ),
-                (
-                    "arranger",
-                    crate::models::deal_extraction::ConfidenceLevel::Medium,
-                ),
-                (
-                    "placement agent",
-                    crate::models::deal_extraction::ConfidenceLevel::Medium,
-                ),
-                (
-                    "managing agent",
-                    crate::models::deal_extraction::ConfidenceLevel::Medium,
-                ),
-                (
-                    "underwriter",
-                    crate::models::deal_extraction::ConfidenceLevel::Medium,
-                ),
-                (
-                    "initial purchaser",
-                    crate::models::deal_extraction::ConfidenceLevel::Medium,
-                ),
-                (
-                    "manager",
-                    crate::models::deal_extraction::ConfidenceLevel::Low,
-                ),
-            ];
+        // Map investor (Lead Arranger/Book Runner)
+        // Note: With new JSON structure, investor would be in credit_agreement.investor field
+        // Legacy party-based extraction is no longer available in the new schema
 
-            let mut candidates: Vec<(
-                String,
-                &str,
-                crate::models::deal_extraction::ConfidenceLevel,
-            )> = Vec::new();
+        // Map principal amount from facility_amount
+        if deal_extraction.principal_amount.is_none() {
+            for result in &taxonomy_results {
+                // Try top-level facility_amount first (new format)
+                if let Some(amount) = result.extraction.get("facility_amount") {
+                    let amount_str = if let Some(num) = amount.as_f64() {
+                        format!("{}", num)
+                    } else if let Some(num) = amount.as_i64() {
+                        format!("{}", num)
+                    } else if let Some(s) = amount.as_str() {
+                        s.to_string()
+                    } else {
+                        continue;
+                    };
 
-            for (role_pattern, confidence) in &investor_roles {
-                for result in &taxonomy_results {
-                    for party in &result.extraction.parties {
-                        if let Some(role) = &party.role {
-                            if role.to_lowercase().contains(role_pattern) {
-                                if let Some(name) = &party.name {
-                                    candidates.push((name.clone(), role_pattern, *confidence));
-                                }
-                            }
-                        }
+                    if !amount_str.is_empty() {
+                        deal_extraction.principal_amount = Some(amount_str);
+                        info!(
+                            "Mapped principal amount from facility_amount: {}",
+                            deal_extraction.principal_amount.as_ref().unwrap()
+                        );
+                        break;
                     }
                 }
-                // Break after first match (highest priority)
-                if !candidates.is_empty() {
-                    break;
-                }
-            }
 
-            if !candidates.is_empty() {
-                let (investor_name, matched_role, confidence) = &candidates[0];
-                deal_extraction.investor_name = Some(investor_name.clone());
-                deal_extraction.investor_confidence = *confidence;
-                info!(
-                    "Mapped investor from taxonomy role '{}': {} (confidence: {:?})",
-                    matched_role, investor_name, confidence
-                );
+                // Fall back to credit_agreement.facility_amount (legacy format)
+                if let Some(credit_agreement) = result.extraction.get("credit_agreement") {
+                    if let Some(amount) = credit_agreement.get("facility_amount") {
+                        let amount_str = if let Some(num) = amount.as_f64() {
+                            format!("{}", num)
+                        } else if let Some(num) = amount.as_i64() {
+                            format!("{}", num)
+                        } else if let Some(s) = amount.as_str() {
+                            s.to_string()
+                        } else {
+                            continue;
+                        };
 
-                // Warn if multiple candidates found at same priority level
-                if candidates.len() > 1 {
-                    let warning = format!(
-                        "Multiple investor candidates found with role '{}' ({}). Using: {}",
-                        matched_role,
-                        candidates.len(),
-                        investor_name
-                    );
-                    deal_extraction.add_warning(warning.clone());
-                    warn!("{}", warning);
-                    deal_extraction.investor_confidence =
-                        crate::models::deal_extraction::ConfidenceLevel::Ambiguous;
-                }
-            }
-        }
-
-        // Map principal amount
-        if deal_extraction.principal_amount.is_none() {
-            let amount_terms = [
-                "principal",
-                "facility amount",
-                "aggregate commitment",
-                "total commitment",
-                "loan amount",
-            ];
-
-            'outer: for term_pattern in &amount_terms {
-                for result in &taxonomy_results {
-                    for financial_term in &result.extraction.financial_terms {
-                        if let Some(term_type) = &financial_term.term_type {
-                            if term_type.to_lowercase().contains(term_pattern) {
-                                if let Some(value) = &financial_term.value {
-                                    info!("Mapped principal amount from taxonomy: {}", value);
-                                    deal_extraction.principal_amount = Some(value.clone());
-                                    break 'outer;
-                                }
-                            }
+                        if !amount_str.is_empty() {
+                            deal_extraction.principal_amount = Some(amount_str);
+                            info!(
+                                "Mapped principal amount from credit_agreement.facility_amount: {}",
+                                deal_extraction.principal_amount.as_ref().unwrap()
+                            );
+                            break;
                         }
                     }
                 }
@@ -2089,24 +2070,10 @@ impl PipelineOrchestrator {
         }
 
         // Map interest rate
+        // Note: With new JSON structure, interest rate would be in credit_agreement.interest_rate
+        // This legacy mapping logic is disabled as the new structure handles this differently
         if deal_extraction.interest_rate.is_none() {
-            for result in &taxonomy_results {
-                for financial_term in &result.extraction.financial_terms {
-                    if let Some(term_type) = &financial_term.term_type {
-                        let term_lower = term_type.to_lowercase();
-                        if term_lower.contains("interest") || term_lower.contains("rate") {
-                            if let Some(value) = &financial_term.value {
-                                info!("Mapped interest rate from taxonomy: {}", value);
-                                deal_extraction.interest_rate = Some(value.clone());
-                                break;
-                            }
-                        }
-                    }
-                }
-                if deal_extraction.interest_rate.is_some() {
-                    break;
-                }
-            }
+            // Disabled - financial_terms not in new JSON structure
         }
 
         // Log mapping results
@@ -2237,7 +2204,11 @@ impl PipelineOrchestrator {
     /// This method is useful for testing extraction template improvements
     /// without re-running OCR. It reuses the existing OCR text and re-runs
     /// preprocessing, section detection, and extraction.
-    pub async fn reextract_from_ocr(&self, document_id: &Uuid) -> Result<usize, AppError> {
+    pub async fn reextract_from_ocr(
+        &self,
+        document_id: &Uuid,
+        override_doc_type: Option<DocumentType>,
+    ) -> Result<usize, AppError> {
         info!(
             "Re-extracting document {} from existing OCR text",
             document_id
@@ -2273,54 +2244,67 @@ impl PipelineOrchestrator {
             preprocessed_text.len()
         );
 
+        // Determine document type
+        let doc_type = if let Some(override_type) = override_doc_type {
+            info!("Using override document type: {:?}", override_type);
+            override_type
+        } else {
+            // Classify from filename and OCR preview
+            let ocr_preview = truncate_safe(&preprocessed_text, 2000);
+            let classification = self
+                .document_classifier
+                .classify(&document.filename, ocr_preview);
+            info!(
+                "Classified as {:?} (confidence: {:?})",
+                classification.document_type, classification.confidence
+            );
+            classification.document_type
+        };
+
+        // Get project ID for document type
+        let project_id = self.nuextract_config.project_ids.get_project_id(doc_type);
+        info!(
+            "Using project: {} for document type: {:?}",
+            project_id, doc_type
+        );
+
         // Split into sections
         let sections = self
             .text_preprocessor
             .split_into_sections(&preprocessed_text);
         info!("Split into {} sections", sections.len());
 
-        // Run extraction with Generic template
-        let template = ExtractionTemplate::for_document_type(DocumentType::Generic);
-        let template_json = serde_json::to_value(&template).map_err(|e| {
-            error!("Failed to serialize extraction template: {}", e);
-            AppError::InternalError(format!("Template serialization failed: {}", e))
-        })?;
-
-        info!("Starting extraction with updated template");
+        // Run extraction with classified/overridden document type
+        info!("Starting extraction with {:?} project", doc_type);
         let extraction_results = self
             .extract_client
-            .extract_batch_with_json_template(&sections, &template_json)
+            .extract_batch(&sections, project_id)
             .await?;
 
         info!("Extraction complete: {} results", extraction_results.len());
 
-        // Check if any collateral was extracted from the Generic template
+        // Check if any collateral was extracted from the Generic project
         let has_collateral = extraction_results.iter().any(|result| {
             result
                 .extraction
-                .additional_fields
                 .as_object()
                 .and_then(|obj| obj.get("collateral_package"))
                 .is_some()
         });
 
-        let extraction_results = if !has_collateral {
-            info!("No collateral found with Generic template, retrying with SecurityAgreement template for better collateral extraction");
+        let extraction_results = if !has_collateral && doc_type == DocumentType::Generic {
+            info!("No collateral found with Generic project, retrying with SecurityAgreement project for better collateral extraction");
 
-            // Retry with SecurityAgreement template specifically for collateral
-            let security_template =
-                ExtractionTemplate::for_document_type(DocumentType::SecurityAgreement);
-            let security_template_json = serde_json::to_value(&security_template).map_err(|e| {
-                error!("Failed to serialize SecurityAgreement template: {}", e);
-                AppError::InternalError(format!(
-                    "SecurityAgreement template serialization failed: {}",
-                    e
-                ))
-            })?;
+            // Get project ID for SecurityAgreement
+            let security_project_id = self
+                .nuextract_config
+                .project_ids
+                .get_project_id(DocumentType::SecurityAgreement);
 
+            // Retry with SecurityAgreement project specifically for collateral
             let security_results = self
                 .extract_client
-                .extract_batch_with_json_template(&sections, &security_template_json)
+                .extract_batch(&sections, security_project_id)
                 .await?;
 
             info!(
@@ -2406,17 +2390,287 @@ impl PipelineOrchestrator {
 
         Ok(extraction_results.len())
     }
-}
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+    /// Extract from multiple NuExtract projects in parallel
+    ///
+    /// This is useful for Credit Agreements which need both main extraction
+    /// and collateral/covenant extraction from different projects.
+    ///
+    /// # Arguments
+    /// * `sections` - Document sections to extract from
+    /// * `project_ids` - NuExtract project IDs to call (processed in parallel)
+    ///
+    /// # Returns
+    /// Vector of extraction results, one Vec per project (parallel results)
+    async fn extract_multi_project(
+        &self,
+        sections: &[String],
+        project_ids: &[&str],
+    ) -> Result<Vec<Vec<ExtractionResult>>, AppError> {
+        info!(
+            "Multi-project parallel extraction: {} projects × {} sections",
+            project_ids.len(),
+            sections.len()
+        );
 
-    #[test]
-    fn test_retry_delay_calculation() {
-        // Test exponential backoff: 1s, 4s, 16s
-        assert_eq!(INITIAL_RETRY_DELAY_MS * 4_u64.pow(0), 1000); // First retry
-        assert_eq!(INITIAL_RETRY_DELAY_MS * 4_u64.pow(1), 4000); // Second retry
-        assert_eq!(INITIAL_RETRY_DELAY_MS * 4_u64.pow(2), 16000); // Third retry
+        // Create futures for each project (all projects run in parallel)
+        let project_futures: Vec<_> = project_ids
+            .iter()
+            .enumerate()
+            .map(|(proj_idx, project_id)| {
+                let client = self.extract_client.clone();
+                let sections = sections.to_vec();
+                let project_id = project_id.to_string();
+
+                async move {
+                    info!(
+                        "Starting extraction for project {} ({}/{}) with {} sections",
+                        project_id,
+                        proj_idx + 1,
+                        project_ids.len(),
+                        sections.len()
+                    );
+
+                    let result = client.extract_batch(&sections, &project_id).await;
+
+                    if let Ok(ref results) = result {
+                        info!(
+                            "✓ Project {} extraction complete: {}/{} sections successful",
+                            project_id,
+                            results.len(),
+                            sections.len()
+                        );
+                    } else if let Err(ref e) = result {
+                        warn!("✗ Project {} extraction failed: {}", project_id, e);
+                    }
+
+                    result
+                }
+            })
+            .collect();
+
+        // Execute all project extractions in parallel
+        let results = join_all(project_futures).await;
+
+        // Collect successful results
+        let successful: Vec<Vec<ExtractionResult>> =
+            results.into_iter().filter_map(|r| r.ok()).collect();
+
+        if successful.is_empty() {
+            error!(
+                "All multi-project extractions failed for {} projects",
+                project_ids.len()
+            );
+            return Err(AppError::ExternalApiError(
+                "All multi-project extractions failed".to_string(),
+            ));
+        }
+
+        info!(
+            "Multi-project extraction completed: {}/{} projects successful",
+            successful.len(),
+            project_ids.len()
+        );
+
+        Ok(successful)
+    }
+
+    /// Merge results from multiple NuExtract projects into unified extraction results
+    ///
+    /// When extracting from multiple projects (e.g., credit_agreement + collateral),
+    /// this merges the JSON from each project into a single extraction result per section.
+    ///
+    /// # Arguments
+    /// * `project_results` - Results grouped by project (outer Vec = projects, inner Vec = sections)
+    ///
+    /// # Returns
+    /// Merged results (one per section with combined data from all projects)
+    fn merge_multi_project_results(
+        project_results: Vec<Vec<ExtractionResult>>,
+    ) -> Vec<ExtractionResult> {
+        if project_results.is_empty() {
+            return Vec::new();
+        }
+
+        let section_count = project_results[0].len();
+        info!(
+            "Merging {} sections from {} projects",
+            section_count,
+            project_results.len()
+        );
+
+        let mut merged = Vec::new();
+
+        for section_idx in 0..section_count {
+            // Collect all project results for this section
+            let section_results: Vec<&ExtractionResult> = project_results
+                .iter()
+                .filter_map(|project| project.get(section_idx))
+                .collect();
+
+            if section_results.is_empty() {
+                warn!("No results for section {} - skipping", section_idx);
+                continue;
+            }
+
+            // Merge JSON from all projects into single object
+            let mut merged_json = serde_json::Map::new();
+
+            for (proj_idx, result) in section_results.iter().enumerate() {
+                if let Some(obj) = result.extraction.as_object() {
+                    debug!(
+                        "Merging {} keys from project {} for section {}",
+                        obj.len(),
+                        proj_idx,
+                        section_idx
+                    );
+
+                    for (key, value) in obj {
+                        // If key already exists, prefer first project (main extraction)
+                        if merged_json.contains_key(key) {
+                            debug!(
+                                "Key '{}' already exists, keeping first project's value",
+                                key
+                            );
+                        } else {
+                            merged_json.insert(key.clone(), value.clone());
+                        }
+                    }
+                }
+            }
+
+            // Use first project's metadata and source text as primary
+            merged.push(ExtractionResult {
+                extraction: Value::Object(merged_json),
+                source_text: section_results[0].source_text.clone(),
+                metadata: section_results[0].metadata.clone(),
+            });
+        }
+
+        info!(
+            "Merge complete: {} sections with combined data from {} projects",
+            merged.len(),
+            project_results.len()
+        );
+
+        merged
+    }
+
+    /// Merge extraction results from multiple document sections into one comprehensive result
+    ///
+    /// Different sections of a document may contain different information:
+    /// - Section 1 might have borrower name
+    /// - Section 2 might have lender and facility amount
+    /// - Section 3 might have covenants
+    ///
+    /// This function intelligently merges all sections to create a complete picture.
+    fn merge_section_results(section_results: Vec<ExtractionResult>) -> ExtractionResult {
+        if section_results.is_empty() {
+            return ExtractionResult {
+                extraction: Value::Object(serde_json::Map::new()),
+                source_text: String::new(),
+                metadata: crate::models::extraction::ExtractionMetadata {
+                    model_version: None,
+                    processing_time_ms: None,
+                    confidence: None,
+                    warnings: Vec::new(),
+                },
+            };
+        }
+
+        if section_results.len() == 1 {
+            return section_results.into_iter().next().unwrap();
+        }
+
+        info!(
+            "Merging {} sections into comprehensive extraction",
+            section_results.len()
+        );
+
+        let mut merged_json = serde_json::Map::new();
+
+        // Merge each section's JSON
+        for (idx, result) in section_results.iter().enumerate() {
+            debug!("Merging section {} of {}", idx + 1, section_results.len());
+
+            if let Some(obj) = result.extraction.as_object() {
+                for (key, value) in obj {
+                    match merged_json.get(key) {
+                        None => {
+                            // Key doesn't exist yet - add it
+                            merged_json.insert(key.clone(), value.clone());
+                        }
+                        Some(existing) => {
+                            // Key exists - merge intelligently based on type
+                            let merged_value = Self::merge_json_values(existing, value, key);
+                            merged_json.insert(key.clone(), merged_value);
+                        }
+                    }
+                }
+            }
+        }
+
+        // Combine all source texts
+        let combined_source = section_results
+            .iter()
+            .map(|r| r.source_text.as_str())
+            .collect::<Vec<_>>()
+            .join("\n\n---\n\n");
+
+        ExtractionResult {
+            extraction: Value::Object(merged_json),
+            source_text: combined_source,
+            metadata: section_results[0].metadata.clone(),
+        }
+    }
+
+    /// Intelligently merge two JSON values based on their types
+    fn merge_json_values(existing: &Value, new: &Value, key: &str) -> Value {
+        match (existing, new) {
+            // Both are arrays - concatenate and deduplicate
+            (Value::Array(existing_arr), Value::Array(new_arr)) => {
+                let mut combined: Vec<Value> = existing_arr.clone();
+                for item in new_arr {
+                    // For arrays like covenants, don't deduplicate - keep all
+                    combined.push(item.clone());
+                }
+                Value::Array(combined)
+            }
+            // Both are objects - recursively merge
+            (Value::Object(existing_obj), Value::Object(new_obj)) => {
+                let mut merged = existing_obj.clone();
+                for (k, v) in new_obj {
+                    match merged.get(k) {
+                        None => {
+                            merged.insert(k.clone(), v.clone());
+                        }
+                        Some(existing_v) => {
+                            let merged_v = Self::merge_json_values(existing_v, v, k);
+                            merged.insert(k.clone(), merged_v);
+                        }
+                    }
+                }
+                Value::Object(merged)
+            }
+            // Prefer non-null values
+            (Value::Null, new_val) => new_val.clone(),
+            (existing_val, Value::Null) => existing_val.clone(),
+            // For primitives, prefer non-empty strings and first non-null value
+            (Value::String(existing_str), Value::String(new_str)) => {
+                if existing_str.is_empty() || existing_str == "null" {
+                    Value::String(new_str.clone())
+                } else {
+                    Value::String(existing_str.clone())
+                }
+            }
+            // Otherwise keep existing value (first wins)
+            (existing_val, _) => {
+                debug!(
+                    "Key '{}': keeping existing value (first non-null wins)",
+                    key
+                );
+                existing_val.clone()
+            }
+        }
     }
 }

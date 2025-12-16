@@ -4,6 +4,9 @@ use serde::{Deserialize, Serialize};
 /// Request payload for OpenAI-compatible embedding endpoint (Cloudflare Gateway)
 #[derive(Debug, Serialize, Clone)]
 pub struct OpenAIEmbeddingRequest {
+    /// Model to use for embedding
+    pub model: String,
+
     /// Text input(s) to generate embeddings for
     /// Can be a single string or array of strings
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -16,8 +19,9 @@ pub struct OpenAIEmbeddingRequest {
 
 impl OpenAIEmbeddingRequest {
     /// Create request for single text
-    pub fn single(text: String) -> Self {
+    pub fn single(text: String, model: String) -> Self {
         Self {
+            model,
             input: Some(serde_json::Value::String(text.to_string())),
             encoding_format: Some("float".to_string()),
         }

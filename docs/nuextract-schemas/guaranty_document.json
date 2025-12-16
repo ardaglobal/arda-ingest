@@ -1,0 +1,24 @@
+{
+  "guaranty_support": {
+    "guarantor_legal_name": "verbatim-string",
+    "recourse_type": ["payment", "recourse_cap", "none"],
+    "coverage_scope": ["all_obligations", "specific_obligations"],
+    "liability_cap": "boolean",
+    "termination_clause": "string",
+    "subrogation_waiver": "boolean",
+    "financial_reporting_flag": "boolean",
+    "subordinated_intercompany_debt_flag": "boolean",
+    "events_of_default": [["Event of Default under Credit Agreement", "breach_by_guarantor", "false_representation"]]
+  },
+  "legal_terms": {
+    "governing_law": "verbatim-string"
+  },
+  "linked_documents": ["verbatim-string"],
+  "escalations": [
+    {
+      "type": ["recourse_cap", "no_subrogation_waiver"],
+      "message": "string",
+      "route_to": "verbatim-string"
+    }
+  ]
+}

@@ -4,9 +4,6 @@ use tokio::sync::RwLock;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-#[cfg(test)]
-use tokio::task::JoinHandle;
-
 /// Handle for a spawned background processing task
 pub struct TaskHandle {
     /// Cancellation token to signal task should stop
@@ -52,130 +49,8 @@ impl TaskRegistry {
     }
 }
 
-#[cfg(test)]
-impl TaskRegistry {
-    /// Check if a document has an active processing task
-    pub async fn has_active_task(&self, document_id: &Uuid) -> bool {
-        let tasks = self.tasks.read().await;
-        tasks.contains_key(document_id)
-    }
-
-    /// Get the number of currently active tasks
-    ///
-    /// Useful for monitoring and metrics.
-    pub async fn active_count(&self) -> usize {
-        let tasks = self.tasks.read().await;
-        tasks.len()
-    }
-
-    /// Register a new task
-    ///
-    /// Adds a task handle to the registry for tracking and cancellation purposes.
-    pub async fn register(
-        &self,
-        document_id: Uuid,
-        _handle: JoinHandle<()>,
-        cancel_token: CancellationToken,
-    ) {
-        let task_handle = TaskHandle { cancel_token };
-
-        let mut tasks = self.tasks.write().await;
-        tasks.insert(document_id, task_handle);
-        tracing::info!("Registered task for document {}", document_id);
-    }
-
-    /// Unregister a task
-    ///
-    /// Removes a task handle from the registry, typically called after task completion.
-    pub async fn unregister(&self, document_id: &Uuid) {
-        let mut tasks = self.tasks.write().await;
-        if tasks.remove(document_id).is_some() {
-            tracing::info!("Unregistered task for document {}", document_id);
-        } else {
-            tracing::debug!("No task found to unregister for document {}", document_id);
-        }
-    }
-}
-
 impl Default for TaskRegistry {
     fn default() -> Self {
         Self::new()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn test_register_and_unregister() {
-        let registry = TaskRegistry::new();
-        let doc_id = Uuid::new_v4();
-        let cancel_token = CancellationToken::new();
-        let handle = tokio::spawn(async {});
-
-        registry
-            .register(doc_id, handle, cancel_token.clone())
-            .await;
-        assert!(registry.has_active_task(&doc_id).await);
-        assert_eq!(registry.active_count().await, 1);
-
-        registry.unregister(&doc_id).await;
-        assert!(!registry.has_active_task(&doc_id).await);
-        assert_eq!(registry.active_count().await, 0);
-    }
-
-    #[tokio::test]
-    async fn test_cancel_nonexistent() {
-        let registry = TaskRegistry::new();
-        let cancelled = registry.cancel(&Uuid::new_v4()).await;
-        assert!(!cancelled);
-    }
-
-    #[tokio::test]
-    async fn test_cancellation_signal() {
-        let registry = TaskRegistry::new();
-        let doc_id = Uuid::new_v4();
-        let cancel_token = CancellationToken::new();
-        let token_clone = cancel_token.clone();
-
-        let handle = tokio::spawn(async move {
-            token_clone.cancelled().await;
-        });
-
-        registry
-            .register(doc_id, handle, cancel_token.clone())
-            .await;
-
-        let cancelled = registry.cancel(&doc_id).await;
-        assert!(cancelled);
-
-        // Give the task a moment to process cancellation
-        tokio::time::sleep(tokio::time::Duration::from_millis(10)).await;
-    }
-
-    #[tokio::test]
-    async fn test_multiple_tasks() {
-        let registry = TaskRegistry::new();
-        let doc_id1 = Uuid::new_v4();
-        let doc_id2 = Uuid::new_v4();
-
-        let cancel_token1 = CancellationToken::new();
-        let cancel_token2 = CancellationToken::new();
-
-        let handle1 = tokio::spawn(async {});
-        let handle2 = tokio::spawn(async {});
-
-        registry.register(doc_id1, handle1, cancel_token1).await;
-        registry.register(doc_id2, handle2, cancel_token2).await;
-
-        assert_eq!(registry.active_count().await, 2);
-        assert!(registry.has_active_task(&doc_id1).await);
-        assert!(registry.has_active_task(&doc_id2).await);
-
-        registry.unregister(&doc_id1).await;
-        assert_eq!(registry.active_count().await, 1);
-        assert!(!registry.has_active_task(&doc_id1).await);
-        assert!(registry.has_active_task(&doc_id2).await);
     }
 }

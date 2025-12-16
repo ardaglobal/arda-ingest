@@ -9,8 +9,8 @@ use tracing::info;
 use crate::{
     error::AppError,
     models::{
+        collateral::{CollateralQuery, CollateralQueryResponse},
         collateral_item::{CollateralItemQuery, CollateralItemQueryResponse},
-        collateral_query::{CollateralQuery, CollateralQueryResponse},
     },
     state::AppState,
 };

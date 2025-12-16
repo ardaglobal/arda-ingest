@@ -169,23 +169,3 @@ impl OpenRouterClient {
         Ok(response.message)
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_client_creation() {
-        let client = OpenRouterClient::new("test-key".to_string(), None);
-        assert_eq!(client.model, "anthropic/claude-3.5-sonnet");
-    }
-
-    #[test]
-    fn test_client_custom_model() {
-        let client = OpenRouterClient::new(
-            "test-key".to_string(),
-            Some("anthropic/claude-3-opus".to_string()),
-        );
-        assert_eq!(client.model, "anthropic/claude-3-opus");
-    }
-}

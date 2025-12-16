@@ -1,0 +1,29 @@
+{
+  "borrower": "string",
+  "lender": "string",
+  "originator": "string",
+  "subsidiary": "string",
+  "acceptance_date": "string",
+  "facility_amount": "number",
+  "interest_rate": {
+    "standard": ["SOFR", "LIBOR", "Prime Rate"],
+    "percentage": "number"
+  },
+  "maturity_date": "date-time",
+  "closing_date": "date-time",
+  "covenants": [
+    {
+      "type": ["leverage_ratio", "interest_coverage", "other"],
+      "details": "string"
+    }
+  ],
+  "events_of_default": ["string"],
+  "governing_law": ["string"],
+  "amendment_mechanics": "string",
+  "linked_documents": ["Security Agreement", "Fee Letter", "Guaranty Document", "Legal Opinion", "Legal"],
+  "escalations": {
+    "type": ["covenant_tightness", "leverage_ratio_threshold"],
+    "message": "string",
+    "routing": ["credit_risk", "legal", "other"]
+  }
+}

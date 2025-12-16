@@ -1,5 +1,7 @@
 use std::env;
 
+use crate::models::document::DocumentType;
+
 #[derive(Debug, Clone)]
 pub struct Config {
     pub server: ServerConfig,
@@ -41,7 +43,100 @@ pub struct CloudflareAIGatewayConfig {
 pub struct NuExtractConfig {
     pub api_key: String,
     pub base_url: String,
-    pub project_id: String,
+    pub project_ids: DocumentTypeProjectIds,
+}
+
+#[derive(Debug, Clone)]
+pub struct DocumentTypeProjectIds {
+    pub credit_agreement: Option<String>,
+    pub collateral: Option<String>, // Separate collateral extraction project
+    pub covenants: Option<String>,  // Separate covenant extraction project
+    pub fee_letter: Option<String>,
+    pub security_agreement: Option<String>,
+    pub guaranty: Option<String>,
+    pub assignment: Option<String>,
+    pub participation: Option<String>,
+    pub legal_opinion: Option<String>,
+    pub generic: Option<String>, // Optional fallback (no longer required)
+}
+
+impl DocumentTypeProjectIds {
+    /// Get all project IDs for Credit Agreement extraction (3 projects in parallel)
+    pub fn get_credit_agreement_projects(&self) -> Vec<&str> {
+        let mut projects = Vec::new();
+
+        // Main credit agreement extraction
+        if let Some(ref ca_id) = self.credit_agreement {
+            projects.push(ca_id.as_str());
+        }
+
+        // Collateral extraction
+        if let Some(ref coll_id) = self.collateral {
+            projects.push(coll_id.as_str());
+        }
+
+        // Covenant extraction
+        if let Some(ref cov_id) = self.covenants {
+            projects.push(cov_id.as_str());
+        }
+
+        // Ensure at least one project is configured
+        if projects.is_empty() {
+            panic!(
+                "No Credit Agreement project IDs configured. Set at least one of: \
+                CREDIT_AGREEMENT_PROJECT_ID, COLLATERAL_PROJECT_ID, COVENANTS_PROJECT_ID"
+            );
+        }
+
+        projects
+    }
+}
+
+impl DocumentTypeProjectIds {
+    /// Get the project ID for a given document type
+    /// Panics if the project ID is not configured for the document type
+    pub fn get_project_id(&self, doc_type: DocumentType) -> &str {
+        match doc_type {
+            DocumentType::CreditAgreement => self
+                .credit_agreement
+                .as_deref()
+                .expect("CREDIT_AGREEMENT_PROJECT_ID must be set for credit agreement extraction"),
+            DocumentType::FeeLetter => self
+                .fee_letter
+                .as_deref()
+                .or(self.generic.as_deref())
+                .expect("FEE_LETTER_PROJECT_ID or generic project must be set"),
+            DocumentType::SecurityAgreement => self
+                .security_agreement
+                .as_deref()
+                .or(self.generic.as_deref())
+                .expect("SECURITY_AGREEMENT_PROJECT_ID or generic project must be set"),
+            DocumentType::Guaranty => self
+                .guaranty
+                .as_deref()
+                .or(self.generic.as_deref())
+                .expect("GUARANTY_PROJECT_ID or generic project must be set"),
+            DocumentType::Assignment => self
+                .assignment
+                .as_deref()
+                .or(self.generic.as_deref())
+                .expect("ASSIGNMENT_PROJECT_ID or generic project must be set"),
+            DocumentType::Participation => self
+                .participation
+                .as_deref()
+                .or(self.generic.as_deref())
+                .expect("PARTICIPATION_PROJECT_ID or generic project must be set"),
+            DocumentType::LegalOpinion => self
+                .legal_opinion
+                .as_deref()
+                .or(self.generic.as_deref())
+                .expect("LEGAL_OPINION_PROJECT_ID or generic project must be set"),
+            DocumentType::Generic => self
+                .generic
+                .as_deref()
+                .expect("Generic project ID must be set for generic document type"),
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -123,8 +218,27 @@ impl Config {
                 api_key: env::var("NUEXTRACT_API_KEY").expect("NUEXTRACT_API_KEY must be set"),
                 base_url: env::var("NUEXTRACT_BASE_URL")
                     .unwrap_or_else(|_| "https://nuextract.ai/api".to_string()),
-                project_id: env::var("NUEXTRACT_PROJECT_ID")
-                    .expect("NUEXTRACT_PROJECT_ID must be set"),
+                project_ids: DocumentTypeProjectIds {
+                    // Generic project is now optional (no longer required)
+                    generic: env::var("NUEXTRACT_PROJECT_ID_GENERIC")
+                        .or_else(|_| env::var("NUEXTRACT_PROJECT_ID"))
+                        .ok(),
+
+                    // Credit Agreement extraction projects (3 separate projects)
+                    credit_agreement: env::var("CREDIT_AGREEMENT_PROJECT_ID")
+                        .or_else(|_| env::var("NUEXTRACT_PROJECT_ID_CREDIT_AGREEMENT"))
+                        .ok(),
+                    collateral: env::var("COLLATERAL_PROJECT_ID").ok(),
+                    covenants: env::var("COVENANTS_PROJECT_ID").ok(),
+
+                    // Other document types
+                    fee_letter: env::var("NUEXTRACT_PROJECT_ID_FEE_LETTER").ok(),
+                    security_agreement: env::var("NUEXTRACT_PROJECT_ID_SECURITY_AGREEMENT").ok(),
+                    guaranty: env::var("NUEXTRACT_PROJECT_ID_GUARANTY").ok(),
+                    assignment: env::var("NUEXTRACT_PROJECT_ID_ASSIGNMENT").ok(),
+                    participation: env::var("NUEXTRACT_PROJECT_ID_PARTICIPATION").ok(),
+                    legal_opinion: env::var("NUEXTRACT_PROJECT_ID_LEGAL_OPINION").ok(),
+                },
             },
             openrouter: OpenRouterConfig {
                 api_key: env::var("OPENROUTER_API_KEY").expect("OPENROUTER_API_KEY must be set"),
