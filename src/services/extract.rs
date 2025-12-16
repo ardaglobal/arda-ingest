@@ -3,6 +3,7 @@ use crate::{
     error::AppError,
     models::extraction::{ExtractionMetadata, ExtractionResult},
 };
+use futures::future::join_all;
 use reqwest::{Client, StatusCode};
 use serde::Deserialize;
 use serde_json::Value;
@@ -245,9 +246,10 @@ impl ExtractClient {
         }
     }
 
-    /// Extract structured information from multiple text sections in batch
+    /// Extract structured information from multiple text sections in parallel
     ///
-    /// Processes each section independently and returns results.
+    /// Processes all sections concurrently using async parallelism.
+    /// The semaphore still controls the maximum number of concurrent API requests.
     /// Continues processing even if some sections fail.
     ///
     /// # Arguments
@@ -262,29 +264,48 @@ impl ExtractClient {
         project_id: &str,
     ) -> Result<Vec<ExtractionResult>, AppError> {
         info!(
-            "Batch extracting from {} sections using project: {}",
+            "Parallel batch extracting from {} sections using project: {}",
             sections.len(),
             project_id
         );
 
-        let mut results = Vec::new();
+        // Create futures for all sections (will execute in parallel)
+        let futures: Vec<_> = sections
+            .iter()
+            .enumerate()
+            .map(|(i, section)| {
+                let client = self.clone();
+                let section = section.clone();
+                let project_id = project_id.to_string();
+                let section_num = i + 1;
+                let total_sections = sections.len();
 
-        for (i, section) in sections.iter().enumerate() {
-            debug!("Processing section {}/{}", i + 1, sections.len());
-
-            match self.extract(section, project_id).await {
-                Ok(result) => {
-                    info!("✓ Section {}/{} extracted successfully", i + 1, sections.len());
-                    results.push(result);
+                async move {
+                    debug!("Starting extraction for section {}/{}", section_num, total_sections);
+                    match client.extract(&section, &project_id).await {
+                        Ok(result) => {
+                            info!("✓ Section {}/{} extracted successfully", section_num, total_sections);
+                            Ok(result)
+                        }
+                        Err(e) => {
+                            warn!("✗ Failed to extract section {}/{}: {}", section_num, total_sections, e);
+                            Err(e)
+                        }
+                    }
                 }
-                Err(e) => {
-                    warn!("✗ Failed to extract section {}/{}: {}", i + 1, sections.len(), e);
-                    // Continue with other sections even if one fails
-                }
-            }
-        }
+            })
+            .collect();
 
-        if results.is_empty() {
+        // Execute all futures in parallel (semaphore in extract() limits concurrency)
+        let results = join_all(futures).await;
+
+        // Filter successful results
+        let successful: Vec<ExtractionResult> = results
+            .into_iter()
+            .filter_map(|r| r.ok())
+            .collect();
+
+        if successful.is_empty() {
             error!("All extraction attempts failed for {} sections", sections.len());
             return Err(AppError::ExternalApiError(
                 "All extraction attempts failed".to_string(),
@@ -292,11 +313,11 @@ impl ExtractClient {
         }
 
         info!(
-            "Batch extraction completed: {}/{} sections successful",
-            results.len(),
+            "Parallel batch extraction completed: {}/{} sections successful",
+            successful.len(),
             sections.len()
         );
 
-        Ok(results)
+        Ok(successful)
     }
 }

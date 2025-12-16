@@ -90,24 +90,25 @@ impl ExtractionTransformer {
         document_hash: Option<String>,
     ) -> Result<TaxonomyDocument, AppError> {
         debug!("Transforming credit agreement extraction to API request");
+        debug!("Extraction JSON keys: {:?}", extraction.as_object().map(|o| o.keys().collect::<Vec<_>>()));
 
-        // Extract from credit_agreement object
-        let credit_agreement = extraction
-            .get("credit_agreement")
-            .ok_or_else(|| AppError::ValidationError("Missing credit_agreement field in extraction".to_string()))?;
+        // Handle both nested (credit_agreement object) and top-level field structures
+        let credit_data = extraction.get("credit_agreement").unwrap_or(extraction);
+        debug!("Using credit data from: {}", if extraction.get("credit_agreement").is_some() { "nested credit_agreement" } else { "top-level" });
 
         // Extract required fields with fallbacks
-        let borrower = Self::get_string(credit_agreement, "borrower")
+        let borrower = Self::get_string(credit_data, "borrower")
             .unwrap_or_else(|| "Unknown Borrower".to_string());
+        debug!("Extracted borrower: {}", borrower);
 
-        let lender = Self::get_string(credit_agreement, "lender")
-            .or_else(|| Self::get_string(credit_agreement, "originator"))
+        let lender = Self::get_string(credit_data, "lender")
+            .or_else(|| Self::get_string(credit_data, "originator"))
             .unwrap_or_else(|| "Unknown Lender".to_string());
 
         // Parse facility amount
-        let facility_amount = if let Some(amount) = Self::get_number(credit_agreement, "facility_amount") {
+        let facility_amount = if let Some(amount) = Self::get_number(credit_data, "facility_amount") {
             amount
-        } else if let Some(amount_str) = Self::get_string(credit_agreement, "facility_amount") {
+        } else if let Some(amount_str) = Self::get_string(credit_data, "facility_amount") {
             Self::parse_currency(&amount_str)
         } else {
             0.0
@@ -116,17 +117,19 @@ impl ExtractionTransformer {
         // Get current date as fallback
         let current_date = chrono::Utc::now().format("%Y-%m-%d").to_string();
 
-        let maturity_date = Self::get_string(credit_agreement, "maturity_date")
+        let maturity_date = Self::get_string(credit_data, "maturity_date")
             .unwrap_or_else(|| current_date.clone());
 
-        let effective_date = Self::get_string(credit_agreement, "effective_date")
+        let effective_date = Self::get_string(credit_data, "effective_date")
+            .or_else(|| Self::get_string(credit_data, "acceptance_date")) // Also try acceptance_date
+            .or_else(|| Self::get_string(credit_data, "closing_date"))
             .unwrap_or_else(|| current_date.clone());
 
         // Extract governing law
-        let governing_law = Self::get_string(credit_agreement, "governing_law")
+        let governing_law = Self::get_string(credit_data, "governing_law")
             .or_else(|| {
                 // Try array format
-                credit_agreement.get("governing_law")
+                credit_data.get("governing_law")
                     .and_then(|v| v.as_array())
                     .and_then(|arr| arr.first())
                     .and_then(|v| v.as_str())
@@ -139,7 +142,7 @@ impl ExtractionTransformer {
             });
 
         // Extract interest rate
-        let (reference_rate, margin_bps) = if let Some(interest_rate) = credit_agreement.get("interest_rate") {
+        let (reference_rate, margin_bps) = if let Some(interest_rate) = credit_data.get("interest_rate") {
             let standard = Self::get_string(interest_rate, "standard")
                 .unwrap_or_else(|| "SOFR".to_string());
             let percentage = Self::get_number(interest_rate, "percentage")
@@ -151,11 +154,11 @@ impl ExtractionTransformer {
         };
 
         // Extract facility type (default to Term Loan)
-        let facility_type = Self::get_string(credit_agreement, "facility_type")
+        let facility_type = Self::get_string(credit_data, "facility_type")
             .unwrap_or_else(|| "Term Loan".to_string());
 
-        // Check for covenants (from credit_agreement.covenants array)
-        let has_covenants = credit_agreement
+        // Check for covenants
+        let has_covenants = credit_data
             .get("covenants")
             .and_then(|v| v.as_array())
             .map(|arr| !arr.is_empty())

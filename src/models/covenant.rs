@@ -10,6 +10,29 @@ where
     Ok(opt.unwrap_or_default())
 }
 
+/// Custom deserializer for covenant_type that handles case-insensitive matching
+/// The alias="type" attribute handles the field name mapping, this handles case-insensitive values
+fn deserialize_covenant_type<'de, D>(deserializer: D) -> Result<CovenantType, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    // Deserialize as a string first
+    let type_str: String = String::deserialize(deserializer)?;
+
+    // Case-insensitive matching
+    match type_str.to_lowercase().as_str() {
+        "financial" => Ok(CovenantType::Financial),
+        "reporting" => Ok(CovenantType::Reporting),
+        "affirmative" => Ok(CovenantType::Affirmative),
+        "negative" => Ok(CovenantType::Negative),
+        "operational" => Ok(CovenantType::Operational),
+        "consent" => Ok(CovenantType::Consent),
+        "performance" => Ok(CovenantType::Performance),
+        "other" | "" => Ok(CovenantType::Other), // Default to Other for unknown types or empty
+        _ => Ok(CovenantType::Other),            // Default to Other for unknown types
+    }
+}
+
 /// Covenant type enumeration covering all 6 main categories plus Performance
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Hash, Default)]
 #[serde(rename_all = "PascalCase")]
@@ -40,7 +63,13 @@ pub enum CovenantType {
 pub struct Covenant {
     /// The type of covenant (Financial, Reporting, etc.)
     /// Defaults to Other if missing from extraction
-    #[serde(default)]
+    /// Supports both "covenant_type" and "type" field names from extraction
+    /// Handles case-insensitive matching (e.g., "other" -> Other)
+    #[serde(
+        default,
+        alias = "type",
+        deserialize_with = "deserialize_covenant_type"
+    )]
     pub covenant_type: CovenantType,
 
     /// Specific subtype within the covenant category
@@ -49,7 +78,12 @@ pub struct Covenant {
     pub subtype: String,
 
     /// Definition or description of the covenant
-    #[serde(default, deserialize_with = "deserialize_null_default")]
+    /// Supports both "definition" and "details" field names from extraction
+    #[serde(
+        default,
+        deserialize_with = "deserialize_null_default",
+        alias = "details"
+    )]
     pub definition: String,
 
     /// Testing frequency for the covenant
@@ -58,6 +92,7 @@ pub struct Covenant {
 
     /// Type-specific requirements as a flexible JSON object
     /// Structure varies by covenant type
+    #[serde(default)]
     pub requirements: Option<Value>,
 
     /// Actions triggered when covenant is breached
@@ -286,7 +321,7 @@ mod tests {
             subtype: "Leverage Ratio".to_string(),
             definition: "Total Debt / EBITDA must remain below 4.0x".to_string(),
             test_frequency: Some("Quarterly".to_string()),
-              requirements: Some(json!({
+            requirements: Some(json!({
                 "max_leverage": 4.0,
                 "calculation_method": "total_debt / ebitda"
             })),

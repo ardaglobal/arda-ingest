@@ -115,4 +115,7 @@ pub struct DocumentStatusResponse {
 
     /// Total processing time in seconds (from upload to current state)
     pub total_processing_time_seconds: Option<f64>,
+
+    /// Merged extraction results (single comprehensive result combining all document sections)
+    pub extraction_results: Option<Vec<crate::models::extraction::ExtractionResult>>,
 }

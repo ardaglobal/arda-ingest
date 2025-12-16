@@ -3,6 +3,7 @@ use crate::{
     error::AppError,
     models::{
         document::DocumentType,
+        extraction::ExtractionResult,
         loan_tape::{BulkCreateLoanTapeRequest, LoanTapeEntry, LoanTapeEntryData},
         pipeline::PipelineStatus,
     },
@@ -18,6 +19,8 @@ use crate::{
     },
     utils::truncate_safe,
 };
+use futures::future::join_all;
+use serde_json::Value;
 use std::{str::FromStr, time::Duration};
 use tracing::{debug, error, info, warn};
 use uuid::Uuid;
@@ -874,19 +877,48 @@ impl PipelineOrchestrator {
             );
         }
 
-        // Step 4: Get project ID for the classified document type
-        let project_id = self.nuextract_config.project_ids.get_project_id(classification.document_type);
+        // Step 4: Parallel extraction based on document type
+        let extraction_results = match classification.document_type {
+            DocumentType::CreditAgreement => {
+                // Credit agreements need 3 extractions: main, collateral, and covenants
+                let projects = self.nuextract_config.project_ids.get_credit_agreement_projects();
 
-        info!(
-            "Extracting with NuExtract project: {} (type: {:?})",
-            project_id, classification.document_type
-        );
+                info!(
+                    "Credit Agreement detected - extracting with {} projects in parallel: {:?}",
+                    projects.len(), projects
+                );
 
-        // Extract directly using the simplified API
-        let extraction_results = self
-            .extract_client
-            .extract_batch(&sections, project_id)
-            .await?;
+                // Extract from all projects in parallel
+                let start = std::time::Instant::now();
+                let project_results = self
+                    .extract_multi_project(&sections, &projects)
+                    .await?;
+
+                info!("Multi-project extraction completed in {:?}", start.elapsed());
+
+                // Merge results from both projects
+                Self::merge_multi_project_results(project_results)
+            }
+            _ => {
+                // Other document types use single project
+                let project_id = self.nuextract_config.project_ids.get_project_id(classification.document_type);
+
+                info!(
+                    "Extracting with NuExtract project: {} (type: {:?})",
+                    project_id, classification.document_type
+                );
+
+                // Extract using single project
+                let start = std::time::Instant::now();
+                let results = self
+                    .extract_client
+                    .extract_batch(&sections, project_id)
+                    .await?;
+
+                info!("Extraction completed in {:?}", start.elapsed());
+                results
+            }
+        };
 
         info!(
             "Extraction completed for document {}: {} sections processed",
@@ -894,7 +926,22 @@ impl PipelineOrchestrator {
             extraction_results.len()
         );
 
-        // Step 4: Infer document type from extraction results
+        // Step 4.5: Merge all section results into one comprehensive result
+        let merged_extraction = Self::merge_section_results(extraction_results.clone());
+        info!(
+            "Merged {} sections into single comprehensive extraction",
+            extraction_results.len()
+        );
+
+        // Log the merged result for debugging
+        if let Ok(merged_json) = serde_json::to_string_pretty(&merged_extraction.extraction) {
+            info!("📊 MERGED EXTRACTION RESULT:");
+            info!("{}", "=".repeat(80));
+            info!("{}", merged_json);
+            info!("{}", "=".repeat(80));
+        }
+
+        // Step 5: Infer document type from extraction results
         let inferred_doc_type = Self::infer_document_type(&extraction_results);
         info!(
             "Inferred document type from extraction: {:?}",
@@ -918,14 +965,14 @@ impl PipelineOrchestrator {
         }
         info!("{}", "=".repeat(80));
 
-        // Step 5: Store extraction results in SurrealDB (but don't fail if DB update fails)
+        // Step 6: Store merged extraction result in SurrealDB
         info!(
-            "Storing extraction results in SurrealDB for document {}",
+            "Storing merged extraction result in SurrealDB for document {}",
             document_id
         );
         if let Err(e) = self
             .document_db
-            .store_extraction_results(document_id, extraction_results.clone())
+            .store_extraction_results(document_id, vec![merged_extraction.clone()])
             .await
         {
             warn!(
@@ -942,7 +989,7 @@ impl PipelineOrchestrator {
         );
         let doc_id_for_background_task = *document_id;
         let document_db_for_background_task = self.document_db.clone();
-        let extraction_results_for_background_task = extraction_results.clone();
+        let extraction_results_for_background_task = vec![merged_extraction.clone()];
 
         tokio::spawn(async move {
             info!(
@@ -2231,6 +2278,282 @@ impl PipelineOrchestrator {
         info!("Re-extraction complete (covenant and collateral storage running in background)");
 
         Ok(extraction_results.len())
+    }
+
+    /// Extract from multiple NuExtract projects in parallel
+    ///
+    /// This is useful for Credit Agreements which need both main extraction
+    /// and collateral/covenant extraction from different projects.
+    ///
+    /// # Arguments
+    /// * `sections` - Document sections to extract from
+    /// * `project_ids` - NuExtract project IDs to call (processed in parallel)
+    ///
+    /// # Returns
+    /// Vector of extraction results, one Vec per project (parallel results)
+    async fn extract_multi_project(
+        &self,
+        sections: &[String],
+        project_ids: &[&str],
+    ) -> Result<Vec<Vec<ExtractionResult>>, AppError> {
+        info!(
+            "Multi-project parallel extraction: {} projects × {} sections",
+            project_ids.len(),
+            sections.len()
+        );
+
+        // Create futures for each project (all projects run in parallel)
+        let project_futures: Vec<_> = project_ids
+            .iter()
+            .enumerate()
+            .map(|(proj_idx, project_id)| {
+                let client = self.extract_client.clone();
+                let sections = sections.to_vec();
+                let project_id = project_id.to_string();
+
+                async move {
+                    info!(
+                        "Starting extraction for project {} ({}/{}) with {} sections",
+                        project_id,
+                        proj_idx + 1,
+                        project_ids.len(),
+                        sections.len()
+                    );
+
+                    let result = client.extract_batch(&sections, &project_id).await;
+
+                    if let Ok(ref results) = result {
+                        info!(
+                            "✓ Project {} extraction complete: {}/{} sections successful",
+                            project_id,
+                            results.len(),
+                            sections.len()
+                        );
+                    } else if let Err(ref e) = result {
+                        warn!("✗ Project {} extraction failed: {}", project_id, e);
+                    }
+
+                    result
+                }
+            })
+            .collect();
+
+        // Execute all project extractions in parallel
+        let results = join_all(project_futures).await;
+
+        // Collect successful results
+        let successful: Vec<Vec<ExtractionResult>> = results
+            .into_iter()
+            .filter_map(|r| r.ok())
+            .collect();
+
+        if successful.is_empty() {
+            error!(
+                "All multi-project extractions failed for {} projects",
+                project_ids.len()
+            );
+            return Err(AppError::ExternalApiError(
+                "All multi-project extractions failed".to_string(),
+            ));
+        }
+
+        info!(
+            "Multi-project extraction completed: {}/{} projects successful",
+            successful.len(),
+            project_ids.len()
+        );
+
+        Ok(successful)
+    }
+
+    /// Merge results from multiple NuExtract projects into unified extraction results
+    ///
+    /// When extracting from multiple projects (e.g., credit_agreement + collateral),
+    /// this merges the JSON from each project into a single extraction result per section.
+    ///
+    /// # Arguments
+    /// * `project_results` - Results grouped by project (outer Vec = projects, inner Vec = sections)
+    ///
+    /// # Returns
+    /// Merged results (one per section with combined data from all projects)
+    fn merge_multi_project_results(
+        project_results: Vec<Vec<ExtractionResult>>,
+    ) -> Vec<ExtractionResult> {
+        if project_results.is_empty() {
+            return Vec::new();
+        }
+
+        let section_count = project_results[0].len();
+        info!(
+            "Merging {} sections from {} projects",
+            section_count,
+            project_results.len()
+        );
+
+        let mut merged = Vec::new();
+
+        for section_idx in 0..section_count {
+            // Collect all project results for this section
+            let section_results: Vec<&ExtractionResult> = project_results
+                .iter()
+                .filter_map(|project| project.get(section_idx))
+                .collect();
+
+            if section_results.is_empty() {
+                warn!("No results for section {} - skipping", section_idx);
+                continue;
+            }
+
+            // Merge JSON from all projects into single object
+            let mut merged_json = serde_json::Map::new();
+
+            for (proj_idx, result) in section_results.iter().enumerate() {
+                if let Some(obj) = result.extraction.as_object() {
+                    debug!(
+                        "Merging {} keys from project {} for section {}",
+                        obj.len(),
+                        proj_idx,
+                        section_idx
+                    );
+
+                    for (key, value) in obj {
+                        // If key already exists, prefer first project (main extraction)
+                        if merged_json.contains_key(key) {
+                            debug!("Key '{}' already exists, keeping first project's value", key);
+                        } else {
+                            merged_json.insert(key.clone(), value.clone());
+                        }
+                    }
+                }
+            }
+
+            // Use first project's metadata and source text as primary
+            merged.push(ExtractionResult {
+                extraction: Value::Object(merged_json),
+                source_text: section_results[0].source_text.clone(),
+                metadata: section_results[0].metadata.clone(),
+            });
+        }
+
+        info!(
+            "Merge complete: {} sections with combined data from {} projects",
+            merged.len(),
+            project_results.len()
+        );
+
+        merged
+    }
+
+    /// Merge extraction results from multiple document sections into one comprehensive result
+    ///
+    /// Different sections of a document may contain different information:
+    /// - Section 1 might have borrower name
+    /// - Section 2 might have lender and facility amount
+    /// - Section 3 might have covenants
+    ///
+    /// This function intelligently merges all sections to create a complete picture.
+    fn merge_section_results(section_results: Vec<ExtractionResult>) -> ExtractionResult {
+        if section_results.is_empty() {
+            return ExtractionResult {
+                extraction: Value::Object(serde_json::Map::new()),
+                source_text: String::new(),
+                metadata: crate::models::extraction::ExtractionMetadata {
+                    model_version: None,
+                    processing_time_ms: None,
+                    confidence: None,
+                    warnings: Vec::new(),
+                },
+            };
+        }
+
+        if section_results.len() == 1 {
+            return section_results.into_iter().next().unwrap();
+        }
+
+        info!("Merging {} sections into comprehensive extraction", section_results.len());
+
+        let mut merged_json = serde_json::Map::new();
+
+        // Merge each section's JSON
+        for (idx, result) in section_results.iter().enumerate() {
+            debug!("Merging section {} of {}", idx + 1, section_results.len());
+
+            if let Some(obj) = result.extraction.as_object() {
+                for (key, value) in obj {
+                    match merged_json.get(key) {
+                        None => {
+                            // Key doesn't exist yet - add it
+                            merged_json.insert(key.clone(), value.clone());
+                        }
+                        Some(existing) => {
+                            // Key exists - merge intelligently based on type
+                            let merged_value = Self::merge_json_values(existing, value, key);
+                            merged_json.insert(key.clone(), merged_value);
+                        }
+                    }
+                }
+            }
+        }
+
+        // Combine all source texts
+        let combined_source = section_results
+            .iter()
+            .map(|r| r.source_text.as_str())
+            .collect::<Vec<_>>()
+            .join("\n\n---\n\n");
+
+        ExtractionResult {
+            extraction: Value::Object(merged_json),
+            source_text: combined_source,
+            metadata: section_results[0].metadata.clone(),
+        }
+    }
+
+    /// Intelligently merge two JSON values based on their types
+    fn merge_json_values(existing: &Value, new: &Value, key: &str) -> Value {
+        match (existing, new) {
+            // Both are arrays - concatenate and deduplicate
+            (Value::Array(existing_arr), Value::Array(new_arr)) => {
+                let mut combined: Vec<Value> = existing_arr.clone();
+                for item in new_arr {
+                    // For arrays like covenants, don't deduplicate - keep all
+                    combined.push(item.clone());
+                }
+                Value::Array(combined)
+            }
+            // Both are objects - recursively merge
+            (Value::Object(existing_obj), Value::Object(new_obj)) => {
+                let mut merged = existing_obj.clone();
+                for (k, v) in new_obj {
+                    match merged.get(k) {
+                        None => {
+                            merged.insert(k.clone(), v.clone());
+                        }
+                        Some(existing_v) => {
+                            let merged_v = Self::merge_json_values(existing_v, v, k);
+                            merged.insert(k.clone(), merged_v);
+                        }
+                    }
+                }
+                Value::Object(merged)
+            }
+            // Prefer non-null values
+            (Value::Null, new_val) => new_val.clone(),
+            (existing_val, Value::Null) => existing_val.clone(),
+            // For primitives, prefer non-empty strings and first non-null value
+            (Value::String(existing_str), Value::String(new_str)) => {
+                if existing_str.is_empty() || existing_str == "null" {
+                    Value::String(new_str.clone())
+                } else {
+                    Value::String(existing_str.clone())
+                }
+            }
+            // Otherwise keep existing value (first wins)
+            (existing_val, _) => {
+                debug!("Key '{}': keeping existing value (first non-null wins)", key);
+                existing_val.clone()
+            }
+        }
     }
 }
 

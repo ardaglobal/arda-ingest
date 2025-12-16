@@ -45,6 +45,7 @@ export interface DocumentResponse {
   deal_extraction?: DealExtraction; // Deal extraction data for credit agreements
   deal_extraction_error?: string | null; // Error message if deal extraction failed
   total_processing_time_seconds?: number; // Total time from upload to current state
+  extraction_results?: ExtractionResult[]; // Merged extraction results from NuExtract (combines all pages into complete JSON)
 }
 
 export interface OcrMetadata {
@@ -116,7 +117,7 @@ export interface ExtractionMetadata {
 }
 
 export interface ExtractionResult {
-  extraction: Extraction;
+  extraction: Record<string, any>; // Raw JSON from NuExtract (document-type-specific)
   source_text: string;
   metadata: ExtractionMetadata;
 }

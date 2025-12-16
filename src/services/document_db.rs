@@ -1565,12 +1565,14 @@ impl DocumentDbService {
 
             // Get covenants array from extraction JSON (could be in credit_agreement or top-level)
             let empty_vec = Vec::new();
-            let covenants = extraction_result.extraction
+            let covenants = extraction_result
+                .extraction
                 .get("credit_agreement")
                 .and_then(|ca| ca.get("covenants"))
                 .and_then(|v| v.as_array())
                 .or_else(|| {
-                    extraction_result.extraction
+                    extraction_result
+                        .extraction
                         .get("covenants")
                         .and_then(|v| v.as_array())
                 })
@@ -1583,10 +1585,95 @@ impl DocumentDbService {
 
             // Process covenants from extraction
             for (covenant_idx, covenant_value) in covenants.iter().enumerate() {
+                // #region agent log
+                let log_data = serde_json::json!({
+                    "sessionId": "debug-session",
+                    "runId": "run1",
+                    "hypothesisId": "A",
+                    "location": "document_db.rs:1587",
+                    "message": "Before covenant deserialization",
+                    "data": {
+                        "covenant_idx": covenant_idx,
+                        "covenant_json_keys": covenant_value.as_object().map(|o| o.keys().collect::<Vec<_>>()),
+                        "covenant_json_preview": serde_json::to_string(covenant_value).unwrap_or_default().chars().take(200).collect::<String>()
+                    },
+                    "timestamp": chrono::Utc::now().timestamp_millis()
+                });
+                if let Ok(log_str) = serde_json::to_string(&log_data) {
+                    if let Ok(mut file) = std::fs::OpenOptions::new()
+                        .create(true)
+                        .append(true)
+                        .open("/Users/horizon/Desktop/work/arda-ingest/.cursor/debug.log")
+                    {
+                        use std::io::Write;
+                        let _ = writeln!(file, "{}", log_str);
+                    }
+                }
+                // #endregion
+
                 // Parse covenant from JSON
-                let covenant: crate::models::covenant::Covenant = match serde_json::from_value(covenant_value.clone()) {
-                    Ok(c) => c,
+                use crate::models::covenant::Covenant;
+                let covenant: Covenant = match serde_json::from_value::<Covenant>(
+                    covenant_value.clone(),
+                ) {
+                    Ok(c) => {
+                        // #region agent log
+                        let log_data = serde_json::json!({
+                            "sessionId": "debug-session",
+                            "runId": "run1",
+                            "hypothesisId": "A",
+                            "location": "document_db.rs:1590",
+                            "message": "Covenant deserialization SUCCESS",
+                            "data": {
+                                "covenant_idx": covenant_idx,
+                                "covenant_type": format!("{:?}", c.covenant_type),
+                                "subtype": c.subtype.clone(),
+                                "definition_length": c.definition.len(),
+                                "has_requirements": c.requirements.is_some()
+                            },
+                            "timestamp": chrono::Utc::now().timestamp_millis()
+                        });
+                        if let Ok(log_str) = serde_json::to_string(&log_data) {
+                            if let Ok(mut file) = std::fs::OpenOptions::new()
+                                .create(true)
+                                .append(true)
+                                .open("/Users/horizon/Desktop/work/arda-ingest/.cursor/debug.log")
+                            {
+                                use std::io::Write;
+                                let _ = writeln!(file, "{}", log_str);
+                            }
+                        }
+                        // #endregion
+                        c
+                    }
                     Err(e) => {
+                        // #region agent log
+                        let log_data = serde_json::json!({
+                            "sessionId": "debug-session",
+                            "runId": "run1",
+                            "hypothesisId": "A",
+                            "location": "document_db.rs:1590",
+                            "message": "Covenant deserialization FAILED",
+                            "data": {
+                                "covenant_idx": covenant_idx,
+                                "error": e.to_string(),
+                                "covenant_json": serde_json::to_string(covenant_value).unwrap_or_default(),
+                                "expected_fields": ["definition", "covenant_type", "subtype"],
+                                "actual_fields": covenant_value.as_object().map(|o| o.keys().collect::<Vec<_>>())
+                            },
+                            "timestamp": chrono::Utc::now().timestamp_millis()
+                        });
+                        if let Ok(log_str) = serde_json::to_string(&log_data) {
+                            if let Ok(mut file) = std::fs::OpenOptions::new()
+                                .create(true)
+                                .append(true)
+                                .open("/Users/horizon/Desktop/work/arda-ingest/.cursor/debug.log")
+                            {
+                                use std::io::Write;
+                                let _ = writeln!(file, "{}", log_str);
+                            }
+                        }
+                        // #endregion
                         warn!("Failed to parse covenant {}: {}", covenant_idx, e);
                         continue;
                     }
@@ -1599,6 +1686,34 @@ impl DocumentDbService {
                     covenant.subtype,
                     covenant.definition.len()
                 );
+
+                // #region agent log
+                let log_data = serde_json::json!({
+                    "sessionId": "debug-session",
+                    "runId": "run1",
+                    "hypothesisId": "B",
+                    "location": "document_db.rs:1607",
+                    "message": "Checking covenant required fields",
+                    "data": {
+                        "covenant_idx": covenant_idx,
+                        "subtype_empty": covenant.subtype.trim().is_empty(),
+                        "definition_empty": covenant.definition.trim().is_empty(),
+                        "subtype": covenant.subtype.clone(),
+                        "definition_preview": covenant.definition.chars().take(100).collect::<String>()
+                    },
+                    "timestamp": chrono::Utc::now().timestamp_millis()
+                });
+                if let Ok(log_str) = serde_json::to_string(&log_data) {
+                    if let Ok(mut file) = std::fs::OpenOptions::new()
+                        .create(true)
+                        .append(true)
+                        .open("/Users/horizon/Desktop/work/arda-ingest/.cursor/debug.log")
+                    {
+                        use std::io::Write;
+                        let _ = writeln!(file, "{}", log_str);
+                    }
+                }
+                // #endregion
 
                 // Skip covenants with empty required fields
                 if covenant.subtype.trim().is_empty() || covenant.definition.trim().is_empty() {
@@ -1628,6 +1743,41 @@ impl DocumentDbService {
                     continue;
                 }
 
+                // #region agent log
+                let log_data = serde_json::json!({
+                    "sessionId": "debug-session",
+                    "runId": "run1",
+                    "hypothesisId": "C",
+                    "location": "document_db.rs:1635",
+                    "message": "Converting covenant_type enum",
+                    "data": {
+                        "covenant_idx": covenant_idx,
+                        "covenant_type_enum": format!("{:?}", covenant.covenant_type),
+                        "requirements_present": covenant.requirements.is_some(),
+                        "requirements_type": covenant.requirements.as_ref().map(|r| {
+                            if r.is_object() { "object" }
+                            else if r.is_array() { "array" }
+                            else if r.is_string() { "string" }
+                            else if r.is_number() { "number" }
+                            else if r.is_boolean() { "boolean" }
+                            else if r.is_null() { "null" }
+                            else { "unknown" }
+                        })
+                    },
+                    "timestamp": chrono::Utc::now().timestamp_millis()
+                });
+                if let Ok(log_str) = serde_json::to_string(&log_data) {
+                    if let Ok(mut file) = std::fs::OpenOptions::new()
+                        .create(true)
+                        .append(true)
+                        .open("/Users/horizon/Desktop/work/arda-ingest/.cursor/debug.log")
+                    {
+                        use std::io::Write;
+                        let _ = writeln!(file, "{}", log_str);
+                    }
+                }
+                // #endregion
+
                 // Convert covenant_type enum to string for fuzzy matching
                 let covenant_type_str = match &covenant.covenant_type {
                     CovenantType::Financial => "Financial",
@@ -1638,6 +1788,30 @@ impl DocumentDbService {
                     CovenantType::Consent => "Consent",
                     CovenantType::Performance => "Performance",
                     CovenantType::Other => {
+                        // #region agent log
+                        let log_data = serde_json::json!({
+                            "sessionId": "debug-session",
+                            "runId": "run1",
+                            "hypothesisId": "C",
+                            "location": "document_db.rs:1643",
+                            "message": "Skipping covenant with Other type",
+                            "data": {
+                                "covenant_idx": covenant_idx,
+                                "subtype": covenant.subtype.clone()
+                            },
+                            "timestamp": chrono::Utc::now().timestamp_millis()
+                        });
+                        if let Ok(log_str) = serde_json::to_string(&log_data) {
+                            if let Ok(mut file) = std::fs::OpenOptions::new()
+                                .create(true)
+                                .append(true)
+                                .open("/Users/horizon/Desktop/work/arda-ingest/.cursor/debug.log")
+                            {
+                                use std::io::Write;
+                                let _ = writeln!(file, "{}", log_str);
+                            }
+                        }
+                        // #endregion
                         debug!(
                             "  Skipping covenant {} with unknown/Other type (likely a definition): subtype='{}'",
                             covenant_idx, covenant.subtype
@@ -1652,6 +1826,38 @@ impl DocumentDbService {
                 let match_result =
                     CovenantMatcher::match_subtype(&covenant.subtype, covenant_type_str);
 
+                // #region agent log
+                let requirements_str = covenant
+                    .requirements
+                    .as_ref()
+                    .map(|r| serde_json::to_string(r).unwrap_or_else(|_| "{}".to_string()))
+                    .unwrap_or_else(|| "{}".to_string());
+                let log_data = serde_json::json!({
+                    "sessionId": "debug-session",
+                    "runId": "run1",
+                    "hypothesisId": "D",
+                    "location": "document_db.rs:1659",
+                    "message": "Creating covenant record",
+                    "data": {
+                        "covenant_idx": covenant_idx,
+                        "requirements_serialized": requirements_str.clone(),
+                        "requirements_length": requirements_str.len(),
+                        "requirements_is_empty": requirements_str == "{}" || requirements_str.is_empty()
+                    },
+                    "timestamp": chrono::Utc::now().timestamp_millis()
+                });
+                if let Ok(log_str) = serde_json::to_string(&log_data) {
+                    if let Ok(mut file) = std::fs::OpenOptions::new()
+                        .create(true)
+                        .append(true)
+                        .open("/Users/horizon/Desktop/work/arda-ingest/.cursor/debug.log")
+                    {
+                        use std::io::Write;
+                        let _ = writeln!(file, "{}", log_str);
+                    }
+                }
+                // #endregion
+
                 // Create covenant record
                 let record = serde_json::json!({
                     "document_id": document_id.to_string(),
@@ -1660,7 +1866,7 @@ impl DocumentDbService {
                     "subtype": covenant.subtype,
                     "definition": covenant.definition,
                     "test_frequency": covenant.test_frequency,
-                    "requirements": covenant.requirements.as_ref().map(|r| serde_json::to_string(r).unwrap_or_else(|_| "{}".to_string())).unwrap_or_else(|| "{}".to_string()),
+                    "requirements": requirements_str,
                     "actions_on_breach": covenant.actions_on_breach,
                     "section_reference": covenant.section_reference,
                     "matched_subtype": match_result.matched_subtype,
@@ -1686,7 +1892,8 @@ impl DocumentDbService {
             // (both from credit_agreement.covenants and top-level covenants)
             // This section is kept for backwards compatibility but will typically be empty
             let additional_covenants: &Vec<serde_json::Value> = &Vec::new();
-            if false { // Disabled - already processed above
+            if false {
+                // Disabled - already processed above
                 debug!(
                     "  Additional_fields.covenants length: {}",
                     additional_covenants.len()
@@ -2373,7 +2580,8 @@ impl DocumentDbService {
                 "🔍 Checking extraction result {} for collateral_package. extraction keys: {:?}",
                 result_idx,
                 if extraction_result.extraction.is_object() {
-                    extraction_result.extraction
+                    extraction_result
+                        .extraction
                         .as_object()
                         .map(|obj| obj.keys().collect::<Vec<_>>())
                         .unwrap_or_default()
@@ -2382,10 +2590,7 @@ impl DocumentDbService {
                 }
             );
 
-            if let Some(collateral_value) = extraction_result
-                .extraction
-                .get("collateral_package")
-            {
+            if let Some(collateral_value) = extraction_result.extraction.get("collateral_package") {
                 info!(
                     "✅ Found collateral_package in extraction result {} for document {}",
                     result_idx, document_id
@@ -2868,9 +3073,8 @@ impl DocumentDbService {
 
         // Extract credit agreement packages from additional_fields.credit_agreement
         for (result_idx, extraction_result) in extraction_results.iter().enumerate() {
-            if let Some(credit_agreement_value) = extraction_result
-                .extraction
-                .get("credit_agreement")
+            if let Some(credit_agreement_value) =
+                extraction_result.extraction.get("credit_agreement")
             {
                 info!(
                     "Found credit_agreement in extraction result {} for document {}",
