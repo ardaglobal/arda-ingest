@@ -376,12 +376,12 @@ Return the mappings in JSON format matching the schema."#,
         // Call Modal NuExtract
         debug!("Calling Modal NuExtract for field mapping");
         // Use generic project for field mapping
-        let project_id = self.nuextract_config.project_ids.get_project_id(DocumentType::Generic);
+        let project_id = self
+            .nuextract_config
+            .project_ids
+            .get_project_id(DocumentType::Generic);
         // Call simplified extract API (schema is pre-configured in NuExtract project)
-        let extraction_result = self
-            .extract_service
-            .extract(&prompt, project_id)
-            .await?;
+        let extraction_result = self.extract_service.extract(&prompt, project_id).await?;
 
         // Parse the results from extraction JSON
         if let Some(field_mappings) = extraction_result

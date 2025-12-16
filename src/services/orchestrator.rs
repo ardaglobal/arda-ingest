@@ -13,7 +13,9 @@ use crate::{
         document_db::DocumentDbService,
         embedding::EmbeddingClient,
         extract::ExtractClient,
-        loan_tape_processing::{DealTapeParser, DealTapeValidator, FormatDetector, LoanTapeTransformer},
+        loan_tape_processing::{
+            DealTapeParser, DealTapeValidator, FormatDetector, LoanTapeTransformer,
+        },
         ocr::OcrClient,
         text_preprocessor::TextPreprocessor,
     },
@@ -827,7 +829,10 @@ impl PipelineOrchestrator {
         info!("Processing extraction for document {}", document_id);
 
         // Get document to extract filename for classification
-        let document = self.document_db.get_document(document_id).await?
+        let document = self
+            .document_db
+            .get_document(document_id)
+            .await?
             .ok_or_else(|| AppError::NotFound(format!("Document {} not found", document_id)))?;
         let filename = document.filename.clone();
 
@@ -881,27 +886,35 @@ impl PipelineOrchestrator {
         let extraction_results = match classification.document_type {
             DocumentType::CreditAgreement => {
                 // Credit agreements need 3 extractions: main, collateral, and covenants
-                let projects = self.nuextract_config.project_ids.get_credit_agreement_projects();
+                let projects = self
+                    .nuextract_config
+                    .project_ids
+                    .get_credit_agreement_projects();
 
                 info!(
                     "Credit Agreement detected - extracting with {} projects in parallel: {:?}",
-                    projects.len(), projects
+                    projects.len(),
+                    projects
                 );
 
                 // Extract from all projects in parallel
                 let start = std::time::Instant::now();
-                let project_results = self
-                    .extract_multi_project(&sections, &projects)
-                    .await?;
+                let project_results = self.extract_multi_project(&sections, &projects).await?;
 
-                info!("Multi-project extraction completed in {:?}", start.elapsed());
+                info!(
+                    "Multi-project extraction completed in {:?}",
+                    start.elapsed()
+                );
 
                 // Merge results from both projects
                 Self::merge_multi_project_results(project_results)
             }
             _ => {
                 // Other document types use single project
-                let project_id = self.nuextract_config.project_ids.get_project_id(classification.document_type);
+                let project_id = self
+                    .nuextract_config
+                    .project_ids
+                    .get_project_id(classification.document_type);
 
                 info!(
                     "Extracting with NuExtract project: {} (type: {:?})",
@@ -1378,9 +1391,7 @@ impl PipelineOrchestrator {
         // Count document type occurrences across all sections
         for result in extraction_results {
             // Check for doc_type in extraction JSON
-            if let Some(doc_type_str) = result.extraction.get("doc_type")
-                .and_then(|v| v.as_str())
-            {
+            if let Some(doc_type_str) = result.extraction.get("doc_type").and_then(|v| v.as_str()) {
                 if !doc_type_str.is_empty() {
                     *type_counts.entry(doc_type_str.to_string()).or_insert(0) += 1;
                 }
@@ -1570,7 +1581,10 @@ impl PipelineOrchestrator {
         );
 
         // Get document to extract filename for classification
-        let document = self.document_db.get_document(document_id).await?
+        let document = self
+            .document_db
+            .get_document(document_id)
+            .await?
             .ok_or_else(|| AppError::NotFound(format!("Document {} not found", document_id)))?;
         let filename = document.filename.clone();
 
@@ -1582,7 +1596,10 @@ impl PipelineOrchestrator {
         let classification = self.document_classifier.classify(&filename, ocr_preview);
 
         // Get project ID for the classified type
-        let project_id = self.nuextract_config.project_ids.get_project_id(classification.document_type);
+        let project_id = self
+            .nuextract_config
+            .project_ids
+            .get_project_id(classification.document_type);
 
         info!(
             "Deal extraction using project: {} for document type: {:?}",
@@ -1827,7 +1844,9 @@ impl PipelineOrchestrator {
         if deal_extraction.borrower_name.is_none() {
             for result in &taxonomy_results {
                 // Try top-level borrower first (new format)
-                if let Some(borrower) = result.extraction.get("borrower")
+                if let Some(borrower) = result
+                    .extraction
+                    .get("borrower")
                     .and_then(|v| v.as_str())
                     .map(|s| s.to_string())
                     .filter(|s| !s.is_empty() && s != "Unknown Borrower")
@@ -1840,7 +1859,8 @@ impl PipelineOrchestrator {
 
                 // Fall back to credit_agreement.borrower (legacy format)
                 if let Some(credit_agreement) = result.extraction.get("credit_agreement") {
-                    if let Some(borrower) = credit_agreement.get("borrower")
+                    if let Some(borrower) = credit_agreement
+                        .get("borrower")
                         .and_then(|v| v.as_str())
                         .map(|s| s.to_string())
                         .filter(|s| !s.is_empty() && s != "Unknown Borrower")
@@ -1941,7 +1961,9 @@ impl PipelineOrchestrator {
             for (role_pattern, confidence) in &originator_roles {
                 for result in &taxonomy_results {
                     // Try top-level lender first (new format)
-                    if let Some(lender) = result.extraction.get("lender")
+                    if let Some(lender) = result
+                        .extraction
+                        .get("lender")
                         .and_then(|v| v.as_str())
                         .map(|s| s.to_string())
                         .filter(|s| !s.is_empty() && s != "Unknown Lender")
@@ -1951,7 +1973,8 @@ impl PipelineOrchestrator {
 
                     // Fall back to credit_agreement.lender (legacy format)
                     if let Some(credit_agreement) = result.extraction.get("credit_agreement") {
-                        if let Some(lender) = credit_agreement.get("lender")
+                        if let Some(lender) = credit_agreement
+                            .get("lender")
                             .and_then(|v| v.as_str())
                             .map(|s| s.to_string())
                             .filter(|s| !s.is_empty() && s != "Unknown Lender")
@@ -2012,7 +2035,10 @@ impl PipelineOrchestrator {
 
                     if !amount_str.is_empty() {
                         deal_extraction.principal_amount = Some(amount_str);
-                        info!("Mapped principal amount from facility_amount: {}", deal_extraction.principal_amount.as_ref().unwrap());
+                        info!(
+                            "Mapped principal amount from facility_amount: {}",
+                            deal_extraction.principal_amount.as_ref().unwrap()
+                        );
                         break;
                     }
                 }
@@ -2032,7 +2058,10 @@ impl PipelineOrchestrator {
 
                         if !amount_str.is_empty() {
                             deal_extraction.principal_amount = Some(amount_str);
-                            info!("Mapped principal amount from credit_agreement.facility_amount: {}", deal_extraction.principal_amount.as_ref().unwrap());
+                            info!(
+                                "Mapped principal amount from credit_agreement.facility_amount: {}",
+                                deal_extraction.principal_amount.as_ref().unwrap()
+                            );
                             break;
                         }
                     }
@@ -2222,7 +2251,9 @@ impl PipelineOrchestrator {
         } else {
             // Classify from filename and OCR preview
             let ocr_preview = truncate_safe(&preprocessed_text, 2000);
-            let classification = self.document_classifier.classify(&document.filename, ocr_preview);
+            let classification = self
+                .document_classifier
+                .classify(&document.filename, ocr_preview);
             info!(
                 "Classified as {:?} (confidence: {:?})",
                 classification.document_type, classification.confidence
@@ -2232,7 +2263,10 @@ impl PipelineOrchestrator {
 
         // Get project ID for document type
         let project_id = self.nuextract_config.project_ids.get_project_id(doc_type);
-        info!("Using project: {} for document type: {:?}", project_id, doc_type);
+        info!(
+            "Using project: {} for document type: {:?}",
+            project_id, doc_type
+        );
 
         // Split into sections
         let sections = self
@@ -2262,7 +2296,10 @@ impl PipelineOrchestrator {
             info!("No collateral found with Generic project, retrying with SecurityAgreement project for better collateral extraction");
 
             // Get project ID for SecurityAgreement
-            let security_project_id = self.nuextract_config.project_ids.get_project_id(DocumentType::SecurityAgreement);
+            let security_project_id = self
+                .nuextract_config
+                .project_ids
+                .get_project_id(DocumentType::SecurityAgreement);
 
             // Retry with SecurityAgreement project specifically for collateral
             let security_results = self
@@ -2416,10 +2453,8 @@ impl PipelineOrchestrator {
         let results = join_all(project_futures).await;
 
         // Collect successful results
-        let successful: Vec<Vec<ExtractionResult>> = results
-            .into_iter()
-            .filter_map(|r| r.ok())
-            .collect();
+        let successful: Vec<Vec<ExtractionResult>> =
+            results.into_iter().filter_map(|r| r.ok()).collect();
 
         if successful.is_empty() {
             error!(
@@ -2493,7 +2528,10 @@ impl PipelineOrchestrator {
                     for (key, value) in obj {
                         // If key already exists, prefer first project (main extraction)
                         if merged_json.contains_key(key) {
-                            debug!("Key '{}' already exists, keeping first project's value", key);
+                            debug!(
+                                "Key '{}' already exists, keeping first project's value",
+                                key
+                            );
                         } else {
                             merged_json.insert(key.clone(), value.clone());
                         }
@@ -2544,7 +2582,10 @@ impl PipelineOrchestrator {
             return section_results.into_iter().next().unwrap();
         }
 
-        info!("Merging {} sections into comprehensive extraction", section_results.len());
+        info!(
+            "Merging {} sections into comprehensive extraction",
+            section_results.len()
+        );
 
         let mut merged_json = serde_json::Map::new();
 
@@ -2624,10 +2665,12 @@ impl PipelineOrchestrator {
             }
             // Otherwise keep existing value (first wins)
             (existing_val, _) => {
-                debug!("Key '{}': keeping existing value (first non-null wins)", key);
+                debug!(
+                    "Key '{}': keeping existing value (first non-null wins)",
+                    key
+                );
                 existing_val.clone()
             }
         }
     }
 }
-

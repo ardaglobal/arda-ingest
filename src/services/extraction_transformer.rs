@@ -62,12 +62,17 @@ impl ExtractionTransformer {
 
     /// Helper to extract string from JSON
     fn get_string(value: &Value, key: &str) -> Option<String> {
-        value.get(key).and_then(|v| v.as_str()).map(|s| s.to_string())
+        value
+            .get(key)
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string())
     }
 
     /// Helper to extract number from JSON
     fn get_number(value: &Value, key: &str) -> Option<f64> {
-        value.get(key).and_then(|v| v.as_f64().or_else(|| v.as_i64().map(|i| i as f64)))
+        value
+            .get(key)
+            .and_then(|v| v.as_f64().or_else(|| v.as_i64().map(|i| i as f64)))
     }
 
     /// Helper to parse currency string to f64
@@ -90,11 +95,21 @@ impl ExtractionTransformer {
         document_hash: Option<String>,
     ) -> Result<TaxonomyDocument, AppError> {
         debug!("Transforming credit agreement extraction to API request");
-        debug!("Extraction JSON keys: {:?}", extraction.as_object().map(|o| o.keys().collect::<Vec<_>>()));
+        debug!(
+            "Extraction JSON keys: {:?}",
+            extraction.as_object().map(|o| o.keys().collect::<Vec<_>>())
+        );
 
         // Handle both nested (credit_agreement object) and top-level field structures
         let credit_data = extraction.get("credit_agreement").unwrap_or(extraction);
-        debug!("Using credit data from: {}", if extraction.get("credit_agreement").is_some() { "nested credit_agreement" } else { "top-level" });
+        debug!(
+            "Using credit data from: {}",
+            if extraction.get("credit_agreement").is_some() {
+                "nested credit_agreement"
+            } else {
+                "top-level"
+            }
+        );
 
         // Extract required fields with fallbacks
         let borrower = Self::get_string(credit_data, "borrower")
@@ -106,7 +121,8 @@ impl ExtractionTransformer {
             .unwrap_or_else(|| "Unknown Lender".to_string());
 
         // Parse facility amount
-        let facility_amount = if let Some(amount) = Self::get_number(credit_data, "facility_amount") {
+        let facility_amount = if let Some(amount) = Self::get_number(credit_data, "facility_amount")
+        {
             amount
         } else if let Some(amount_str) = Self::get_string(credit_data, "facility_amount") {
             Self::parse_currency(&amount_str)
@@ -117,8 +133,8 @@ impl ExtractionTransformer {
         // Get current date as fallback
         let current_date = chrono::Utc::now().format("%Y-%m-%d").to_string();
 
-        let maturity_date = Self::get_string(credit_data, "maturity_date")
-            .unwrap_or_else(|| current_date.clone());
+        let maturity_date =
+            Self::get_string(credit_data, "maturity_date").unwrap_or_else(|| current_date.clone());
 
         let effective_date = Self::get_string(credit_data, "effective_date")
             .or_else(|| Self::get_string(credit_data, "acceptance_date")) // Also try acceptance_date
@@ -129,7 +145,8 @@ impl ExtractionTransformer {
         let governing_law = Self::get_string(credit_data, "governing_law")
             .or_else(|| {
                 // Try array format
-                credit_data.get("governing_law")
+                credit_data
+                    .get("governing_law")
                     .and_then(|v| v.as_array())
                     .and_then(|arr| arr.first())
                     .and_then(|v| v.as_str())
@@ -142,16 +159,16 @@ impl ExtractionTransformer {
             });
 
         // Extract interest rate
-        let (reference_rate, margin_bps) = if let Some(interest_rate) = credit_data.get("interest_rate") {
-            let standard = Self::get_string(interest_rate, "standard")
-                .unwrap_or_else(|| "SOFR".to_string());
-            let percentage = Self::get_number(interest_rate, "percentage")
-                .unwrap_or(0.0);
-            let margin_bps = (percentage * 100.0) as i32; // Convert to basis points
-            (standard, margin_bps)
-        } else {
-            ("SOFR".to_string(), 0)
-        };
+        let (reference_rate, margin_bps) =
+            if let Some(interest_rate) = credit_data.get("interest_rate") {
+                let standard = Self::get_string(interest_rate, "standard")
+                    .unwrap_or_else(|| "SOFR".to_string());
+                let percentage = Self::get_number(interest_rate, "percentage").unwrap_or(0.0);
+                let margin_bps = (percentage * 100.0) as i32; // Convert to basis points
+                (standard, margin_bps)
+            } else {
+                ("SOFR".to_string(), 0)
+            };
 
         // Extract facility type (default to Term Loan)
         let facility_type = Self::get_string(credit_data, "facility_type")
@@ -219,8 +236,7 @@ impl ExtractionTransformer {
         let collateral_package = extraction.get("collateral_package");
 
         let grantor = if let Some(pkg) = collateral_package {
-            Self::get_string(pkg, "grantor_name")
-                .unwrap_or_else(|| "Unknown Grantor".to_string())
+            Self::get_string(pkg, "grantor_name").unwrap_or_else(|| "Unknown Grantor".to_string())
         } else {
             "Unknown Grantor".to_string()
         };
@@ -251,7 +267,8 @@ impl ExtractionTransformer {
             doc_hash: document_hash.unwrap_or_else(|| "unknown".to_string()),
             grantor,
             secured_party,
-            collateral_scope_summary: "See additional_fields for full collateral details".to_string(),
+            collateral_scope_summary: "See additional_fields for full collateral details"
+                .to_string(),
             perfection_methods: vec!["UCC Filing".to_string()],
             governing_law,
             effective_date,
@@ -272,11 +289,11 @@ impl ExtractionTransformer {
         let guarantor_name = Self::get_string(extraction, "guarantor_legal_name")
             .unwrap_or_else(|| "Unknown Guarantor".to_string());
 
-        let coverage_scope = Self::get_string(extraction, "coverage_scope")
-            .unwrap_or_else(|| "Full".to_string());
+        let coverage_scope =
+            Self::get_string(extraction, "coverage_scope").unwrap_or_else(|| "Full".to_string());
 
-        let governing_law = Self::get_string(extraction, "governing_law")
-            .unwrap_or_else(|| "New York".to_string());
+        let governing_law =
+            Self::get_string(extraction, "governing_law").unwrap_or_else(|| "New York".to_string());
 
         let effective_date = Self::get_string(extraction, "effective_date")
             .unwrap_or_else(|| chrono::Utc::now().format("%Y-%m-%d").to_string());
@@ -286,7 +303,8 @@ impl ExtractionTransformer {
             doc_hash: document_hash.unwrap_or_else(|| "unknown".to_string()),
             guarantor_name,
             beneficiary: "See additional_fields".to_string(),
-            guarantee_type: Self::get_string(extraction, "recourse_type").unwrap_or_else(|| "Full Recourse".to_string()),
+            guarantee_type: Self::get_string(extraction, "recourse_type")
+                .unwrap_or_else(|| "Full Recourse".to_string()),
             coverage_scope,
             effective_date,
             governing_law,
@@ -311,7 +329,9 @@ impl ExtractionTransformer {
             additional_fields: Some(extraction.clone()),
         };
 
-        Ok(TaxonomyDocument::AssignmentAssumptionAgreement(assignment_doc))
+        Ok(TaxonomyDocument::AssignmentAssumptionAgreement(
+            assignment_doc,
+        ))
     }
 
     /// Transform to Participation API request

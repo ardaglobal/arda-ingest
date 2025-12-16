@@ -10,9 +10,7 @@ use tracing::{error, info, warn};
 use uuid::Uuid;
 
 use crate::{
-    error::AppError,
-    models::field_mapping::*,
-    services::loan_tape_processing::DealTapeParser,
+    error::AppError, models::field_mapping::*, services::loan_tape_processing::DealTapeParser,
     state::AppState,
 };
 

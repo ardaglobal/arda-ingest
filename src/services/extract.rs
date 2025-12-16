@@ -281,14 +281,23 @@ impl ExtractClient {
                 let total_sections = sections.len();
 
                 async move {
-                    debug!("Starting extraction for section {}/{}", section_num, total_sections);
+                    debug!(
+                        "Starting extraction for section {}/{}",
+                        section_num, total_sections
+                    );
                     match client.extract(&section, &project_id).await {
                         Ok(result) => {
-                            info!("✓ Section {}/{} extracted successfully", section_num, total_sections);
+                            info!(
+                                "✓ Section {}/{} extracted successfully",
+                                section_num, total_sections
+                            );
                             Ok(result)
                         }
                         Err(e) => {
-                            warn!("✗ Failed to extract section {}/{}: {}", section_num, total_sections, e);
+                            warn!(
+                                "✗ Failed to extract section {}/{}: {}",
+                                section_num, total_sections, e
+                            );
                             Err(e)
                         }
                     }
@@ -300,13 +309,14 @@ impl ExtractClient {
         let results = join_all(futures).await;
 
         // Filter successful results
-        let successful: Vec<ExtractionResult> = results
-            .into_iter()
-            .filter_map(|r| r.ok())
-            .collect();
+        let successful: Vec<ExtractionResult> =
+            results.into_iter().filter_map(|r| r.ok()).collect();
 
         if successful.is_empty() {
-            error!("All extraction attempts failed for {} sections", sections.len());
+            error!(
+                "All extraction attempts failed for {} sections",
+                sections.len()
+            );
             return Err(AppError::ExternalApiError(
                 "All extraction attempts failed".to_string(),
             ));

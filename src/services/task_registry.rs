@@ -102,4 +102,3 @@ impl Default for TaskRegistry {
         Self::new()
     }
 }
-

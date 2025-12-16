@@ -12,7 +12,6 @@ use tracing::{debug, info, warn};
 // ENTITY MATCHING
 // ============================================================================
 
-
 /// Result of entity name normalization
 #[derive(Debug, Clone)]
 pub struct EntityMatch {
@@ -133,11 +132,9 @@ impl CollateralEntityMatcher {
     }
 }
 
-
 // ============================================================================
 // COVENANT MATCHING
 // ============================================================================
-
 
 /// Predefined covenant subtypes from covenant_categories_and_examples.md
 /// Grouped by covenant type for validation and context
@@ -344,11 +341,9 @@ impl CovenantMatcher {
     }
 }
 
-
 // ============================================================================
 // COLLATERAL ITEM EXTRACTION
 // ============================================================================
-
 
 /// Service for extracting individual collateral items from collateral packages
 ///

@@ -165,7 +165,8 @@ fn test_no_title_direct_name() {
 
 #[test]
 fn test_grantor_designation() {
-    let result = CollateralEntityMatcher::match_entity("Dunkin' Donuts, Inc., a Borrower", "grantor");
+    let result =
+        CollateralEntityMatcher::match_entity("Dunkin' Donuts, Inc., a Borrower", "grantor");
     assert_eq!(result.normalized_name, "dunkin' donuts, inc.");
     assert_eq!(result.confidence, 0.95);
 }

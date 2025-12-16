@@ -1,5 +1,5 @@
-use serde_json::{json, Value};
 use arda_ingest::models::covenant::{Covenant, CovenantType};
+use serde_json::{json, Value};
 
 // Test parsing covenant with requirements
 fn test_covenant_with_requirements() {
@@ -14,7 +14,10 @@ fn test_covenant_with_requirements() {
     });
 
     let covenant: Covenant = serde_json::from_value(covenant_json).unwrap();
-    println!("✅ Covenant with requirements parsed successfully: {:?}", covenant.requirements);
+    println!(
+        "✅ Covenant with requirements parsed successfully: {:?}",
+        covenant.requirements
+    );
 }
 
 // Test parsing covenant without requirements
@@ -29,7 +32,10 @@ fn test_covenant_without_requirements() {
     });
 
     let covenant: Covenant = serde_json::from_value(covenant_json).unwrap();
-    println!("✅ Covenant without requirements parsed successfully: {:?}", covenant.requirements);
+    println!(
+        "✅ Covenant without requirements parsed successfully: {:?}",
+        covenant.requirements
+    );
 }
 
 fn main() {

@@ -49,15 +49,15 @@ pub struct NuExtractConfig {
 #[derive(Debug, Clone)]
 pub struct DocumentTypeProjectIds {
     pub credit_agreement: Option<String>,
-    pub collateral: Option<String>,     // Separate collateral extraction project
-    pub covenants: Option<String>,      // Separate covenant extraction project
+    pub collateral: Option<String>, // Separate collateral extraction project
+    pub covenants: Option<String>,  // Separate covenant extraction project
     pub fee_letter: Option<String>,
     pub security_agreement: Option<String>,
     pub guaranty: Option<String>,
     pub assignment: Option<String>,
     pub participation: Option<String>,
     pub legal_opinion: Option<String>,
-    pub generic: Option<String>,        // Optional fallback (no longer required)
+    pub generic: Option<String>, // Optional fallback (no longer required)
 }
 
 impl DocumentTypeProjectIds {
@@ -97,44 +97,44 @@ impl DocumentTypeProjectIds {
     /// Panics if the project ID is not configured for the document type
     pub fn get_project_id(&self, doc_type: DocumentType) -> &str {
         match doc_type {
-            DocumentType::CreditAgreement => {
-                self.credit_agreement.as_deref()
-                    .expect("CREDIT_AGREEMENT_PROJECT_ID must be set for credit agreement extraction")
-            }
-            DocumentType::FeeLetter => {
-                self.fee_letter.as_deref()
-                    .or(self.generic.as_deref())
-                    .expect("FEE_LETTER_PROJECT_ID or generic project must be set")
-            }
-            DocumentType::SecurityAgreement => {
-                self.security_agreement.as_deref()
-                    .or(self.generic.as_deref())
-                    .expect("SECURITY_AGREEMENT_PROJECT_ID or generic project must be set")
-            }
-            DocumentType::Guaranty => {
-                self.guaranty.as_deref()
-                    .or(self.generic.as_deref())
-                    .expect("GUARANTY_PROJECT_ID or generic project must be set")
-            }
-            DocumentType::Assignment => {
-                self.assignment.as_deref()
-                    .or(self.generic.as_deref())
-                    .expect("ASSIGNMENT_PROJECT_ID or generic project must be set")
-            }
-            DocumentType::Participation => {
-                self.participation.as_deref()
-                    .or(self.generic.as_deref())
-                    .expect("PARTICIPATION_PROJECT_ID or generic project must be set")
-            }
-            DocumentType::LegalOpinion => {
-                self.legal_opinion.as_deref()
-                    .or(self.generic.as_deref())
-                    .expect("LEGAL_OPINION_PROJECT_ID or generic project must be set")
-            }
-            DocumentType::Generic => {
-                self.generic.as_deref()
-                    .expect("Generic project ID must be set for generic document type")
-            }
+            DocumentType::CreditAgreement => self
+                .credit_agreement
+                .as_deref()
+                .expect("CREDIT_AGREEMENT_PROJECT_ID must be set for credit agreement extraction"),
+            DocumentType::FeeLetter => self
+                .fee_letter
+                .as_deref()
+                .or(self.generic.as_deref())
+                .expect("FEE_LETTER_PROJECT_ID or generic project must be set"),
+            DocumentType::SecurityAgreement => self
+                .security_agreement
+                .as_deref()
+                .or(self.generic.as_deref())
+                .expect("SECURITY_AGREEMENT_PROJECT_ID or generic project must be set"),
+            DocumentType::Guaranty => self
+                .guaranty
+                .as_deref()
+                .or(self.generic.as_deref())
+                .expect("GUARANTY_PROJECT_ID or generic project must be set"),
+            DocumentType::Assignment => self
+                .assignment
+                .as_deref()
+                .or(self.generic.as_deref())
+                .expect("ASSIGNMENT_PROJECT_ID or generic project must be set"),
+            DocumentType::Participation => self
+                .participation
+                .as_deref()
+                .or(self.generic.as_deref())
+                .expect("PARTICIPATION_PROJECT_ID or generic project must be set"),
+            DocumentType::LegalOpinion => self
+                .legal_opinion
+                .as_deref()
+                .or(self.generic.as_deref())
+                .expect("LEGAL_OPINION_PROJECT_ID or generic project must be set"),
+            DocumentType::Generic => self
+                .generic
+                .as_deref()
+                .expect("Generic project ID must be set for generic document type"),
         }
     }
 }

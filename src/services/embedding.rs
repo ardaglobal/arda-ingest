@@ -300,4 +300,3 @@ impl EmbeddingClient {
         Ok(result)
     }
 }
-

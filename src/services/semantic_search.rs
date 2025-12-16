@@ -237,4 +237,3 @@ fn cosine_similarity(a: &[f64], b: &[f64]) -> f64 {
 
     dot_product / (magnitude_a * magnitude_b)
 }
-

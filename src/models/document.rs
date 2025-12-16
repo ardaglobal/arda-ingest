@@ -38,9 +38,7 @@ impl std::str::FromStr for DocumentType {
             "guaranty" | "guarantee" => Ok(DocumentType::Guaranty),
             "assignment" => Ok(DocumentType::Assignment),
             "participation" => Ok(DocumentType::Participation),
-            "legal opinion" | "legal_opinion" | "legalopinion" => {
-                Ok(DocumentType::LegalOpinion)
-            }
+            "legal opinion" | "legal_opinion" | "legalopinion" => Ok(DocumentType::LegalOpinion),
             "generic" => Ok(DocumentType::Generic),
             _ => Err(format!("Unknown document type: {}", s)),
         }

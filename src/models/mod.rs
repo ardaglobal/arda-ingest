@@ -1,8 +1,8 @@
 pub mod collateral;
 pub mod collateral_item;
-pub mod credit_agreement;
 pub mod correlation;
 pub mod covenant;
+pub mod credit_agreement;
 pub mod deal_extraction;
 pub mod document;
 pub mod embedding;
