@@ -227,11 +227,13 @@ mod deal_extraction_tests {
     /// Test that deal with only confidence scores is considered empty
     #[test]
     fn test_confidence_only_is_empty() {
-        let mut deal = DealExtractionResult::default();
-        deal.originator_confidence = ConfidenceLevel::Medium;
-        deal.borrower_confidence = ConfidenceLevel::Medium;
-        deal.investor_confidence = ConfidenceLevel::Medium;
-        deal.extraction_warnings = vec![];
+        let deal = DealExtractionResult {
+            originator_confidence: ConfidenceLevel::Medium,
+            borrower_confidence: ConfidenceLevel::Medium,
+            investor_confidence: ConfidenceLevel::Medium,
+            extraction_warnings: vec![],
+            ..Default::default()
+        };
 
         assert!(
             deal.is_empty(),
@@ -242,12 +244,16 @@ mod deal_extraction_tests {
     /// Test merging deals - first non-empty value wins
     #[test]
     fn test_deal_merge() {
-        let mut deal1 = DealExtractionResult::default();
-        deal1.borrower_name = Some("Pro-Dex, Inc.".to_string());
+        let mut deal1 = DealExtractionResult {
+            borrower_name: Some("Pro-Dex, Inc.".to_string()),
+            ..Default::default()
+        };
 
-        let mut deal2 = DealExtractionResult::default();
-        deal2.borrower_name = Some("Other Corp".to_string());
-        deal2.originator_name = Some("Minnesota Bank & Trust".to_string());
+        let deal2 = DealExtractionResult {
+            borrower_name: Some("Other Corp".to_string()),
+            originator_name: Some("Minnesota Bank & Trust".to_string()),
+            ..Default::default()
+        };
 
         // Merge deal2 into deal1
         deal1.merge_with(&deal2);

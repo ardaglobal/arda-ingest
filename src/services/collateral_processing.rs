@@ -328,17 +328,6 @@ impl CovenantMatcher {
             .collect::<Vec<_>>()
             .join(" ")
     }
-
-    /// Get all subtypes for a given covenant type
-    #[cfg(test)]
-    pub fn get_subtypes_for_type(covenant_type: &str) -> Vec<String> {
-        let type_lower = covenant_type.to_lowercase();
-        COVENANT_SUBTYPES
-            .iter()
-            .filter(|(category, _)| category.to_lowercase() == type_lower)
-            .map(|(_, subtype)| subtype.to_string())
-            .collect()
-    }
 }
 
 // ============================================================================

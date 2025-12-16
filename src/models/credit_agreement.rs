@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 ///
 /// This structure matches the user-provided JSON schema exactly.
 /// Credit agreements are stored separately from covenants (which have their own detailed table).
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct CreditAgreementPackage {
     /// Document classification
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -23,7 +23,7 @@ pub struct CreditAgreementPackage {
 }
 
 /// Core credit agreement details
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct CreditAgreementDetails {
     /// Borrower legal name (optional - some agreements may not have a borrower)
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -102,35 +102,6 @@ pub struct Escalation {
     /// Team or person to route this escalation to (e.g., "Credit Risk", "Legal")
     #[serde(skip_serializing_if = "Option::is_none")]
     pub route_to: Option<String>,
-}
-
-impl Default for CreditAgreementPackage {
-    fn default() -> Self {
-        Self {
-            doc_type: None,
-            credit_agreement: CreditAgreementDetails::default(),
-            linked_documents: Vec::new(),
-            escalations: Vec::new(),
-        }
-    }
-}
-
-impl Default for CreditAgreementDetails {
-    fn default() -> Self {
-        Self {
-            borrower: None,
-            lender: None,
-            originator: None,
-            investor: None,
-            facility_amount: None,
-            interest_rate: None,
-            maturity_date: None,
-            covenants: None,
-            events_of_default: Vec::new(),
-            governing_law: None,
-            amendment_mechanics: None,
-        }
-    }
 }
 
 #[cfg(test)]

@@ -238,7 +238,7 @@ mod minnesota_extraction_tests {
             if !interest_rate.is_null()
                 && interest_rate
                     .as_object()
-                    .map_or(false, |obj| !obj.is_empty())
+                    .is_some_and(|obj| !obj.is_empty())
             {
                 deal.interest_rate = Some(interest_rate.to_string());
             }
