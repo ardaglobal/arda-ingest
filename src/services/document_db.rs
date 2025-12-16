@@ -1532,9 +1532,14 @@ impl DocumentDbService {
 
         // Early validation - check if extraction results have any covenants
         let has_any_covenants = extraction_results.iter().any(|r| {
-            !r.extraction.covenants.is_empty()
+            // Check for covenants in credit_agreement structure
+            r.extraction
+                .get("credit_agreement")
+                .and_then(|ca| ca.get("covenants"))
+                .and_then(|v| v.as_array())
+                .is_some_and(|arr| !arr.is_empty())
+                // Also check top-level covenants field
                 || r.extraction
-                    .additional_fields
                     .get("covenants")
                     .and_then(|v| v.as_array())
                     .is_some_and(|arr| !arr.is_empty())
@@ -1557,20 +1562,38 @@ impl DocumentDbService {
                 result_idx + 1,
                 extraction_results.len()
             );
-            debug!(
-                "  Main covenants array length: {}",
-                extraction_result.extraction.covenants.len()
-            );
 
-            total_covenants_found += extraction_result.extraction.covenants.len();
-            main_field_count += extraction_result.extraction.covenants.len();
+            // Get covenants array from extraction JSON (could be in credit_agreement or top-level)
+            let empty_vec = Vec::new();
+            let covenants = extraction_result.extraction
+                .get("credit_agreement")
+                .and_then(|ca| ca.get("covenants"))
+                .and_then(|v| v.as_array())
+                .or_else(|| {
+                    extraction_result.extraction
+                        .get("covenants")
+                        .and_then(|v| v.as_array())
+                })
+                .unwrap_or(&empty_vec);
 
-            // Process covenants from main extraction
-            for (covenant_idx, covenant) in
-                extraction_result.extraction.covenants.iter().enumerate()
-            {
+            debug!("  Covenants array length: {}", covenants.len());
+
+            total_covenants_found += covenants.len();
+            main_field_count += covenants.len();
+
+            // Process covenants from extraction
+            for (covenant_idx, covenant_value) in covenants.iter().enumerate() {
+                // Parse covenant from JSON
+                let covenant: crate::models::covenant::Covenant = match serde_json::from_value(covenant_value.clone()) {
+                    Ok(c) => c,
+                    Err(e) => {
+                        warn!("Failed to parse covenant {}: {}", covenant_idx, e);
+                        continue;
+                    }
+                };
+
                 debug!(
-                    "  Processing main covenant {}: type={:?}, subtype='{}', definition_length={}",
+                    "  Processing covenant {}: type={:?}, subtype='{}', definition_length={}",
                     covenant_idx,
                     covenant.covenant_type,
                     covenant.subtype,
@@ -1659,13 +1682,11 @@ impl DocumentDbService {
                 }
             }
 
-            // Also process covenants from additional_fields if present
-            if let Some(additional_covenants) = extraction_result
-                .extraction
-                .additional_fields
-                .get("covenants")
-                .and_then(|v| v.as_array())
-            {
+            // Note: With the new JSON structure, we already processed all covenants above
+            // (both from credit_agreement.covenants and top-level covenants)
+            // This section is kept for backwards compatibility but will typically be empty
+            let additional_covenants: &Vec<serde_json::Value> = &Vec::new();
+            if false { // Disabled - already processed above
                 debug!(
                     "  Additional_fields.covenants length: {}",
                     additional_covenants.len()
@@ -2347,12 +2368,12 @@ impl DocumentDbService {
         // Extract collateral packages from extraction results
         // Look in additional_fields.collateral_package
         for (result_idx, extraction_result) in extraction_results.iter().enumerate() {
-            // DEBUG: Log what's in additional_fields
+            // DEBUG: Log extraction JSON keys
             info!(
-                "🔍 Checking extraction result {} for collateral_package. additional_fields keys: {:?}",
+                "🔍 Checking extraction result {} for collateral_package. extraction keys: {:?}",
                 result_idx,
-                if extraction_result.extraction.additional_fields.is_object() {
-                    extraction_result.extraction.additional_fields
+                if extraction_result.extraction.is_object() {
+                    extraction_result.extraction
                         .as_object()
                         .map(|obj| obj.keys().collect::<Vec<_>>())
                         .unwrap_or_default()
@@ -2363,7 +2384,6 @@ impl DocumentDbService {
 
             if let Some(collateral_value) = extraction_result
                 .extraction
-                .additional_fields
                 .get("collateral_package")
             {
                 info!(
@@ -2850,7 +2870,6 @@ impl DocumentDbService {
         for (result_idx, extraction_result) in extraction_results.iter().enumerate() {
             if let Some(credit_agreement_value) = extraction_result
                 .extraction
-                .additional_fields
                 .get("credit_agreement")
             {
                 info!(

@@ -1,10 +1,7 @@
 use crate::{
     config::NuExtractConfig,
     error::AppError,
-    models::extraction::{
-        DocumentInfo, ExtractionMetadata, ExtractionResult, GeneralExtractionSchema,
-    },
-    utils::format_for_log,
+    models::extraction::{ExtractionMetadata, ExtractionResult},
 };
 use reqwest::{Client, StatusCode};
 use serde::Deserialize;
@@ -16,7 +13,8 @@ use tracing::{debug, error, info, warn};
 /// NuExtract API client for structured semantic extraction
 ///
 /// Calls the official NuExtract API at nuextract.ai to extract structured
-/// information from preprocessed text based on a provided schema.
+/// information from preprocessed text. The extraction schema is pre-configured
+/// in the NuExtract project (not sent with API requests).
 ///
 /// Uses a global semaphore to limit total concurrent requests across
 /// all documents, preventing service overload during batch processing.
@@ -34,7 +32,7 @@ pub struct ExtractClient {
 #[derive(Debug, Deserialize)]
 struct ExtractResponse {
     /// Extracted structured data matching the project schema
-    result: serde_json::Value,
+    result: Value,
 
     /// Number of input tokens
     #[serde(rename = "inputTokens")]
@@ -65,8 +63,7 @@ impl ExtractClient {
 
         info!(
             "Initialized NuExtract API client: {} (max concurrent requests: {})",
-            config.base_url,
-            max_concurrent_requests
+            config.base_url, max_concurrent_requests
         );
 
         Self {
@@ -77,74 +74,26 @@ impl ExtractClient {
         }
     }
 
-    /// Extract structured information from text using NuExtract with a JSON template
+    /// Extract structured information from text using NuExtract project
+    ///
+    /// POSTs raw text to the NuExtract API and returns the extracted JSON.
+    /// The extraction schema is pre-configured in the NuExtract project.
     ///
     /// # Arguments
     /// * `text` - Preprocessed text to extract from
-    /// * `template_value` - Extraction schema as JSON Value (for document-specific schemas)
-    /// * `project_id` - NuExtract project ID to use for extraction
+    /// * `project_id` - NuExtract project ID (determines extraction schema)
     ///
     /// # Returns
-    /// ExtractionResult with structured data matching the template
-    pub async fn extract_with_json_template(
+    /// ExtractionResult with raw JSON matching the project's schema
+    pub async fn extract(
         &self,
         text: &str,
-        template_value: &Value,
         project_id: &str,
     ) -> Result<ExtractionResult, AppError> {
         info!(
-            "Extracting structured data from text ({} characters)",
-            text.len()
-        );
-
-        info!("📋 Template structure:");
-        if let Some(obj) = template_value.as_object() {
-            info!("   Top-level keys: {:?}", obj.keys().collect::<Vec<_>>());
-
-            // If there's a collateral_package, show its structure
-            if let Some(collateral_pkg) = obj.get("collateral_package") {
-                if let Some(pkg_obj) = collateral_pkg.as_object() {
-                    info!(
-                        "   collateral_package keys: {:?}",
-                        pkg_obj.keys().collect::<Vec<_>>()
-                    );
-                }
-            }
-
-            // Check for _context field
-            if let Some(context) = obj.get("_context") {
-                if let Some(context_str) = context.as_str() {
-                    info!("   _context length: {} characters", context_str.len());
-                    info!(
-                        "   _context preview: {}",
-                        format_for_log(context_str, 100)
-                    );
-                } else {
-                    info!("   _context: NOT a string (unexpected)");
-                }
-            } else {
-                info!("   _context: NOT present");
-            }
-        }
-
-        // Use the template Value directly
-        let schema = template_value.clone();
-
-        self.perform_extraction(text, schema, project_id).await
-    }
-
-    /// Internal method to perform the actual extraction with a schema Value
-    async fn perform_extraction(
-        &self,
-        text: &str,
-        _schema: Value, // Schema is ignored - must be pre-configured in NuExtract project
-        project_id: &str,
-    ) -> Result<ExtractionResult, AppError> {
-        info!("🔄 Starting NuExtract extraction");
-        info!("   Text length: {} characters", text.len());
-        info!(
-            "   Text preview (first 200 chars): {}",
-            format_for_log(text, 200)
+            "Extracting structured data from text ({} characters) using project: {}",
+            text.len(),
+            project_id
         );
 
         debug!("Waiting for global extract request permit...");
@@ -158,9 +107,10 @@ impl ExtractClient {
         // Build NuExtract API endpoint URL
         let extract_url = format!("{}/projects/{}/extract", self.base_url, project_id);
 
-        debug!("Acquired global extract request permit, sending POST request to NuExtract API");
-        info!("   API endpoint: {}", extract_url);
-        info!("   Project ID: {}", project_id);
+        debug!(
+            "Acquired global extract request permit, sending POST request to NuExtract API: {}",
+            extract_url
+        );
 
         // Send request to NuExtract API with text/plain content type
         let response = self
@@ -186,21 +136,22 @@ impl ExtractClient {
                 if status == StatusCode::PARTIAL_CONTENT {
                     warn!("⚠️  NuExtract returned 206 Partial Content");
                     warn!("   This usually means the section was too large or couldn't be fully processed");
-                    warn!("   Extraction may be incomplete - check rawResult for details");
-                } else {
-                    debug!("Extraction request successful");
+                    warn!("   Extraction may be incomplete");
                 }
 
-                // Get raw response text first for debugging
+                // Get raw response text
                 let response_text = response.text().await.map_err(|e| {
                     error!("Failed to read response body: {}", e);
                     AppError::ExternalApiError(format!("Failed to read NuExtract response: {}", e))
                 })?;
 
-                info!("NuExtract API raw response text:");
-                info!("{}", "=".repeat(80));
-                info!("{}", response_text);
-                info!("{}", "=".repeat(80));
+                info!("NuExtract API raw response preview (first 500 chars):");
+                let preview = if response_text.len() > 500 {
+                    &response_text[..500]
+                } else {
+                    &response_text
+                };
+                info!("{}", preview);
 
                 // Parse the NuExtract API response
                 let extract_response: ExtractResponse = serde_json::from_str(&response_text)
@@ -233,79 +184,21 @@ impl ExtractClient {
                 if is_empty {
                     warn!("⚠️  NuExtract returned EMPTY result!");
                     warn!("   This likely means:");
-                    warn!("   1. NuExtract project schema doesn't match the template structure");
+                    warn!("   1. NuExtract project schema doesn't match the document content");
                     warn!("   2. Or the text doesn't contain extractable information");
-                    warn!("   3. Or NuExtract couldn't parse the template");
                     warn!(
-                        "   Output tokens: {} (should be much higher for successful extraction)",
+                        "   Output tokens: {} (should be higher for successful extraction)",
                         extract_response.output_tokens
                     );
                 }
 
-                // Log the raw extraction response for debugging
-                info!("NuExtract extracted data:");
-                info!("{}", "=".repeat(80));
+                // Log the extraction result
                 if let Ok(pretty_json) = serde_json::to_string_pretty(&extracted_json) {
-                    info!("{}", pretty_json);
-                } else {
-                    info!("{:?}", extracted_json);
-                }
-                info!("{}", "=".repeat(80));
-
-                // Parse the extraction result into our typed structure
-                // If it doesn't match GeneralExtractionSchema (e.g., document-specific schema),
-                // create a fallback with the raw JSON in additional_fields
-                let extraction: GeneralExtractionSchema = match serde_json::from_value::<
-                    GeneralExtractionSchema,
-                >(
-                    extracted_json.clone()
-                ) {
-                    Ok(schema) => {
-                        info!(
-                                "Extraction completed: {} parties, {} financial terms, {} responsibilities extracted",
-                                schema.parties.len(),
-                                schema.financial_terms.len(),
-                                schema.responsibilities.len()
-                            );
-                        schema
-                    }
-                    Err(e) => {
-                        warn!("Failed to parse extraction into typed schema, using raw value in additional_fields: {}", e);
-                        // Fallback: create minimal GeneralExtractionSchema with raw data in additional_fields
-                        GeneralExtractionSchema {
-                            document_info: DocumentInfo {
-                                document_type: extracted_json
-                                    .get("doc_type")
-                                    .and_then(|v| v.as_str())
-                                    .map(|s| s.to_string()),
-                                title: None,
-                                summary: None,
-                                governing_law: extracted_json
-                                    .get("governing_law")
-                                    .and_then(|v| v.as_str())
-                                    .map(|s| s.to_string()),
-                            },
-                            parties: Vec::new(),
-                            financial_terms: Vec::new(),
-                            dates: Vec::new(),
-                            responsibilities: Vec::new(),
-                            covenants: extracted_json
-                                .get("covenants")
-                                .and_then(|v| serde_json::from_value(v.clone()).ok())
-                                .unwrap_or_default(),
-                            additional_fields: extracted_json,
-                        }
-                    }
-                };
-
-                if extraction.additional_fields.is_object()
-                    && !extraction.additional_fields.as_object().unwrap().is_empty()
-                {
-                    info!("Using document-specific schema stored in additional_fields");
+                    debug!("NuExtract extracted data:\n{}", pretty_json);
                 }
 
                 Ok(ExtractionResult {
-                    extraction,
+                    extraction: extracted_json,
                     source_text: text.to_string(),
                     metadata: ExtractionMetadata {
                         model_version: None,      // NuExtract API doesn't return model version
@@ -352,71 +245,47 @@ impl ExtractClient {
         }
     }
 
-    /// Extract structured information from multiple text sections in batch (with JSON template)
+    /// Extract structured information from multiple text sections in batch
     ///
-    /// Processes each section independently and aggregates results.
+    /// Processes each section independently and returns results.
+    /// Continues processing even if some sections fail.
     ///
     /// # Arguments
     /// * `sections` - Vector of preprocessed text sections
-    /// * `template_value` - Extraction schema as JSON Value
-    /// * `project_id` - NuExtract project ID to use for extraction
+    /// * `project_id` - NuExtract project ID (determines extraction schema)
     ///
     /// # Returns
-    /// Vector of ExtractionResults, one per section
-    pub async fn extract_batch_with_json_template(
+    /// Vector of ExtractionResults, one per successfully processed section
+    pub async fn extract_batch(
         &self,
         sections: &[String],
-        template_value: &Value,
         project_id: &str,
     ) -> Result<Vec<ExtractionResult>, AppError> {
-        self.extract_batch_with_json_template_and_progress::<fn(usize, usize)>(
-            sections,
-            template_value,
-            project_id,
-            None,
-        )
-        .await
-    }
-
-    /// Extract batch with progress callback
-    pub async fn extract_batch_with_json_template_and_progress<F>(
-        &self,
-        sections: &[String],
-        template_value: &Value,
-        project_id: &str,
-        mut progress_callback: Option<F>,
-    ) -> Result<Vec<ExtractionResult>, AppError>
-    where
-        F: FnMut(usize, usize) + Send,
-    {
-        info!("Batch extracting from {} sections", sections.len());
+        info!(
+            "Batch extracting from {} sections using project: {}",
+            sections.len(),
+            project_id
+        );
 
         let mut results = Vec::new();
 
         for (i, section) in sections.iter().enumerate() {
             debug!("Processing section {}/{}", i + 1, sections.len());
 
-            match self
-                .extract_with_json_template(section, template_value, project_id)
-                .await
-            {
+            match self.extract(section, project_id).await {
                 Ok(result) => {
+                    info!("✓ Section {}/{} extracted successfully", i + 1, sections.len());
                     results.push(result);
                 }
                 Err(e) => {
-                    warn!("Failed to extract section {}: {}", i + 1, e);
+                    warn!("✗ Failed to extract section {}/{}: {}", i + 1, sections.len(), e);
                     // Continue with other sections even if one fails
                 }
-            }
-
-            // Call progress callback after each section
-            if let Some(ref mut callback) = progress_callback {
-                callback(i + 1, sections.len());
             }
         }
 
         if results.is_empty() {
-            error!("All extraction attempts failed");
+            error!("All extraction attempts failed for {} sections", sections.len());
             return Err(AppError::ExternalApiError(
                 "All extraction attempts failed".to_string(),
             ));
@@ -430,131 +299,4 @@ impl ExtractClient {
 
         Ok(results)
     }
-
-    /// Extract structured information and return raw JSON Value (for custom schemas)
-    ///
-    /// Note: With NuExtract API, the schema must be pre-configured in the project settings.
-    /// The schema parameter is ignored and kept only for API compatibility.
-    ///
-    /// # Arguments
-    /// * `text` - Text to extract information from
-    /// * `_schema` - Ignored (schema must be pre-configured in NuExtract project)
-    /// * `project_id` - NuExtract project ID to use for extraction
-    ///
-    /// # Returns
-    /// Raw JSON Value containing the extracted data
-    pub async fn extract_raw_json(&self, text: &str, _schema: Value, project_id: &str) -> Result<Value, AppError> {
-        info!(
-            "Extracting structured data (raw JSON) from text ({} characters)",
-            text.len()
-        );
-
-        debug!("Waiting for global extract request permit...");
-
-        // Acquire global semaphore permit
-        let _permit = self.global_request_limiter.acquire().await.map_err(|e| {
-            error!("Failed to acquire global request limiter: {}", e);
-            AppError::InternalError(format!("Semaphore error: {}", e))
-        })?;
-
-        // Build NuExtract API endpoint URL
-        let extract_url = format!("{}/projects/{}/extract", self.base_url, project_id);
-
-        debug!("Acquired global extract request permit, sending POST request to NuExtract API");
-
-        // Send request to NuExtract API with text/plain content type
-        let response = self
-            .client
-            .post(&extract_url)
-            .header("Content-Type", "text/plain")
-            .header("Authorization", format!("Bearer {}", self.api_key))
-            .body(text.to_string())
-            .send()
-            .await
-            .map_err(|e| {
-                error!("Failed to send extract request to {}: {}", extract_url, e);
-                AppError::ExternalApiError(format!("NuExtract API request failed: {}", e))
-            })?;
-
-        let status = response.status();
-        debug!("Received response from NuExtract API: status={}", status);
-
-        match status {
-            StatusCode::OK => {
-                debug!("Extraction request successful");
-
-                // Get raw response text
-                let response_text = response.text().await.map_err(|e| {
-                    error!("Failed to read response body: {}", e);
-                    AppError::ExternalApiError(format!("Failed to read NuExtract response: {}", e))
-                })?;
-
-                debug!("NuExtract raw response text: {}", response_text);
-
-                // Parse the response
-                let extract_response: ExtractResponse = serde_json::from_str(&response_text)
-                    .map_err(|e| {
-                        error!("Failed to parse extract response: {}", e);
-                        error!("Response text was: {}", response_text);
-                        AppError::ExternalApiError(format!(
-                            "Failed to parse NuExtract API response: {}",
-                            e
-                        ))
-                    })?;
-
-                // The extracted data is in the "result" field
-                let extracted_json = extract_response.result;
-
-                // Log the extraction result
-                if let Ok(pretty_json) = serde_json::to_string_pretty(&extracted_json) {
-                    debug!("NuExtract extracted data:\n{}", pretty_json);
-                }
-
-                // Log token usage
-                info!(
-                    "NuExtract API token usage: {} input, {} output, {} total",
-                    extract_response.input_tokens,
-                    extract_response.output_tokens,
-                    extract_response.total_tokens
-                );
-
-                Ok(extracted_json)
-            }
-            StatusCode::BAD_REQUEST => {
-                let error_text = response.text().await.unwrap_or_default();
-                error!("Extract bad request (400): {}", error_text);
-                Err(AppError::ValidationError(format!(
-                    "Invalid extraction request: {}",
-                    error_text
-                )))
-            }
-            StatusCode::UNAUTHORIZED => {
-                let error_text = response.text().await.unwrap_or_default();
-                error!("Extract unauthorized (401): {}", error_text);
-                Err(AppError::ExternalApiError(
-                    "Unauthorized: Check NuExtract API key".to_string(),
-                ))
-            }
-            StatusCode::INTERNAL_SERVER_ERROR => {
-                let error_text = response.text().await.unwrap_or_default();
-                error!("Extract server error (500): {}", error_text);
-                Err(AppError::ExternalApiError(format!(
-                    "NuExtract API server error (500): {}",
-                    error_text
-                )))
-            }
-            _ => {
-                let error_text = response.text().await.unwrap_or_default();
-                error!(
-                    "Unexpected extract response status {}: {}",
-                    status, error_text
-                );
-                Err(AppError::ExternalApiError(format!(
-                    "Unexpected response status {}: {}",
-                    status, error_text
-                )))
-            }
-        }
-    }
 }
-

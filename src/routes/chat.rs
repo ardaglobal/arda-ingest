@@ -344,8 +344,10 @@ pub async fn get_extraction(
     // Try to infer document type from extraction results
     let document_type = document.extraction_results.as_ref().and_then(|results| {
         results.first().and_then(|result| {
-            // Access document type from the extraction struct
-            result.extraction.document_info.document_type.clone()
+            // Access document type from the extraction JSON
+            result.extraction.get("doc_type")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string())
         })
     });
 

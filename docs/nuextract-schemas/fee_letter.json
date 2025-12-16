@@ -1,0 +1,31 @@
+{
+  "fee_terms": {
+    "document_id": "verbatim-string",
+    "fee_type": ["upfront", "unused", "arranger"],
+    "fee_amount": {
+      "upfront": "verbatim-string",
+      "unused": "verbatim-string",
+      "arranger": "verbatim-string"
+    },
+    "currency": "verbatim-string",
+    "payment_timing": "verbatim-string",
+    "payer_party": "verbatim-string",
+    "payee_party": ["verbatim-string"],
+    "effective_date": "date-time",
+    "confidentiality_flag": "boolean",
+    "governing_law": "verbatim-string",
+    "amendment_reference": "verbatim-string",
+    "signature_block": {
+      "borrower_signatory": "verbatim-string",
+      "agent_signatory": "verbatim-string"
+    }
+  },
+  "linked_documents": ["verbatim-string"],
+  "escalations": [
+    {
+      "type": "verbatim-string",
+      "message": "verbatim-string",
+      "route_to": "verbatim-string"
+    }
+  ]
+}

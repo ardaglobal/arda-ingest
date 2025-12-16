@@ -1,0 +1,25 @@
+{
+  "security_support": {
+    "grantor_name": "verbatim-string",
+    "secured_party_name": "verbatim-string",
+    "collateral_scope": "string",
+    "collateral_exclusions": "string",
+    "perfection_method": "string",
+    "jurisdiction_of_perfection": "verbatim-string",
+    "cross_collateralization_flag": "boolean",
+    "obligations_secured": "string",
+    "enforcement_rights": "string",
+    "release_conditions": "string",
+    "governing_law": "verbatim-string",
+    "u_c_c_filing_flag": "boolean",
+    "attached_exhibits": ["verbatim-string"]
+  },
+  "linked_documents": ["verbatim-string"],
+  "escalations": [
+    {
+      "type": "verbatim-string",
+      "message": "string",
+      "route_to": "verbatim-string"
+    }
+  ]
+}
