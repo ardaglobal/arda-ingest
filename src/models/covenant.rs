@@ -58,7 +58,7 @@ pub struct Covenant {
 
     /// Type-specific requirements as a flexible JSON object
     /// Structure varies by covenant type
-    pub requirements: Value,
+    pub requirements: Option<Value>,
 
     /// Actions triggered when covenant is breached
     /// Examples: ["Notify Lender", "Trigger Default Waterfall"]
@@ -161,7 +161,7 @@ mod tests {
                 subtype,
                 definition,
                 test_frequency: None,
-                requirements: Value::Object(serde_json::Map::new()),
+                requirements: Some(Value::Object(serde_json::Map::new())),
                 actions_on_breach: Vec::new(),
                 section_reference: None,
             }
@@ -251,7 +251,7 @@ mod tests {
             subtype: "Leverage Ratio".to_string(),
             definition: "Test definition".to_string(),
             test_frequency: Some("Quarterly".to_string()),
-            requirements: json!({"max_leverage": 4.0}),
+            requirements: Some(json!({"max_leverage": 4.0})),
             actions_on_breach: vec!["Notify Lender".to_string()],
             section_reference: None,
         };
@@ -261,7 +261,7 @@ mod tests {
             subtype: "Restricted Payments".to_string(),
             definition: "No dividends without consent".to_string(),
             test_frequency: Some("Continuous".to_string()),
-            requirements: json!({"minimum_fccr": 1.2}),
+            requirements: Some(json!({"minimum_fccr": 1.2})),
             actions_on_breach: vec!["Block Payment".to_string()],
             section_reference: None,
         };
@@ -286,10 +286,10 @@ mod tests {
             subtype: "Leverage Ratio".to_string(),
             definition: "Total Debt / EBITDA must remain below 4.0x".to_string(),
             test_frequency: Some("Quarterly".to_string()),
-            requirements: json!({
+              requirements: Some(json!({
                 "max_leverage": 4.0,
                 "calculation_method": "total_debt / ebitda"
-            }),
+            })),
             actions_on_breach: vec![
                 "Notify Lender".to_string(),
                 "Trigger Default Waterfall".to_string(),
