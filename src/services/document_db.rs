@@ -2549,13 +2549,13 @@ impl DocumentDbService {
     /// * `extraction_results` - Extraction results containing collateral packages
     ///
     /// # Returns
-    /// Number of collateral packages stored
+    /// Tuple of (number of collateral packages stored, vector of collateral items stored)
     pub async fn store_collaterals(
         &self,
         document_id: &Uuid,
         user_id: &str,
         extraction_results: &[ExtractionResult],
-    ) -> Result<usize, AppError> {
+    ) -> Result<(usize, Vec<CollateralItem>), AppError> {
         info!(
             "Storing collaterals for document {} in dedicated table",
             document_id
@@ -2641,7 +2641,7 @@ impl DocumentDbService {
                 "No collateral packages to store for document {}. This may be expected for non-Security Agreement documents.",
                 document_id
             );
-            return Ok(0);
+            return Ok((0, Vec::new()));
         }
 
         info!(
@@ -2701,7 +2701,7 @@ impl DocumentDbService {
                 "⚠️  Entity names appear to be hallucinated from extraction template (grantor: '{}', issuer: '{}', secured_party: '{}'). Skipping storage.",
                 grantor_name, issuer_name, secured_party_name
             );
-            return Ok(0);
+            return Ok((0, Vec::new()));
         }
 
         // Check if there's actual collateral content beyond entity names
@@ -2757,7 +2757,7 @@ impl DocumentDbService {
             warn!(
                 "⚠️  Collateral package has entity names but no actual collateral content. Skipping storage."
             );
-            return Ok(0);
+            return Ok((0, Vec::new()));
         }
 
         // Fuzzy match grantor and secured party names
@@ -2794,7 +2794,7 @@ impl DocumentDbService {
                 "No collateral items extracted for document {}. This may be expected for non-Security Agreement documents.",
                 document_id
             );
-            return Ok(0);
+            return Ok((0, Vec::new()));
         }
 
         info!(
@@ -2818,7 +2818,7 @@ impl DocumentDbService {
             item_count, document_id
         );
 
-        Ok(item_count)
+        Ok((item_count, collateral_items))
     }
 
     /// Store individual collateral items as main collateral records

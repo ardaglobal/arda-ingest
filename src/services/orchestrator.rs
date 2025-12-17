@@ -1002,6 +1002,7 @@ impl PipelineOrchestrator {
         );
         let doc_id_for_background_task = *document_id;
         let document_db_for_background_task = self.document_db.clone();
+        let arda_api_for_background_task = self.arda_api.clone();
         let extraction_results_for_background_task = vec![merged_extraction.clone()];
 
         tokio::spawn(async move {
@@ -1045,11 +1046,54 @@ impl PipelineOrchestrator {
                     )
                     .await
                 {
-                    Ok(count) => {
+                    Ok((count, collateral_items)) => {
                         info!(
                             "Background task: Stored {} collateral packages for document {}",
                             count, doc_id_for_background_task
                         );
+
+                        // Insert collaterals into credit server for double pledge detection
+                        if !collateral_items.is_empty() {
+                            info!(
+                                "Background task: Inserting {} collateral items into credit server for document {}",
+                                collateral_items.len(), doc_id_for_background_task
+                            );
+
+                            // Convert collateral items to API requests
+                            let api_requests: Vec<_> = collateral_items
+                                .iter()
+                                .map(|item| item.to_api_request())
+                                .collect();
+
+                            // Use batch API for efficiency
+                            match arda_api_for_background_task
+                                .create_collateral_batch(api_requests)
+                                .await
+                            {
+                                Ok(batch_response) => {
+                                    info!(
+                                        "Background task: Successfully inserted {} collateral items into credit server ({} succeeded, {} failed) for document {}",
+                                        batch_response.total,
+                                        batch_response.success_count,
+                                        batch_response.error_count,
+                                        doc_id_for_background_task
+                                    );
+                                    if batch_response.error_count > 0 {
+                                        warn!(
+                                            "Background task: Some collateral items failed to insert into credit server for document {}: {:?}",
+                                            doc_id_for_background_task,
+                                            batch_response.errors
+                                        );
+                                    }
+                                }
+                                Err(e) => {
+                                    warn!(
+                                        "Background task: Failed to insert collaterals into credit server for document {} (non-critical): {}",
+                                        doc_id_for_background_task, e
+                                    );
+                                }
+                            }
+                        }
                     }
                     Err(e) => {
                         warn!(
@@ -2331,6 +2375,7 @@ impl PipelineOrchestrator {
         let doc_id_for_background_task = *document_id;
         let user_id_for_background_task = document.user_id.clone();
         let document_db_for_background_task = self.document_db.clone();
+        let arda_api_for_background_task = self.arda_api.clone();
         let extraction_results_for_background_task = extraction_results.clone();
 
         tokio::spawn(async move {
@@ -2371,11 +2416,54 @@ impl PipelineOrchestrator {
                 )
                 .await
             {
-                Ok(count) => {
+                Ok((count, collateral_items)) => {
                     info!(
                         "Background task: Stored {} collateral packages for re-extracted document {}",
                         count, doc_id_for_background_task
                     );
+
+                    // Insert collaterals into credit server for double pledge detection
+                    if !collateral_items.is_empty() {
+                        info!(
+                            "Background task: Inserting {} collateral items into credit server for re-extracted document {}",
+                            collateral_items.len(), doc_id_for_background_task
+                        );
+
+                        // Convert collateral items to API requests
+                        let api_requests: Vec<_> = collateral_items
+                            .iter()
+                            .map(|item| item.to_api_request())
+                            .collect();
+
+                        // Use batch API for efficiency
+                        match arda_api_for_background_task
+                            .create_collateral_batch(api_requests)
+                            .await
+                        {
+                            Ok(batch_response) => {
+                                info!(
+                                    "Background task: Successfully inserted {} collateral items into credit server ({} succeeded, {} failed) for re-extracted document {}",
+                                    batch_response.total,
+                                    batch_response.success_count,
+                                    batch_response.error_count,
+                                    doc_id_for_background_task
+                                );
+                                if batch_response.error_count > 0 {
+                                    warn!(
+                                        "Background task: Some collateral items failed to insert into credit server for re-extracted document {}: {:?}",
+                                        doc_id_for_background_task,
+                                        batch_response.errors
+                                    );
+                                }
+                            }
+                            Err(e) => {
+                                warn!(
+                                    "Background task: Failed to insert collaterals into credit server for re-extracted document {} (non-critical): {}",
+                                    doc_id_for_background_task, e
+                                );
+                            }
+                        }
+                    }
                 }
                 Err(e) => {
                     warn!(

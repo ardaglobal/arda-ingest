@@ -166,7 +166,7 @@ pub async fn reprocess_collaterals(
     }
 
     // Re-run collateral storage
-    let count = state
+    let (count, _) = state
         .document_db
         .store_collaterals(&document_id, &document.user_id, extraction_results)
         .await?;

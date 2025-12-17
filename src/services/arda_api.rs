@@ -34,6 +34,11 @@ impl ArdaApiClient {
         format!("{}/api/v1/loan-tape{}", self.config.base_url, path)
     }
 
+    /// Build the full URL for a collateral API endpoint
+    fn build_collateral_url(&self, path: &str) -> String {
+        format!("{}/api/v1/collateral{}", self.config.base_url, path)
+    }
+
     /// Create a request builder with authentication headers
     fn request_builder(&self, method: reqwest::Method, url: &str) -> reqwest::RequestBuilder {
         let mut builder = self.client.request(method, url);
@@ -372,6 +377,96 @@ impl ArdaApiClient {
                 let error_text = response.text().await.unwrap_or_default();
                 error!(
                     "Unexpected status {} for bulk loan tape: {}",
+                    status, error_text
+                );
+                Err(AppError::ExternalApiError(format!(
+                    "Unexpected response status {}: {}",
+                    status, error_text
+                )))
+            }
+        }
+    }
+
+    /// Create a single collateral record
+    #[allow(dead_code)] // Kept for potential future use, but batch API is preferred
+    pub async fn create_collateral(
+        &self,
+        request: CreateCollateralApiRequest,
+    ) -> Result<TaxonomyResponse, AppError> {
+        info!("Creating collateral: {}", request.name);
+
+        let url = self.build_collateral_url("");
+        let response = self
+            .request_builder(reqwest::Method::POST, &url)
+            .json(&request)
+            .send()
+            .await
+            .map_err(|e| AppError::ExternalApiError(format!("Failed to send request: {}", e)))?;
+
+        self.handle_response(response, "collateral").await
+    }
+
+    /// Create multiple collateral records in batch
+    ///
+    /// Creates multiple collateral records in a single request for efficiency.
+    /// Returns a batch operation response with success/error counts.
+    pub async fn create_collateral_batch(
+        &self,
+        requests: Vec<CreateCollateralApiRequest>,
+    ) -> Result<BatchOperationResponse, AppError> {
+        info!("Creating {} collateral records in batch", requests.len());
+
+        let url = self.build_collateral_url("/batch");
+        let response = self
+            .request_builder(reqwest::Method::POST, &url)
+            .json(&requests)
+            .send()
+            .await
+            .map_err(|e| AppError::ExternalApiError(format!("Failed to send request: {}", e)))?;
+
+        let status = response.status();
+
+        match status {
+            StatusCode::OK | StatusCode::CREATED => {
+                debug!("Successfully created collateral batch");
+                let batch_response =
+                    response
+                        .json::<BatchOperationResponse>()
+                        .await
+                        .map_err(|e| {
+                            AppError::ExternalApiError(format!(
+                                "Failed to parse batch response: {}",
+                                e
+                            ))
+                        })?;
+                Ok(batch_response)
+            }
+            StatusCode::BAD_REQUEST => {
+                let error_text = response.text().await.unwrap_or_default();
+                error!("Bad request for collateral batch: {}", error_text);
+                Err(AppError::ValidationError(format!(
+                    "Invalid batch request: {}",
+                    error_text
+                )))
+            }
+            StatusCode::UNAUTHORIZED => {
+                error!("Unauthorized request for collateral batch");
+                Err(AppError::ExternalApiError(
+                    "Unauthorized: Check API key configuration".to_string(),
+                ))
+            }
+            StatusCode::INTERNAL_SERVER_ERROR => {
+                let error_text = response.text().await.unwrap_or_default();
+                error!("Server error for collateral batch: {}", error_text);
+                Err(AppError::ExternalApiError(format!(
+                    "Server error: {}",
+                    error_text
+                )))
+            }
+            _ => {
+                let error_text = response.text().await.unwrap_or_default();
+                error!(
+                    "Unexpected status {} for collateral batch: {}",
                     status, error_text
                 );
                 Err(AppError::ExternalApiError(format!(
