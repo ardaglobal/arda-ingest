@@ -152,4 +152,39 @@ impl CollateralItem {
         self.metadata = Some(metadata);
         self
     }
+
+    /// Convert this collateral item to a CreateCollateralApiRequest for the credit server
+    pub fn to_api_request(&self) -> crate::models::taxonomy::CreateCollateralApiRequest {
+        use crate::models::taxonomy::CreateCollateralApiRequest;
+
+        // Build metadata that includes all the collateral item information
+        let mut metadata = serde_json::json!({
+            "document_id": self.document_id,
+            "user_id": self.user_id,
+            "grantor_name": self.grantor_name,
+            "secured_party_name": self.secured_party_name,
+            "collateral_item_id": self.id,
+            "collateral_item_type": self.r#type,
+        });
+
+        // Merge in existing metadata if present
+        if let Some(existing_metadata) = &self.metadata {
+            if let (Some(metadata_obj), Some(existing_obj)) =
+                (metadata.as_object_mut(), existing_metadata.as_object())
+            {
+                for (key, value) in existing_obj {
+                    metadata_obj.insert(key.clone(), value.clone());
+                }
+            }
+        }
+
+        CreateCollateralApiRequest {
+            name: self.name.clone(),
+            address: self.address.clone(),
+            collateral_type: Some(self.r#type.clone()),
+            custom_id: Some(self.id.clone()),
+            description: Some(self.description.clone()),
+            metadata: Some(metadata),
+        }
+    }
 }

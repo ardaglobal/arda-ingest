@@ -181,6 +181,47 @@ pub struct CreateSecondaryTradeApiRequest {
     pub additional_fields: Option<Value>,
 }
 
+/// Collateral creation request
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreateCollateralApiRequest {
+    /// Collateral name (required)
+    pub name: String,
+    /// Collateral address (optional)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
+    /// Collateral type (optional)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub collateral_type: Option<String>,
+    /// Custom ID (optional)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub custom_id: Option<String>,
+    /// Description (optional)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// Additional metadata (optional)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub metadata: Option<Value>,
+}
+
+/// Batch operation response for collateral
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BatchOperationResponse {
+    pub success_count: i32,
+    pub error_count: i32,
+    pub total: i32,
+    pub successful_ids: Vec<String>,
+    pub errors: Vec<BatchError>,
+}
+
+/// Individual error in batch operation
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BatchError {
+    pub index: Option<i32>,
+    pub message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub data: Option<Value>,
+}
+
 /// Response from taxonomy API endpoints
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TaxonomyResponse {
