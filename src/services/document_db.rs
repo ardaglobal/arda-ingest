@@ -2124,6 +2124,23 @@ impl DocumentDbService {
 
         debug!("Converted {} covenants to JSON", all_covenants.len());
 
+        // Debug: Log document_id filter if present
+        if let Some(ref doc_id) = query.document_id {
+            debug!("Filtering covenants by document_id: {}", doc_id);
+            if let Some(first_covenant) = all_covenants.first() {
+                if let Some(covenant_doc_id) =
+                    first_covenant.get("document_id").and_then(|v| v.as_str())
+                {
+                    debug!(
+                        "First covenant document_id: '{}' (query: '{}')",
+                        covenant_doc_id, doc_id
+                    );
+                } else {
+                    debug!("First covenant has no document_id field");
+                }
+            }
+        }
+
         // Filter in memory (for now, to get it working)
         let mut filtered: Vec<serde_json::Value> = all_covenants
             .into_iter()
@@ -2134,9 +2151,14 @@ impl DocumentDbService {
                         covenant.get("document_id").and_then(|v| v.as_str())
                     {
                         if covenant_doc_id != doc_id {
+                            debug!(
+                                "Covenant document_id '{}' doesn't match query '{}'",
+                                covenant_doc_id, doc_id
+                            );
                             return false;
                         }
                     } else {
+                        debug!("Covenant missing document_id field");
                         return false;
                     }
                 }
@@ -2942,8 +2964,17 @@ impl DocumentDbService {
             query
         );
 
-        // Build the query with filters - use SELECT VALUE to explicitly construct JSON objects
-        let mut sql = "SELECT VALUE { id, name, collateral_type as type, description, address, document_id, user_id, grantor_name, secured_party_name, normalized_grantor, normalized_secured_party, match_confidence_score, match_method, has_pledged_securities, has_article_9_collateral, has_real_property, perfection_required, collateral_package, extraction_result_index, created_at, updated_at, metadata } FROM collaterals WHERE document_id = $doc_id".to_string();
+        // Build the query with filters
+        // Use meta::id(id) to convert Thing ID to string for JSON serialization
+        let mut sql = "SELECT
+            <string>meta::id(id) as id,
+            name, collateral_type, description, address, document_id, user_id,
+            grantor_name, secured_party_name, normalized_grantor, normalized_secured_party,
+            match_confidence_score, match_method, has_pledged_securities,
+            has_article_9_collateral, has_real_property, perfection_required,
+            collateral_package, extraction_result_index, created_at, updated_at, metadata
+            FROM collaterals"
+            .to_string();
         let mut conditions = Vec::new();
 
         if let Some(doc_id) = &query.document_id {
@@ -2959,7 +2990,7 @@ impl DocumentDbService {
         }
 
         if let Some(item_type) = &query.r#type {
-            conditions.push(format!("type = '{}'", item_type));
+            conditions.push(format!("collateral_type = '{}'", item_type));
         }
 
         if let Some(search) = &query.search {
@@ -3000,14 +3031,91 @@ impl DocumentDbService {
 
         let mut items = Vec::new();
         for record in raw_records {
-            // Convert the record to CollateralItem format
-            if let Ok(item) = serde_json::from_value::<CollateralItem>(record.clone()) {
-                items.push(item);
-            } else {
-                // Handle records that might not have all CollateralItem fields
-                // (backward compatibility with old package records)
-                warn!("Skipping record that doesn't match CollateralItem format");
-            }
+            // SurrealDB returns Thing records - the id is available as a field
+            // Extract id - SurrealDB returns it as a string in the "id" field
+            let id = record
+                .get("id")
+                .and_then(|v| {
+                    // Handle both string IDs and Thing objects
+                    if let Some(s) = v.as_str() {
+                        Some(s.to_string())
+                    } else if let Some(obj) = v.as_object() {
+                        // If it's a Thing object, extract the ID part
+                        obj.get("id")
+                            .and_then(|v| v.as_str())
+                            .map(|s| s.to_string())
+                    } else {
+                        None
+                    }
+                })
+                .unwrap_or_else(|| {
+                    // Fallback: try to find any field that looks like an ID
+                    if let Some(obj) = record.as_object() {
+                        for (key, _) in obj {
+                            if key.starts_with("collaterals:") {
+                                return key.clone();
+                            }
+                        }
+                    }
+                    uuid::Uuid::new_v4().to_string()
+                });
+
+            // Build CollateralItem from the record
+            // Map collateral_type to type for CollateralItem
+            let item = CollateralItem {
+                id,
+                document_id: record
+                    .get("document_id")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string(),
+                user_id: record
+                    .get("user_id")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string(),
+                grantor_name: record
+                    .get("normalized_grantor")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string(),
+                secured_party_name: record
+                    .get("normalized_secured_party")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string(),
+                name: record
+                    .get("name")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string(),
+                address: record
+                    .get("address")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string()),
+                r#type: record
+                    .get("collateral_type")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string(),
+                description: record
+                    .get("description")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string(),
+                metadata: record.get("metadata").cloned(),
+                created_at: record
+                    .get("created_at")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string(),
+                updated_at: record
+                    .get("updated_at")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string(),
+            };
+            items.push(item);
         }
 
         // Get total count for pagination
@@ -3524,13 +3632,58 @@ impl DocumentDbService {
             conditions.push(format!("(name ~ '{}') OR (description ~ '{}') OR (grantor_name ~ '{}') OR (secured_party_name ~ '{}')", search, search, search, search));
         }
 
-        // For now, return empty results to avoid serialization issues
-        let raw_records = vec![];
+        // Build the SELECT query
+        // Use meta::id(id) to convert Thing ID to string for JSON serialization
+        let mut sql = "SELECT
+            <string>meta::id(id) as id,
+            name, collateral_type, description, address, document_id, user_id,
+            grantor_name, secured_party_name, normalized_grantor, normalized_secured_party,
+            match_confidence_score, match_method, has_pledged_securities,
+            has_article_9_collateral, has_real_property, perfection_required,
+            collateral_package, extraction_result_index, created_at, updated_at, metadata
+            FROM collaterals"
+            .to_string();
+
+        if !conditions.is_empty() {
+            sql.push_str(" WHERE ");
+            sql.push_str(&conditions.join(" AND "));
+        }
+
+        sql.push_str(" ORDER BY created_at DESC");
+
+        // Add pagination
+        if query.limit > 0 {
+            sql.push_str(&format!(" LIMIT {}", query.limit));
+        }
+
+        if query.offset > 0 {
+            sql.push_str(&format!(" START {}", query.offset));
+        }
+
+        debug!("Executing collateral query: {}", sql);
+
+        let mut result = self.db.query(&sql).await.map_err(|e| {
+            error!("Failed to query collaterals table: {}", e);
+            AppError::InternalError(format!("Collateral query failed: {}", e))
+        })?;
+
+        // Parse results - now id is a string, so it should serialize properly
+        let raw_records: Vec<serde_json::Value> = result.take(0).map_err(|e| {
+            error!("Failed to take collateral records from result: {}", e);
+            AppError::InternalError(format!("Failed to extract collateral records: {}", e))
+        })?;
 
         debug!(
             "Retrieved {} collateral items from database",
             raw_records.len()
         );
+
+        // Debug: Log first record structure if available
+        if let Some(first_record) = raw_records.first() {
+            if let Ok(pretty) = serde_json::to_string_pretty(first_record) {
+                debug!("First collateral record structure:\n{}", pretty);
+            }
+        }
 
         // Get total count for pagination
         let count_sql = if !conditions.is_empty() {

@@ -1,6 +1,15 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use uuid::Uuid;
+
+use crate::models::{
+    collateral::CollateralQueryResponse, collateral_item::CollateralItemQueryResponse,
+    covenant::CovenantQueryResponse,
+};
+use crate::models::{
+    extraction::ExtractionResult, pipeline::OcrMetadata, progress::ProcessingProgress,
+};
 
 /// Confidence level for extracted party roles
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -287,6 +296,32 @@ pub struct DealPreviewResponse {
     /// Extracted deal information
     pub deal: DealExtractionResult,
 
+    /// Status/extraction preview for the document (mirrors /documents/:id/status but omits OCR text)
+    pub document: DealPreviewDocumentPreview,
+
+    /// Covenants for this document (same shape as /api/v1/documents/:id/covenants)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub covenants: Option<CovenantQueryResponse>,
+
+    /// Collaterals for this document (same shape as /api/v1/documents/:id/collaterals)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub collaterals: Option<CollateralQueryResponse>,
+
+    /// Individual collateral items for this document (same shape as /api/v1/documents/:id/collateral-items)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub collateral_items: Option<CollateralItemQueryResponse>,
+
+    /// Where the preview was sourced from
+    /// - "deal_extraction": from stored deal_extraction
+    /// - "extraction_results": derived from NuExtract extraction JSON
+    /// - "none": document exists but no extraction available yet
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preview_source: Option<String>,
+
+    /// Raw extraction JSON (for rich UI previews), if available
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub raw_extraction: Option<Value>,
+
     /// Document type (e.g., "Credit Agreement", "Fee Letter")
     pub document_type: Option<String>,
 
@@ -299,6 +334,44 @@ pub struct DealPreviewResponse {
     /// Any warnings or notes about the extraction
     #[serde(skip_serializing_if = "Option::is_none")]
     pub notes: Option<Vec<String>>,
+}
+
+/// Sanitized status/extraction preview for deal confirmation UX.
+/// This is intended to provide the same extraction payload as `/api/v1/documents/:id/status`
+/// without sending `ocr_text` over the wire.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DealPreviewDocumentPreview {
+    pub id: String,
+    pub status: String,
+    pub progress_percentage: u8,
+    pub s3_key: String,
+    pub s3_url: String,
+    pub filename: String,
+    pub error_message: Option<String>,
+    pub retry_count: u32,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ocr_metadata: Option<OcrMetadata>,
+
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub deal_tape_data: Option<Value>,
+
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub progress: Option<ProcessingProgress>,
+
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub deal_extraction: Option<Value>,
+
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub deal_extraction_error: Option<String>,
+
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub total_processing_time_seconds: Option<f64>,
+
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub extraction_results: Option<Vec<ExtractionResult>>,
 }
 
 /// Request to confirm and create a deal from extracted information
