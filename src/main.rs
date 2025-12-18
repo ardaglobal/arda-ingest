@@ -18,6 +18,7 @@ use utoipa::OpenApi;
 use utoipa_swagger_ui::SwaggerUi;
 
 use std::sync::Arc;
+use std::{fs::OpenOptions, io::Write};
 
 use crate::{
     config::Config,
@@ -171,6 +172,29 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .init();
 
     info!("Logging initialized - writing to console and ./logs/arda-ingest.log");
+    // #region agent log
+    {
+        let payload = serde_json::json!({
+            "sessionId": "debug-session",
+            "runId": "startup",
+            "hypothesisId": "H_startup",
+            "location": "src/main.rs:startup",
+            "message": "server startup - debug logger sanity check",
+            "data": {
+                "cwd_hint": "/Users/horizon/Desktop/work/arda-ingest",
+            },
+            "timestamp": chrono::Utc::now().timestamp_millis(),
+        });
+        let _ = std::fs::create_dir_all("/Users/horizon/Desktop/work/arda-ingest/.cursor");
+        if let Ok(mut f) = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open("/Users/horizon/Desktop/work/arda-ingest/.cursor/debug.log")
+        {
+            let _ = writeln!(f, "{}", payload);
+        }
+    }
+    // #endregion
 
     // Initialize rustls crypto provider for SurrealDB WSS connections
     // This must be done before any SurrealDB connections are established
