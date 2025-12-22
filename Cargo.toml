@@ -11,7 +11,7 @@ tower = "0.5"
 tower-http = { version = "0.5", features = ["fs", "trace", "cors", "limit"] }
 
 # HTTP client
-reqwest = { version = "0.11", features = ["json", "multipart"] }
+reqwest = { version = "0.12", features = ["json", "multipart"] }
 
 # AWS S3
 aws-config = { version = "1.1", features = ["behavior-version-latest"] }
@@ -64,7 +64,7 @@ anyhow = "1.0"
 thiserror = "1.0"
 
 [dev-dependencies]
-reqwest = { version = "0.11", features = ["multipart"] }
+reqwest = { version = "0.12", features = ["multipart"] }
 
 [profile.release]
 opt-level = 3
