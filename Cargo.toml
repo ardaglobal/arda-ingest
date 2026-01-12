@@ -14,16 +14,16 @@ tower-http = { version = "0.5", features = ["fs", "trace", "cors", "limit"] }
 reqwest = { version = "0.11", features = ["json", "multipart"] }
 
 # AWS S3
-aws-config = { version = "1.1", features = ["behavior-version-latest"] }
-aws-sdk-s3 = "1.15"
+aws-config = { version = "1.8", features = ["behavior-version-latest"] }
+aws-sdk-s3 = "1.119"
 aws-smithy-types = "1.1"
 
 # SurrealDB
-surrealdb = { version = "2.0", features = ["protocol-ws", "protocol-http"] }
+surrealdb = { version = "2.4", features = ["protocol-ws", "protocol-http"] }
 
 # TLS/SSL for SurrealDB WSS connections
 rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs"] }
-aws-lc-rs = { version = "1.10", features = ["aws-lc-sys"] }
+aws-lc-rs = { version = "1.15", features = ["aws-lc-sys"] }
 
 # Serialization
 serde = { version = "1.0", features = ["derive"] }
@@ -34,7 +34,7 @@ utoipa = { version = "4", features = ["axum_extras", "uuid"] }
 utoipa-swagger-ui = { version = "6", features = ["axum"] }
 
 # Utilities
-uuid = { version = "1.7", features = ["v4", "serde"] }
+uuid = { version = "1.19", features = ["v4", "serde"] }
 chrono = { version = "0.4", features = ["serde"] }
 dotenv = "0.15"
 bytes = "1.5"
