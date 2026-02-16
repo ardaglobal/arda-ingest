@@ -15,15 +15,15 @@ reqwest = { version = "0.11", features = ["json", "multipart"] }
 
 # AWS S3
 aws-config = { version = "1.1", features = ["behavior-version-latest"] }
-aws-sdk-s3 = "1.15"
-aws-smithy-types = "1.1"
+aws-sdk-s3 = "1.116"
+aws-smithy-types = "1.4"
 
 # SurrealDB
-surrealdb = { version = "2.0", features = ["protocol-ws", "protocol-http"] }
+surrealdb = { version = "2.6", features = ["protocol-ws", "protocol-http"] }
 
 # TLS/SSL for SurrealDB WSS connections
 rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs"] }
-aws-lc-rs = { version = "1.10", features = ["aws-lc-sys"] }
+aws-lc-rs = { version = "1.15", features = ["aws-lc-sys"] }
 
 # Serialization
 serde = { version = "1.0", features = ["derive"] }
@@ -34,13 +34,13 @@ utoipa = { version = "4", features = ["axum_extras", "uuid"] }
 utoipa-swagger-ui = { version = "6", features = ["axum"] }
 
 # Utilities
-uuid = { version = "1.7", features = ["v4", "serde"] }
+uuid = { version = "1.21", features = ["v4", "serde"] }
 chrono = { version = "0.4", features = ["serde"] }
 dotenv = "0.15"
-bytes = "1.5"
+bytes = "1.11"
 mime = "0.3"
 base64 = "0.22"
-regex = "1.10"
+regex = "1.12"
 futures = "0.3"
 tokio-util = "0.7"
 scopeguard = "1.2"
